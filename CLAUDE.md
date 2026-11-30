@@ -2297,7 +2297,7 @@ time (task #146)**; there is no separate sub-frame stepper.
   through output frames (`currentOutputFrame`, `seekToOutputFrame`) whenever
   the timeline is not 1:1, the scrubber following each output's source
   frame; a scrubber move shows the new source frame's first output. The
-  readout (`previewFrameReadout`) shows `Src 12.4 · Dst 31`, `· generated`
+  readout (`previewFrameReadout`) shows `Src 12.4 · Dest 31`, `· generated`
   for an interpolated frame, and just `Frame 12` with no rate change; no
   totals (the time line shows the length), which the tooltip
   (`previewFrameTooltip`) gives. Not In / Out: those name the trim points. An older worker (no timeline) steps source frames.

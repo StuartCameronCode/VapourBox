@@ -21,7 +21,7 @@ class PreviewPanel extends StatefulWidget {
 
 /// The frame line under the time: the source frame, and under a frame
 /// rate change `Src` (the source position, fractional between frames) and
-/// `Dst` (the output frame the step controls are on) (task #146). No totals:
+/// `Dest` (the output frame the step controls are on) (task #146). No totals:
 /// the time line above already shows the length, and [previewFrameTooltip]
 /// has them.
 String previewFrameReadout(MainViewModel viewModel) {
@@ -32,7 +32,7 @@ String previewFrameReadout(MainViewModel viewModel) {
   final position = formatSourcePosition(viewModel.currentSourcePosition);
   final generated =
       (viewModel.previewFrameInfo?.generated ?? false) ? '  ·  generated' : '';
-  return 'Src $position  ·  Dst ${viewModel.currentOutputFrame}$generated';
+  return 'Src $position  ·  Dest ${viewModel.currentOutputFrame}$generated';
 }
 
 /// The frame line's tooltip: the same frames in words, with the last frame
