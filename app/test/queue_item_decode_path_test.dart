@@ -24,7 +24,7 @@ const _userFileReads = <String, Map<String, String>>{
   },
   'lib/views/queue_panel.dart': {
     "_InfoRow(label: 'Path', value: item.inputPath),": 'display',
-    'onPressed: () => _showInFolder(item.inputPath),': 'Show in Folder',
+    'onPressed: () => FileReveal.instance.reveal(item.inputPath),': 'Show in Folder',
   },
   'lib/views/settings/settings_dialog.dart': {
     'if (viewModel.inputPath != null) ...[': 'whether a video is selected',

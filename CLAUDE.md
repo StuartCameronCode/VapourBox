@@ -2183,6 +2183,40 @@ configurable in **Settings → General → Existing Output Files**):
   `MainViewModel.notifyOutputPathsChanged()` is that call for callers outside
   the view model.
 
+### Cancelling a Job Keeps the Partial Output (task #148)
+
+A cancel stops the queue on `ProcessingState.cancelled`, and the progress
+panel stays up (the cancelled file's path, **Show in Finder / Explorer**,
+**Delete Partial File**, **Done**) until the user presses Done, which is
+`reset()`. Rules:
+
+- **The worker keeps the partial output and lets the encoder finish it.**
+  On cancel `PipelineExecutor::finish_partial` asks ffmpeg to stop (SIGINT;
+  Ctrl+Break to its own process group on Windows, `encoder_process_group`),
+  kills the decoder and vspipe, and waits `PARTIAL_FINISH_GRACE` (10 s) for
+  the trailer (an MP4's `moov`) before killing it. Never `terminate()` on a
+  cancel: a killed encoder leaves an MP4 that doesn't open. The sound must
+  stop too, which is why the encoder is signalled rather than left to run
+  out its picture input (an untrimmed encode has no `-shortest`).
+- **The app cancels through `--cancel-file`** (`<config>.cancel`, created
+  by `WorkerManager.cancel`) on every platform, then SIGTERMs the group on
+  Unix; on Windows it forces the tree (`taskkill /T /F`) only after
+  `_shutdownGrace` (20 s), which must exceed `PARTIAL_FINISH_GRACE`
+  (`cancel_shutdown_grace_test.dart`).
+- **Only a file the job wrote is offered for deletion.** `MainViewModel`
+  records the output's modified time when the job starts; a cancel before the
+  encode (or while waiting for the timestamp check) leaves an earlier file
+  alone (`runOutputExists`).
+- **The panel names the run's video** (`runOutputPath`, the item the run
+  picked), never the selected one (`outputPath`).
+- Every "show in folder" goes through `FileReveal.instance` (label per
+  platform; a file not written yet opens its folder).
+
+`cancelled_step_test.dart`, `progress_panel_cancel_test.dart`,
+`file_reveal_test.dart` (push gate); `integration_cancel_test.dart`'s
+partial-output test (heavy) checks a cancelled MP4 with sound opens and stops
+with the picture.
+
 ### Shut Down When Finished (issue #123)
 
 The progress panel's **Shut down computer when the queue finishes** checkbox is
@@ -4463,7 +4497,7 @@ sigma slider moved the picture a seventh as far. macOS/Linux built
 - The script writes `deps/windows-x64/version.json` (as macOS and Linux do) —
   without it the app reports "Version file missing" and re-downloads the
   published bundle over a locally built one.
-- Show in Folder: `cmd /c explorer /select, <path>`
+- Show in Folder: `explorer /select, <path>` (`FileReveal`, `app/lib/services/file_reveal.dart`)
 - **Ships as an Inno Setup installer, with the zip of the same tree as the
   portable option** (`packaging/windows/vapourbox.iss`, compiled by
   `Scripts/build-windows-installer.ps1`). The rules that keep it working:
@@ -4548,7 +4582,7 @@ sigma slider moved the picture a seventh as far. macOS/Linux built
   same overlap and works only because the clobbered function is never called —
   see docs/ENGINEERING_NOTES.md, "CLAHE local contrast via vszip".
 - Quarantine removal: `xattr -cr` on deps after download
-- Show in Folder: `open -R <path>`
+- Show in Folder: `open -R <path>` (`FileReveal`)
 - **Apple Silicon app build for x64**: `app/macos/Podfile` reads
   `VAPOURBOX_ARCHS` (default `arm64`); set to `x86_64` + `ARCHS=x86_64` on
   xcodebuild to cross-compile the Intel Runner.
@@ -4566,7 +4600,7 @@ sigma slider moved the picture a seventh as far. macOS/Linux built
 - Worker sets: `PYTHONHOME`, `PYTHONPATH`, `VAPOURSYNTH_CONF_PATH`, `LD_LIBRARY_PATH`
 - `patchelf` used for RPATH fixup (equivalent to macOS `install_name_tool`)
 - GPU/OpenCL: requires user-installed GPU driver; nnedi3cl degrades gracefully without it
-- Show in Folder: `xdg-open <directory>`
+- Show in Folder: `xdg-open <directory>` (`FileReveal`)
 - Debug builds: use `./Scripts/run-debug-linux.sh`
 - No code signing or quarantine removal needed
 - **Ships as an AppImage, with a tarball of the same tree as the fallback**

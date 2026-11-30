@@ -235,6 +235,13 @@ All under **Settings → General**:
 </details>
 
 <details>
+<summary><b>Cancelling a conversion</b></summary>
+
+**Cancel** stops the queue, and the part of the video already encoded is kept and finished so it plays. The progress view stays open with **Show in Finder** (**Show in Explorer** on Windows), **Delete Partial File** and **Done**, so you can look at it before deciding. The same button is there while a video is being encoded.
+
+</details>
+
+<details>
 <summary><b>Shutting down after an overnight queue</b></summary>
 
 While a queue runs, tick **Shut down computer when the queue finishes** under the progress bar. When the last video is done, even if some failed, VapourBox counts down for 60 seconds (with **Cancel Shutdown** and **Shut Down Now**), then asks the system to shut down. The option only applies to the run it was ticked for.

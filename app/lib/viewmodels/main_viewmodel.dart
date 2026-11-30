@@ -111,6 +111,20 @@ class MainViewModel extends ChangeNotifier {
   // Track whether the last completed job was subtitle-only
   bool _lastJobSubtitleOnly = false;
 
+  /// The queue item the current (or last) run picked up, so the progress
+  /// panel names its output rather than whichever video is selected
+  /// (task #148). Kept after the run stops; cleared by [reset].
+  String? _runItemId;
+
+  /// Whether the current item's job was handed to the worker, and what was
+  /// at its output path then (its modified time, or null for nothing), so a
+  /// cancel can tell the job's partial output from an older file.
+  bool _runJobStarted = false;
+  DateTime? _runOutputBefore;
+
+  /// Whether the cancelled job wrote [runOutputPath].
+  bool _runOutputExists = false;
+
   // GPU capabilities probed once at startup via the worker. null = not yet
   // probed; true/false = result. `_openclAvailable` gates the QTGMC OpenCL
   // (NNEDI3CL) warning; `_knlmAvailable` gates the knlmeanscl-denoiser warning
@@ -233,6 +247,21 @@ class MainViewModel extends ChangeNotifier {
   /// The file the selected video is decoded from ([QueueItem.decodePath]).
   String? get decodePath => selectedItem?.decodePath;
   String? get outputPath => selectedItem?.outputPath;
+
+  /// The output of the video the current (or last) run worked on: the file
+  /// the progress panel shows and reveals (task #148). Falls back to the
+  /// selected video's before any run.
+  String? get runOutputPath {
+    final id = _runItemId;
+    if (id != null) {
+      final item = _queue.where((q) => q.id == id).firstOrNull;
+      if (item != null) return item.outputPath;
+    }
+    return outputPath;
+  }
+
+  /// After a cancel: whether the partial output was left on disk.
+  bool get runOutputExists => _runOutputExists;
   VideoInfo? get videoInfo => selectedItem?.videoInfo;
   bool get isExtracting =>
       _queue.any((q) => q.status == QueueItemStatus.extracting);
@@ -1108,7 +1137,7 @@ class MainViewModel extends ChangeNotifier {
       } else {
         // Single video processing mode (legacy)
         if (result.cancelled) {
-          _state = ProcessingState.idle;
+          _enterCancelled();
         } else if (result.success) {
           _state = ProcessingState.completed;
         } else {
@@ -2315,6 +2344,9 @@ class MainViewModel extends ChangeNotifier {
 
     _currentProcessingIndex = nextIndex;
     final item = _queue[nextIndex];
+    _runItemId = item.id;
+    _runJobStarted = false;
+    _runOutputBefore = null;
 
     // Never run a job without a model (task #85): the worker would probe
     // again, fail the same way, and guess the count by decoding.
@@ -2348,7 +2380,8 @@ class MainViewModel extends ChangeNotifier {
       await Future.any([item.continuityReady, cancelled.future]);
       _continuityWait = null;
       if (cancelled.isCompleted || _disposed) {
-        _stopProcessing();
+        _stopProcessing(state: ProcessingState.cancelled);
+        _enterCancelled();
         notifyListeners();
         return;
       }
@@ -2430,6 +2463,8 @@ class MainViewModel extends ChangeNotifier {
 
     try {
       _state = ProcessingState.processing;
+      _runOutputBefore = _modifiedOrNull(item.outputPath);
+      _runJobStarted = true;
       notifyListeners();
 
       await _workerManager.startJob(job);
@@ -2466,8 +2501,10 @@ class MainViewModel extends ChangeNotifier {
       item.status = QueueItemStatus.cancelled;
       // Cancel stops the whole queue; remaining ready items stay ready for a
       // later Start. _stopProcessing runs after the status is set, so this item
-      // is not caught by its rescue of stranded `processing` items.
-      _stopProcessing();
+      // is not caught by its rescue of stranded `processing` items. The panel
+      // stays up on `cancelled` until the user presses Done (task #148).
+      _stopProcessing(state: ProcessingState.cancelled);
+      _enterCancelled();
     } else if (result.success) {
       item.status = QueueItemStatus.completed;
       // Process next item
@@ -2683,11 +2720,73 @@ class MainViewModel extends ChangeNotifier {
       _logMessages.add(LogMessage(
         level: LogLevel.warning,
         message: 'Cancellation completed without a result from the worker; '
-            'returning to idle.',
+            'stopping.',
       ));
-      _stopProcessing();
+      _stopProcessing(state: ProcessingState.cancelled);
+      _enterCancelled();
       notifyListeners();
     }
+  }
+
+  /// The run was cancelled: note whether its partial output was kept, for
+  /// the progress panel's Cancelled step (task #148).
+  void _enterCancelled() {
+    _state = ProcessingState.cancelled;
+    _runOutputExists = _cancelledJobWroteOutput();
+  }
+
+  /// Whether the cancelled job wrote its output. A file already at that path
+  /// from an earlier run (the job was cancelled before its encode began, or
+  /// while waiting for its timestamp check) is not the job's partial output,
+  /// and must never be offered for deletion as one.
+  bool _cancelledJobWroteOutput() {
+    final out = runOutputPath;
+    if (!_runJobStarted || out == null || out.isEmpty) return false;
+    final now = _modifiedOrNull(out);
+    if (now == null) return false;
+    // The encoder truncates and rewrites the file, which moves its time.
+    return _runOutputBefore == null || now != _runOutputBefore;
+  }
+
+  static DateTime? _modifiedOrNull(String? filePath) {
+    if (filePath == null || filePath.isEmpty) return null;
+    try {
+      final stat = File(filePath).statSync();
+      return stat.type == FileSystemEntityType.file ? stat.modified : null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// Delete the partial output a cancelled run left (task #148). Returns the
+  /// reason it could not, or null.
+  Future<String?> deletePartialOutput() async {
+    final out = runOutputPath;
+    if (_state != ProcessingState.cancelled ||
+        !_runOutputExists ||
+        out == null ||
+        out.isEmpty) {
+      return null;
+    }
+    try {
+      final file = File(out);
+      if (await file.exists()) await file.delete();
+    } on FileSystemException catch (e) {
+      final reason = e.osError?.message ?? e.message;
+      _logMessages.add(LogMessage(
+        level: LogLevel.warning,
+        message: 'Could not delete the partial output $out: $reason',
+      ));
+      notifyListeners();
+      return reason;
+    }
+    _runOutputExists = false;
+    _logMessages.add(LogMessage(
+      level: LogLevel.info,
+      message: 'Deleted the partial output $out',
+    ));
+    notifyListeners();
+    return null;
   }
 
   /// Retries all failed items in the queue.
@@ -2723,6 +2822,10 @@ class MainViewModel extends ChangeNotifier {
   void reset() {
     _clearShutdown();
     _state = ProcessingState.idle;
+    _runItemId = null;
+    _runJobStarted = false;
+    _runOutputBefore = null;
+    _runOutputExists = false;
     _currentProgress = null;
     _isQueueProcessing = false;
     _currentProcessingIndex = -1;

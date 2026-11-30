@@ -111,12 +111,16 @@ class WorkerManager implements JobRunner {
       await TempDirectoryService.instance.filePath('vapourbox_job_${job.id}.json'),
     );
     await configFile.writeAsString(jsonEncode(job.toJson()));
+    // Created by [cancel]: the worker cancels when it appears (task #148).
+    final cancelFile = File('${configFile.path}.cancel');
+    await cancelFile.delete().catchError((_) => cancelFile);
+    _cancelFile = cancelFile;
 
     try {
       // Start worker process
       _process = await Process.start(
         workerPath,
-        ['--config', configFile.path],
+        ['--config', configFile.path, '--cancel-file', cancelFile.path],
         environment: toolLocator.workerEnvironment,
         workingDirectory: File(workerPath).parent.path,
       );
@@ -138,6 +142,7 @@ class WorkerManager implements JobRunner {
       _process!.exitCode.then((exitCode) {
         // Clean up config file — safe regardless of whose job this is.
         configFile.delete().catchError((_) => configFile);
+        cancelFile.delete().catchError((_) => cancelFile);
 
         // A newer job has since started; reporting its completion or tearing
         // down its plumbing here would strand it silently.
@@ -432,7 +437,16 @@ class WorkerManager implements JobRunner {
   /// a cancelled job at full tilt, still writing to the output file, while the UI
   /// reported "Job cancelled by user". Observed in the wild: three orphans at
   /// ~670% CPU eleven minutes after a cancel, output past 320MB.
-  static const Duration _shutdownGrace = Duration(seconds: 5);
+  ///
+  /// It must also exceed the worker's `PARTIAL_FINISH_GRACE` (10 s in
+  /// `pipeline_executor.rs`), the time a cancelled encode's encoder gets to
+  /// finish the partial output so it plays (task #148): forcing the worker
+  /// sooner kills the encoder mid-trailer.
+  static const Duration _shutdownGrace = Duration(seconds: 20);
+
+  /// The file whose creation asks the running worker to cancel
+  /// (`--cancel-file`, task #148).
+  File? _cancelFile;
 
   /// How long to wait for a SIGKILLed process to actually disappear.
   static const Duration _forceKillGrace = Duration(seconds: 3);
@@ -476,11 +490,24 @@ class WorkerManager implements JobRunner {
       return;
     }
 
-    // The whole tree: a process group on Unix, taskkill /T on Windows, both
-    // inside ProcessTree. The worker still tears its own pipeline down when it
-    // gets the chance, but that only covers the children it tracks, and it
-    // cannot run at all if it is forced below — so do not rely on it alone.
-    await ProcessTree.killTree(process);
+    // Ask the worker first, by its cancel file (task #148): on Windows that
+    // is the only way to reach it without forcing it, and a forced worker
+    // leaves the encoder no time to finish the partial output.
+    try {
+      await _cancelFile?.writeAsString('cancel');
+    } on FileSystemException {
+      // Fall through to the signal / forced kill below.
+    }
+
+    // The whole tree: a process group on Unix (SIGTERM, which the worker and
+    // ffmpeg both treat as "finish up"), taskkill /T /F on Windows, both
+    // inside ProcessTree. The worker still tears its own pipeline down when
+    // it gets the chance, but that only covers the children it tracks, and
+    // it cannot run at all if it is forced below — so do not rely on it
+    // alone. On Windows the forced kill waits for the grace below instead.
+    if (!Platform.isWindows) {
+      await ProcessTree.killTree(process);
+    }
 
     // Wait for the process to actually exit. `exitCode` completes once it has
     // been reaped, so this is a real observation rather than a guess.

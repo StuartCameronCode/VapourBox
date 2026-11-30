@@ -11,6 +11,7 @@ import '../../models/encoding_settings.dart';
 import '../../models/video_job.dart';
 import '../../services/advanced_mode_service.dart';
 import '../../services/dependency_manager.dart';
+import '../../services/file_reveal.dart';
 import '../../services/hardware_encoder_detector.dart';
 import '../../services/overwrite_behavior_service.dart';
 import '../../services/temp_directory_service.dart';
@@ -1026,8 +1027,8 @@ class _OutputSettingsTabState extends State<_OutputSettingsTab> {
                           ),
                           IconButton(
                             icon: const Icon(Icons.folder_open),
-                            onPressed: () => _showInFolder(viewModel.outputPath!),
-                            tooltip: 'Show in folder',
+                            onPressed: () => FileReveal.instance.reveal(viewModel.outputPath!),
+                            tooltip: FileReveal.instance.label,
                           ),
                         ],
                       ),
@@ -2080,16 +2081,6 @@ class _OutputSettingsTabState extends State<_OutputSettingsTab> {
     }
   }
 
-  void _showInFolder(String path) {
-    if (Platform.isMacOS) {
-      Process.run('open', ['-R', path]);
-    } else if (Platform.isWindows) {
-      Process.run('explorer', ['/select,', path]);
-    } else if (Platform.isLinux) {
-      final parent = File(path).parent.path;
-      Process.run('xdg-open', [parent]);
-    }
-  }
 
   Widget _buildSection(
     BuildContext context, {

@@ -141,6 +141,11 @@ enum ProcessingState {
   preparingJob,
   processing,
   cancelling,
+
+  /// The user cancelled: the progress panel stays up, with the partial
+  /// output, until they press Done (task #148). Neither active nor
+  /// cancellable; [MainViewModel.reset] returns to [idle].
+  cancelled,
   completed,
   failed;
 

@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/queue_item.dart';
+import '../services/file_reveal.dart';
 import '../widgets/dynamic_range_badge.dart';
 import '../viewmodels/main_viewmodel.dart';
 import 'dropped_paths.dart';
@@ -275,9 +274,9 @@ class _QueuePanelState extends State<QueuePanel> {
         ),
         actions: [
           TextButton.icon(
-            onPressed: () => _showInFolder(item.inputPath),
+            onPressed: () => FileReveal.instance.reveal(item.inputPath),
             icon: const Icon(Icons.folder_open),
-            label: const Text('Show in Folder'),
+            label: Text(FileReveal.instance.label),
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
@@ -288,16 +287,6 @@ class _QueuePanelState extends State<QueuePanel> {
     );
   }
 
-  void _showInFolder(String path) {
-    if (Platform.isMacOS) {
-      Process.run('open', ['-R', path]);
-    } else if (Platform.isWindows) {
-      Process.run('explorer', ['/select,', path]);
-    } else if (Platform.isLinux) {
-      final parent = File(path).parent.path;
-      Process.run('xdg-open', [parent]);
-    }
-  }
 
   String _statusText(QueueItemStatus status) {
     switch (status) {

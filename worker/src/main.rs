@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 mod models;
+mod cancel_file;
 mod comment_metadata;
 mod crop_detect;
 mod cpu;
@@ -74,6 +75,13 @@ struct Args {
     /// Path to the job configuration JSON file
     #[arg(long)]
     config: Option<PathBuf>,
+
+    /// With --config: cancel the job when this file appears (task #148).
+    /// The app's cancel on Windows, where it can't signal the worker: a
+    /// forced kill would leave the encoder no time to finish the partial
+    /// output.
+    #[arg(long)]
+    cancel_file: Option<PathBuf>,
 
     /// Preview mode: generate a single processed frame as PNG to stdout
     #[arg(long)]
@@ -348,6 +356,9 @@ fn main() -> ExitCode {
     }) {
         reporter.send_error(&format!("Failed to set signal handler: {}", e));
         return ExitCode::from(1);
+    }
+    if let Some(cancel_file) = args.cancel_file.clone() {
+        cancel_file::watch(cancel_file, cancelled.clone());
     }
 
     match run_worker(args.config.as_ref().unwrap(), args.source.as_deref(), &reporter, cancelled) {
@@ -1474,12 +1485,14 @@ fn run_worker(
         }
     }
 
-    // If cancelled, remove partial output
+    // Cancelled: the encoder finished what it had (`finish_partial`), and
+    // the partial output is kept for the user to look at (task #148). No
+    // post-pass runs on it.
     if cancelled.load(Ordering::SeqCst) {
-        if let Err(e) = std::fs::remove_file(&job.output_path) {
+        if Path::new(&job.output_path).is_file() {
             reporter.send_log(
-                models::LogLevel::Warning,
-                &format!("Failed to remove partial output: {}", e),
+                models::LogLevel::Info,
+                &format!("Partial output kept: {}", job.output_path),
             );
         }
         anyhow::bail!("Job cancelled");

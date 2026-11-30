@@ -89,6 +89,7 @@ class MainWindow extends StatelessWidget {
     final previewing = viewModel.queue.isNotEmpty &&
         !viewModel.isProcessing &&
         viewModel.state != ProcessingState.completed &&
+        viewModel.state != ProcessingState.cancelled &&
         viewModel.state != ProcessingState.failed &&
         viewModel.totalFrames > 0;
 
@@ -427,8 +428,10 @@ class MainWindow extends StatelessWidget {
 
           const SizedBox(width: 8),
 
-          // Show Close button when completed/failed, otherwise Clear + Go
+          // Show Close button when completed/cancelled/failed, otherwise
+          // Clear + Go
           if (viewModel.state == ProcessingState.completed ||
+              viewModel.state == ProcessingState.cancelled ||
               viewModel.state == ProcessingState.failed) ...[
             FilledButton.icon(
               icon: const Icon(Icons.close),
@@ -477,6 +480,7 @@ class MainWindow extends StatelessWidget {
   Widget _buildMainContent(BuildContext context, MainViewModel viewModel) {
     if (viewModel.isProcessing ||
         viewModel.state == ProcessingState.completed ||
+        viewModel.state == ProcessingState.cancelled ||
         viewModel.state == ProcessingState.failed) {
       return const ProgressPanel();
     }
@@ -604,6 +608,8 @@ class MainWindow extends StatelessWidget {
       final completed = viewModel.queueCompletedCount;
       final total = viewModel.queue.length;
       statusText = total > 1 ? 'Complete! ($completed/$total processed)' : 'Complete!';
+    } else if (viewModel.state == ProcessingState.cancelled) {
+      statusText = 'Cancelled';
     } else if (viewModel.state == ProcessingState.failed) {
       statusText = 'Failed';
     }
