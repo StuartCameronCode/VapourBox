@@ -533,6 +533,19 @@ void main() {
               reason: 'the preview made this frame at a different moment '
                   'than the encode did');
           expect(candidates[want]!, lessThan(6.0));
+
+          // The app asks by output frame number (task #146): the same
+          // picture, numbered from the source's start in the export's phase.
+          final n = want + origin * 12 ~/ 5;
+          final byOutput = await WorkerHarness.runPreview(encodeJob.toJson(),
+              frame: 0, outputFrame: n, label: 'pv_out$n');
+          expect(byOutput.success, isTrue, reason: byOutput.toString());
+          expect(byOutput.logs, contains('output=$n'));
+          expect(byOutput.logs, contains('sub_frame=$k '));
+          final asked = await WorkerHarness.imageToRgb24(byOutput.png!,
+              label: 'pv_out$n');
+          expect(WorkerHarness.meanAbsDiff(asked, preview), 0,
+              reason: 'output frame $n should be source frame $t, output $k');
         }
       }
       expect(pads.length, greaterThan(1),

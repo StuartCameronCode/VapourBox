@@ -85,9 +85,22 @@ struct Args {
 
     /// Which of the source frame's output frames to preview, from 0: under a
     /// x2 frame rate, 1 is the frame made between this one and the next.
-    /// Clamped to the frames there are.
+    /// Clamped to the frames there are. The app steps by `--output-frame`;
+    /// this stays for tests that check each output frame (task #146).
     #[arg(long, default_value_t = 0)]
     sub_frame: u32,
+
+    /// Preview output frame N of the job's output timeline instead of a
+    /// source frame (task #146): the source frame and sub-frame are worked
+    /// out from it, and `--frame` is not needed.
+    #[arg(long)]
+    output_frame: Option<u64>,
+
+    /// Print the job's output timeline (`--config`) as one JSON line: the
+    /// pipeline's frame-rate change, where the encode's output frame 0 sits
+    /// and the range of output frame numbers (task #146).
+    #[arg(long)]
+    output_timeline: bool,
 
     /// DVD info mode: enumerate titles from a DVD mount point or VIDEO_TS folder
     #[arg(long)]
@@ -299,6 +312,9 @@ fn main() -> ExitCode {
     if args.audio_plan {
         return run_audio_plan(&args);
     }
+    if args.output_timeline {
+        return run_output_timeline(&args);
+    }
 
     if args.list_addons {
         let list: serde_json::Map<String, serde_json::Value> = addons::manifests()
@@ -394,6 +410,31 @@ fn run_probe_opencl() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+
+/// Print the output timeline of the job in `--config` as one JSON line
+/// (task #146). No vspipe or ffmpeg runs unless the job has no source model.
+fn run_output_timeline(args: &Args) -> ExitCode {
+    let result = (|| -> anyhow::Result<serde_json::Value> {
+        let config = args
+            .config
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("--config is required with --output-timeline"))?;
+        let mut job: models::VideoJob = serde_json::from_str(&std::fs::read_to_string(config)?)?;
+        let deps = dependency_locator::DependencyLocator::new().ok();
+        resolve_source(&mut job, deps.as_ref(), args.source.as_deref(), false, |m| eprintln!("{m}"));
+        Ok(serde_json::to_value(pipeline_executor::output_timeline(&job))?)
+    })();
+    match result {
+        Ok(v) => {
+            println!("{v}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            println!("{}", serde_json::json!({ "error": format!("{e:#}") }));
+            ExitCode::from(1)
+        }
+    }
+}
 
 /// Print the audio restoration plan for the job in `--config` as JSON
 /// (`{"active": false}` when the pass does nothing for it). Log messages go to
@@ -876,10 +917,11 @@ fn warn_on_resets(
 
 /// Run in preview mode - generate single frame PNG to stdout
 fn run_preview_mode(args: &Args) -> ExitCode {
-    let frame = match args.frame {
-        Some(f) => f,
-        None => {
-            eprintln!("Error: --frame is required with --preview");
+    let frame = match (args.frame, args.output_frame) {
+        (Some(f), _) => f,
+        (None, Some(_)) => 0,
+        (None, None) => {
+            eprintln!("Error: --frame or --output-frame is required with --preview");
             return ExitCode::from(1);
         }
     };
@@ -926,7 +968,7 @@ fn run_preview_mode(args: &Args) -> ExitCode {
         }
     };
 
-    match executor.generate_preview(&job, frame, args.sub_frame) {
+    match executor.generate_preview(&job, frame, args.sub_frame, args.output_frame) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("Error generating preview: {}", e);

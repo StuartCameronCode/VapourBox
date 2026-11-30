@@ -269,6 +269,63 @@ fn preview_window(target: i32, radius: i32) -> (i32, i32, i32) {
     (first, local, num_frames)
 }
 
+/// The source's length the output timeline spans: its model's count, else
+/// the job's (a preview job carries the whole source's).
+fn timeline_source_frames(job: &VideoJob) -> u64 {
+    job.model_frame_count()
+        .or(job.total_frames)
+        .unwrap_or(0)
+        .max(0) as u64
+}
+
+/// The output timeline of `job` (task #146): its pipeline's rate change from
+/// its in-point, over the whole source. What `--output-timeline` prints and
+/// `--output-frame` resolves against.
+pub fn output_timeline(job: &VideoJob) -> crate::models::OutputTimeline {
+    let origin = job.start_frame.unwrap_or(0).max(0) as u64;
+    crate::models::OutputTimeline::new(&job.effective_pipeline(), origin, timeline_source_frames(job))
+}
+
+/// Which source frame, and which of its output frames, a preview renders to
+/// show output frame `n` of `timeline` (task #146). Starts from the source
+/// frame `n`'s position falls in and moves a frame either way when the
+/// preview's own walk puts the output in a neighbour (a down-conversion's
+/// frame with no output of its own, a decimation's rounding). `end` is where
+/// the encode's picture ends (`preview_encode_end`).
+fn resolve_output_frame(
+    pipeline: &ProcessingPipeline,
+    timeline: &crate::models::OutputTimeline,
+    n: u64,
+    radius: i32,
+    end: Option<u64>,
+) -> (i32, u32) {
+    let k = timeline.encode_index(n.min(timeline.last_output));
+    let last = timeline.source_frames.saturating_sub(1) as i64;
+    let start = timeline.source_frame(n) as i64;
+    let mut t = start;
+    let mut tried = Vec::new();
+    while !tried.contains(&t) {
+        tried.push(t);
+        let (first, _, num_frames) = preview_window(t as i32, radius);
+        let out = pipeline.preview_output_in(
+            timeline.origin,
+            first as u64,
+            t as u64,
+            0,
+            end.map(|e| (num_frames as u64, e)),
+        );
+        let sub = k - out.encode_index;
+        if sub < 0 && t > 0 {
+            t -= 1;
+        } else if sub >= out.sub_frames as i64 && t < last {
+            t += 1;
+        } else {
+            return (t as i32, sub.clamp(0, out.sub_frames as i64 - 1) as u32);
+        }
+    }
+    (start as i32, 0)
+}
+
 use crate::audio_restoration::{self, EncoderPriming, RestoredTrack, SoundCopy, SoundCut};
 /// The `PREVIEW_INFO:` line a preview reports on stderr after rendering: the
 /// frame it rendered, which of that frame's outputs, and — when not square —
@@ -276,11 +333,20 @@ use crate::audio_restoration::{self, EncoderPriming, RestoredTrack, SoundCopy, S
 /// aspect, so without that last token the app had to guess, and it guessed the
 /// *source's* shape: a 720x576 4:3 source upscaled and padded to 1920x1080 was
 /// drawn squashed into 4:3 (issue #149).
-fn preview_info_line(job: &VideoJob, target: i32, out: &crate::models::PreviewOutput) -> String {
+fn preview_info_line(
+    job: &VideoJob,
+    target: i32,
+    out: &crate::models::PreviewOutput,
+    output: Option<i64>,
+) -> String {
     let mut line = format!(
         "PREVIEW_INFO:frame={} sub_frame={} sub_frames={} generated={}",
         target, out.sub_frame, out.sub_frames, out.generated as u8
     );
+    // The output frame number on the app's output timeline (task #146).
+    if let Some(n) = output {
+        line.push_str(&format!(" output={n}"));
+    }
     if let Some(token) = job
         .effective_pipeline()
         .output_aspect(job.input_sar.as_deref())
@@ -1800,14 +1866,34 @@ impl PipelineExecutor {
     /// sub_frames=C generated=0|1 [sar=N/D | dar=N/D]` so the caller can
     /// label the result truthfully and draw it at the encode's display aspect
     /// (see [`preview_info_line`]).
-    pub fn generate_preview(&self, job: &VideoJob, frame_index: i32, sub_frame: u32) -> Result<()> {
+    ///
+    /// With `output_frame`, the frame is output frame `N` of the job's
+    /// [`output_timeline`] instead (task #146): `frame_index` and `sub_frame`
+    /// are ignored and the source frame and sub-frame are worked out from it.
+    pub fn generate_preview(
+        &self,
+        job: &VideoJob,
+        frame_index: i32,
+        sub_frame: u32,
+        output_frame: Option<u64>,
+    ) -> Result<()> {
         use std::io::Write;
 
         let ffmpeg_path = self.deps.ffmpeg_path()?;
         let vspipe_path = self.deps.pipeline_vspipe_path()?;
         let env = self.deps.build_environment();
 
-        let target = frame_index.max(0);
+        let pipeline = job.effective_pipeline();
+        let radius = pipeline.total_radius() as i32;
+        let timeline = output_timeline(job);
+        let (target, sub_frame) = match output_frame {
+            Some(n) => {
+                let (t, k) = resolve_output_frame(&pipeline, &timeline, n, radius, preview_encode_end(job));
+                eprintln!("Preview: output frame {n} is source frame {t}, output {k} of it");
+                (t, k)
+            }
+            None => (frame_index.max(0), sub_frame),
+        };
         let frame_rate = job.input_frame_rate.unwrap_or(29.97);
         // Same normalization as the encode path, so a preview and the final
         // render always read the source through the same pipe format.
@@ -1829,8 +1915,6 @@ impl PipelineExecutor {
 
         // Decode a window [first .. target+radius] of source frames so every
         // temporal filter has context, then emit exactly the target frame.
-        let pipeline = job.effective_pipeline();
-        let radius = pipeline.total_radius() as i32;
         let (first, local, num_frames) = preview_window(target, radius);
 
         // Seek so the FIRST decoded frame is exactly `first`. With `-ss` before
@@ -2200,12 +2284,14 @@ impl PipelineExecutor {
         let mut shown = out;
         if let (Some(d), Some(1)) = (out.decimate, decimate_corr) {
             (shown.local_index, shown.sub_frame, shown.sub_frames, shown.generated) = d.after_drop;
+            shown.encode_index = d.after_drop_encode_index;
         }
         if out.decimate.is_some() {
             eprintln!("Preview: decimation dropped a frame at or before the target: {}",
                 if decimate_corr == Some(1) { "yes" } else { "no" });
         }
-        eprintln!("{}", preview_info_line(job, target, &shown));
+        let output_number = timeline.output_number(shown.encode_index).max(0);
+        eprintln!("{}", preview_info_line(job, target, &shown, Some(output_number)));
 
         // Write PNG to stdout
         std::io::stdout().write_all(&output.stdout)?;
@@ -3558,6 +3644,7 @@ mod tests {
             sub_frame: 0,
             sub_frames: 2,
             generated: false,
+            encode_index: 6,
             unblend_pad: 0,
             unblend_origin: 0,
             decimate: None,
@@ -3579,6 +3666,60 @@ mod tests {
         assert_eq!(preview_encode_end(&job), None);
     }
 
+    /// Every output frame number resolves to the source frame and sub-frame
+    /// whose preview is that output, each exactly once (task #146).
+    #[test]
+    fn every_output_frame_resolves_to_its_preview() {
+        use crate::models::{FrameRateMethod, FrameRateParameters, FrameRateTarget, OutputTimeline, QTGMCParameters};
+        let retimed = |target: f64, src: u32, method, deinterlace: bool| ProcessingPipeline {
+            deinterlace: QTGMCParameters { enabled: deinterlace, ..Default::default() },
+            frame_rate: FrameRateParameters {
+                enabled: true,
+                target: FrameRateTarget::Custom,
+                custom_fps: target,
+                method,
+                source_fps_num: Some(src),
+                source_fps_den: Some(1),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let progressive = ProcessingPipeline {
+            deinterlace: QTGMCParameters { enabled: false, ..Default::default() },
+            ..Default::default()
+        };
+        let cases = [
+            progressive,
+            ProcessingPipeline::default(),
+            retimed(60.0, 24, FrameRateMethod::Rife, false),
+            retimed(25.0, 50, FrameRateMethod::Duplicate, false),
+            retimed(24.0, 25, FrameRateMethod::FlowFps, false),
+            retimed(60.0, 25, FrameRateMethod::Rife, true),
+        ];
+        const SRC: u64 = 40;
+        for p in &cases {
+            let radius = p.total_radius() as i32;
+            for origin in [0u64, 3, 7] {
+                let tl = OutputTimeline::new(p, origin, SRC);
+                let mut seen = vec![];
+                for n in 0..=tl.last_output {
+                    let (t, k) = resolve_output_frame(p, &tl, n, radius, Some(SRC));
+                    let (first, _, num_frames) = preview_window(t, radius);
+                    let out = p.preview_output_in(origin, first as u64, t as u64, k as u64, Some((num_frames as u64, SRC)));
+                    assert_eq!(
+                        tl.output_number(out.encode_index), n as i64,
+                        "{:?} origin {origin}: output {n} resolved to {t}/{k}", p.rate_ratio()
+                    );
+                    assert_eq!(tl.source_frame(n), t as u64, "{:?} origin {origin} output {n}", p.rate_ratio());
+                    seen.push((t, k));
+                }
+                let mut unique = seen.clone();
+                unique.dedup();
+                assert_eq!(unique.len(), seen.len(), "{:?}: an output resolved twice", p.rate_ratio());
+            }
+        }
+    }
+
     /// The preview reports the aspect the encode will declare, so the app can
     /// draw the processed frame at its own shape (issue #149).
     #[test]
@@ -3586,8 +3727,12 @@ mod tests {
         let mut job = create_test_job("/tmp/out.mkv");
         job.input_sar = Some("16:15".to_string());
         assert_eq!(
-            preview_info_line(&job, 7, &preview_out()),
+            preview_info_line(&job, 7, &preview_out(), None),
             "PREVIEW_INFO:frame=7 sub_frame=0 sub_frames=2 generated=0 sar=16/15"
+        );
+        assert_eq!(
+            preview_info_line(&job, 7, &preview_out(), Some(14)),
+            "PREVIEW_INFO:frame=7 sub_frame=0 sub_frames=2 generated=0 output=14 sar=16/15"
         );
 
         // Squaring the pixels resamples the grid: nothing to declare.
@@ -3596,7 +3741,7 @@ mod tests {
         pipeline.crop_resize.pixel_aspect = crate::models::PixelAspectMode::Square;
         job.processing_pipeline = Some(pipeline.clone());
         assert_eq!(
-            preview_info_line(&job, 7, &preview_out()),
+            preview_info_line(&job, 7, &preview_out(), None),
             "PREVIEW_INFO:frame=7 sub_frame=0 sub_frames=2 generated=0"
         );
 
@@ -3604,12 +3749,12 @@ mod tests {
         pipeline.crop_resize.pixel_aspect = crate::models::PixelAspectMode::Preserve;
         pipeline.crop_resize.display_aspect = Some("16:9".to_string());
         job.processing_pipeline = Some(pipeline);
-        assert!(preview_info_line(&job, 7, &preview_out()).ends_with(" dar=16/9"));
+        assert!(preview_info_line(&job, 7, &preview_out(), None).ends_with(" dar=16/9"));
 
         // Square-pixel source, nothing changed: the line is what it always was.
         let job = create_test_job("/tmp/out.mkv");
         assert_eq!(
-            preview_info_line(&job, 7, &preview_out()),
+            preview_info_line(&job, 7, &preview_out(), None),
             "PREVIEW_INFO:frame=7 sub_frame=0 sub_frames=2 generated=0"
         );
     }

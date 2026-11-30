@@ -31,6 +31,7 @@ mod stabilize_parameters;
 mod sharpen_parameters;
 mod audio_restoration_parameters;
 mod processing_pipeline;
+mod output_timeline;
 mod dvd_info;
 
 pub use video_job::*;
@@ -63,4 +64,5 @@ pub use spotless_parameters::*;
 pub use sharpen_parameters::*;
 pub use audio_restoration_parameters::*;
 pub use processing_pipeline::*;
+pub use output_timeline::*;
 pub use dvd_info::*;

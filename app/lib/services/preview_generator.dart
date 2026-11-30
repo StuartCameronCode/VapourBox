@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 
 import '../models/color_tags.dart';
 import '../models/encoding_settings.dart';
+import '../models/output_timeline.dart';
 import '../models/hdr_display.dart';
 import '../models/preview_frame_info.dart';
 import '../models/processing_pipeline.dart';
@@ -504,6 +505,111 @@ class PreviewGenerator {
     return null;
   }
 
+  /// The job a preview of the loaded video runs, shared by the preview and
+  /// [outputTimeline] so both describe the same pipeline.
+  VideoJob _previewJob({
+    required ProcessingPipeline pipeline,
+    required FieldOrder fieldOrder,
+    required EncodingSettings encodingSettings,
+    int? startFrame,
+    int? endFrame,
+    String? pitchFactorsPath,
+  }) {
+    // Set TFF based on field order for QTGMC
+    final tff = fieldOrder == FieldOrder.topFieldFirst;
+    final deinterlaceWithTff = pipeline.deinterlace.copyWith(tff: tff);
+    final pipelineWithTff = pipeline.copyWith(deinterlace: deinterlaceWithTff);
+
+    // Create a job config for the worker
+    return VideoJob(
+      id: const Uuid().v4(),
+      inputPath: _currentVideoPath!,
+      outputPath: '$_tempDir/preview_output.avi', // Not used in preview mode
+      qtgmcParameters: deinterlaceWithTff,
+      processingPipeline: pipelineWithTff,
+      encodingSettings: encodingSettings,
+      detectedFieldOrder: fieldOrder,
+      inputFrameRate: _frameRate,
+      totalFrames: _totalFrames,
+      inputWidth: _videoWidth,
+      inputHeight: _videoHeight,
+      inputPixelFormat: _pixelFormat,
+      inputColorMatrix: _colorMatrix,
+      inputColorPrimaries: _colorPrimaries,
+      inputColorTransfer: _colorTransfer,
+      inputColorRange: _colorRange,
+      inputSar: _sar,
+      // Not a trim: the worker's preview only uses it as the point the
+      // encode's retime and decimation start from, so a generated frame is
+      // previewed at the moment the encode makes it, and a decimated one
+      // is the frame the encode keeps (task #46).
+      startFrame: startFrame,
+      // Not a trim either: where the encode's picture ends, so a
+      // decimation (IVTC, Soft Telecine) cuts its last cycle where the
+      // encode's is cut (task #46). Without it the worker takes the end
+      // of the source (`totalFrames`).
+      endFrame: endFrame,
+      // The selected video's factor file for Stabilize's "From File" pitch
+      // mode, so the preview corrects with the same factors as the encode.
+      pitchFactorsPath: pitchFactorsPath,
+    );
+  }
+
+  /// The output timeline the frame step controls move through (task #146),
+  /// from the worker's `--output-timeline`: the pipeline's frame-rate change
+  /// from [startFrame] over the whole source. Null when there is no video or
+  /// the worker can't say (an older worker), which reads as source frames.
+  Future<OutputTimeline?> outputTimeline({
+    required ProcessingPipeline pipeline,
+    required FieldOrder fieldOrder,
+    required EncodingSettings encodingSettings,
+    int? startFrame,
+    int? endFrame,
+  }) async {
+    if (_currentVideoPath == null || _workerPath == null || _totalFrames <= 0) {
+      return null;
+    }
+    final configPath =
+        '$_tempDir/timeline_config_${DateTime.now().microsecondsSinceEpoch}.json';
+    try {
+      final job = _previewJob(
+        pipeline: pipeline,
+        fieldOrder: fieldOrder,
+        encodingSettings: encodingSettings,
+        startFrame: startFrame,
+        endFrame: endFrame,
+      );
+      await File(configPath).writeAsString(jsonEncode(job.toJson()));
+      final result = await Process.run(
+        _workerPath!,
+        [
+          '--config', configPath,
+          '--output-timeline',
+          if (_modelPath != null) ...['--source', _modelPath!],
+        ],
+        environment: ToolLocator.instance.workerEnvironment,
+        workingDirectory: path.dirname(_workerPath!),
+      );
+      if (result.exitCode != 0) {
+        _previewLog.add('[output timeline] worker exited with ${result.exitCode}: '
+            '${result.stdout}'.trim());
+        return null;
+      }
+      final line = (result.stdout as String)
+          .split('\n')
+          .lastWhere((l) => l.trim().startsWith('{'), orElse: () => '');
+      if (line.isEmpty) return null;
+      return OutputTimeline.fromJson(jsonDecode(line) as Map<String, dynamic>);
+    } catch (e) {
+      _previewLog.add('[output timeline] $e');
+      return null;
+    } finally {
+      try {
+        await File(configPath).delete();
+      } catch (_) {}
+    }
+  }
+
   /// Generate a processed preview frame at the specified time.
   ///
   /// This runs the full processing pipeline via the worker and returns
@@ -514,7 +620,7 @@ class PreviewGenerator {
     required ProcessingPipeline pipeline,
     required FieldOrder fieldOrder,
     required EncodingSettings encodingSettings,
-    int subFrame = 0,
+    int? outputFrame,
     int? startFrame,
     int? endFrame,
     String? pitchFactorsPath,
@@ -547,42 +653,12 @@ class PreviewGenerator {
     Process? process;
 
     try {
-      // Set TFF based on field order for QTGMC
-      final tff = fieldOrder == FieldOrder.topFieldFirst;
-      final deinterlaceWithTff = pipeline.deinterlace.copyWith(tff: tff);
-      final pipelineWithTff = pipeline.copyWith(deinterlace: deinterlaceWithTff);
-
-      // Create a job config for the worker
-      final job = VideoJob(
-        id: const Uuid().v4(),
-        inputPath: _currentVideoPath!,
-        outputPath: '$_tempDir/preview_output.avi', // Not used in preview mode
-        qtgmcParameters: deinterlaceWithTff,
-        processingPipeline: pipelineWithTff,
+      final job = _previewJob(
+        pipeline: pipeline,
+        fieldOrder: fieldOrder,
         encodingSettings: encodingSettings,
-        detectedFieldOrder: fieldOrder,
-        inputFrameRate: _frameRate,
-        totalFrames: _totalFrames,
-        inputWidth: _videoWidth,
-        inputHeight: _videoHeight,
-        inputPixelFormat: _pixelFormat,
-        inputColorMatrix: _colorMatrix,
-        inputColorPrimaries: _colorPrimaries,
-        inputColorTransfer: _colorTransfer,
-        inputColorRange: _colorRange,
-        inputSar: _sar,
-        // Not a trim: the worker's preview only uses it as the point the
-        // encode's retime and decimation start from, so a generated frame is
-        // previewed at the moment the encode makes it, and a decimated one
-        // is the frame the encode keeps (task #46).
         startFrame: startFrame,
-        // Not a trim either: where the encode's picture ends, so a
-        // decimation (IVTC, Soft Telecine) cuts its last cycle where the
-        // encode's is cut (task #46). Without it the worker takes the end
-        // of the source (`totalFrames`).
         endFrame: endFrame,
-        // The selected video's factor file for Stabilize's "From File" pitch
-        // mode, so the preview corrects with the same factors as the encode.
         pitchFactorsPath: pitchFactorsPath,
       );
 
@@ -606,8 +682,10 @@ class PreviewGenerator {
         [
           '--config', configPath,
           '--preview',
-          '--frame', frame.toString(),
-          '--sub-frame', subFrame.toString(),
+          // On the output timeline when the pipeline changes the frame
+          // rate (task #146): the worker works out the source frame.
+          if (outputFrame != null) ...['--output-frame', outputFrame.toString()]
+          else ...['--frame', frame.toString()],
           if (_modelPath != null) ...['--source', _modelPath!],
         ],
         environment: ToolLocator.instance.workerEnvironment,

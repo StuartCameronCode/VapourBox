@@ -144,6 +144,7 @@ VapourBox/
 | `worker/src/cpu.rs` | The x86 deps CPU tier (`v3`/`v2`) — the single decision; see "CPU tiers" |
 | `worker/src/source_decode.rs` | Decoder ffmpeg args for encode + preview: full stored frame, size-guarded, PTS reset after a seek, invalid colour tags cleared; the video start offset, an AVI's decoder delay, and the one seek decision, `source_seek` / `seek_arg`, the source grid every constant-rate decoder starts on (`decode_start`; see "Source Frame Size", "Colour metadata") |
 | `worker/src/dvd_reader.rs` | DVD import: IFO parsing for the title picker, `title_cells` (a title's cells for a chapter range and angle), the copy plan, the NAV walk for interleaved cells, and the libdvdread copy (see "DVD Import") |
+| `worker/src/models/output_timeline.rs` | `OutputTimeline` and `--output-timeline`: the output frames the app's step controls move through, their source positions; `--output-frame N` previews one (task #146, see "Previewing every output frame") |
 | `worker/src/source_model.rs` | `SourceModel` and `--probe-source`: every fact about a source a decoder needs, probed once (the frame-count rules included, an MP4 edit list's discards too); `VideoJob::apply_source_model` fills a job from it, its frame count included |
 | `worker/src/ffprobe_run.rs` | One ffprobe run whose answer decides a source fact: why it failed (status, stderr) and `retrying` (task #83) |
 | `worker/src/source_continuity.rs` | Timestamp resets in an MPEG-PS/TS: the rule (`ResetScanner`, one packet line at a time), `--scan-timestamps` (streamed, with progress), and the continuous same-container copy decoded instead (see "Source Frame Size") |
@@ -182,6 +183,7 @@ VapourBox/
 | `app/lib/services/filter_loader.dart` | Load filter schemas from JSON |
 | `app/lib/services/preset_service.dart` | Save/load user presets |
 | `app/lib/services/timestamp_continuity_service.dart` | Runs the worker's `--probe-source` (deferred scan), `--complete-source` (the scan, cancellable, with progress) and, on a reset, the copy; `ContinuityProxy` is `QueueItem.decodePath`; `SourceProbe` is the probe's answer, the model or the worker's reason and stderr lines |
+| `app/lib/models/output_timeline.dart` | The worker's `OutputTimeline` as the app steps through it, and `formatSourcePosition` for the frame readout (task #146) |
 | `app/lib/models/source_model.dart` | The worker's `SourceModel` as the app reads it: typed getters over the JSON, sent back unchanged |
 | `app/lib/services/temp_directory_service.dart` | Configurable scratch-file directory (see "Temporary Files Directory") |
 | `app/lib/services/pitch_factor_file.dart` | Per-video pitch factor files: sidecar lookup + summary (see "Stabilize") |
@@ -2271,10 +2273,34 @@ asserted in `shutdown_when_done_test.dart`:
 ### Previewing every output frame (issue #129)
 
 A source frame can have several output frames (a frame rate conversion,
-double-rate deinterlacing). `--sub-frame K` previews the Kth of those in its
-time span `[t, t+1)`; the worker reports `sub_frame`, `sub_frames` and
-`generated` on its `PREVIEW_INFO:` line, and the panel steps through them
-(`PreviewFrameInfo`, `MainViewModel.stepPreviewSubFrame`).
+double-rate deinterlacing). **The step controls move one output frame at a
+time (task #146)**; there is no separate sub-frame stepper.
+
+- **The worker owns the output timeline.** `--output-timeline --config job`
+  prints `OutputTimeline` (`worker/src/models/output_timeline.rs`): the
+  pipeline's ratio `ProcessingPipeline::rate_ratio()` as a fraction, the
+  in-point (`origin`) and the range of output numbers. Output `N` is the
+  export's frame `k = N - firstOutput` at source position
+  `origin + k·den/num`, `firstOutput = floor(origin·num/den)`: without an
+  in-point `N` is the export's own frame number; with one, the numbers still
+  count from the source's start, in the trimmed export's phase. The app's
+  `OutputTimeline` (Dart) only does arithmetic on it, pinned to the worker's
+  by `Tests/TestResources/output_timeline_vectors.json` (regenerate with
+  `VAPOURBOX_UPDATE_VECTORS=1 cargo test --lib output_timeline`). Under a
+  decimation the position is the output frame's nominal time.
+- **`--output-frame N` previews output `N`**: `resolve_output_frame` picks the
+  source frame and sub-frame whose `PreviewOutput::encode_index` is `k`, and
+  `PREVIEW_INFO:` reports `output=N` beside `sub_frame`, `sub_frames` and
+  `generated`. `--sub-frame K` (the Kth output in `[t, t+1)`) stays for the
+  heavy tests, which check every output against a lossless encode.
+- **In the app** `MainViewModel.stepFrame` / `goToStart` / `goToEnd` move
+  through output frames (`currentOutputFrame`, `seekToOutputFrame`) whenever
+  the timeline is not 1:1, the scrubber following each output's source
+  frame; a scrubber move shows the new source frame's first output. The
+  readout (`previewFrameReadout`) shows `Src 12.4 · Dest 31`, `· generated`
+  for an interpolated frame, and just `Frame 12` with no rate change; no
+  totals (the time line shows the length), which the tooltip
+  (`previewFrameTooltip`) gives. Not In / Out: those name the trim points. An older worker (no timeline) steps source frames.
 
 - **A retime's phase depends on where its clip starts.** The preview's clip
   starts at its window, the encode's at its in-point, so at a ratio that
