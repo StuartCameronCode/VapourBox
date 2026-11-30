@@ -132,7 +132,7 @@ class _FakePreview extends PreviewGenerator {
     required ProcessingPipeline pipeline,
     required FieldOrder fieldOrder,
     required EncodingSettings encodingSettings,
-    int subFrame = 0,
+    int? outputFrame,
     int? startFrame,
     int? endFrame,
     String? pitchFactorsPath,

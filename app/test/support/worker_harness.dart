@@ -816,6 +816,7 @@ class WorkerHarness {
     Map<String, dynamic> jobJson, {
     required int frame,
     int subFrame = 0,
+    int? outputFrame,
     String label = 'preview',
     Duration timeout = const Duration(minutes: 5),
     Map<String, String> extraEnv = const {},
@@ -831,8 +832,11 @@ class WorkerHarness {
       final process = await Process.start(
         workerPath,
         [
-          '--config', configFile.path, '--preview', '--frame', '$frame',
-          '--sub-frame', '$subFrame',
+          '--config', configFile.path, '--preview',
+          // Output frame N of the job's output timeline (task #146), else
+          // the source frame and which of its outputs.
+          if (outputFrame != null) ...['--output-frame', '$outputFrame']
+          else ...['--frame', '$frame', '--sub-frame', '$subFrame'],
         ],
         environment: {...workerEnv, ...extraEnv},
         workingDirectory: File(workerPath).parent.path,

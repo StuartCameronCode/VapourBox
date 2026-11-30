@@ -2,18 +2,17 @@ import 'dart:ui' show Size;
 
 /// What the worker says it rendered for a preview: its `PREVIEW_INFO:` line.
 ///
-/// A source frame can have several output frames — two under a ×2 frame rate
-/// or double-rate deinterlacing, two or three at 24 → 60. [subFrame] is which
-/// of them this is, and [generated] whether it was made by interpolation
-/// rather than taken from a source frame (issue #129).
+/// [frame] is the source frame the preview decoded around, [output] the
+/// output frame number it rendered on the output timeline (task #146), and
+/// [generated] whether that frame was made by interpolation rather than taken
+/// from a source frame (issue #129).
 ///
 /// The line also carries the aspect the encode will declare for the frame —
 /// `sar=16/15` or `dar=16/9`, absent for square pixels — because the PNG
 /// carries none (issue #149).
 class PreviewFrameInfo {
   final int frame;
-  final int subFrame;
-  final int subFrames;
+  final int? output;
   final bool generated;
 
   /// The sample aspect ratio the encode stamps on the output, or null for
@@ -25,15 +24,11 @@ class PreviewFrameInfo {
 
   const PreviewFrameInfo({
     required this.frame,
-    this.subFrame = 0,
-    this.subFrames = 1,
+    this.output,
     this.generated = false,
     this.outputSar,
     this.outputDar,
   });
-
-  /// Whether there is more than one output frame to step through.
-  bool get hasSubFrames => subFrames > 1;
 
   /// The shape the rendered frame has on screen, given its stored size: the
   /// display aspect the encode will have. A worker that reports no aspect
@@ -42,8 +37,7 @@ class PreviewFrameInfo {
       outputDar ?? pixels.width / pixels.height * (outputSar ?? 1.0);
 
   /// The last `PREVIEW_INFO:` line in a worker's stderr, or null if there is
-  /// none. A worker from before sub-frames reports only `frame=`, which reads
-  /// as a single real frame.
+  /// none. A worker from before task #146 reports no `output=`.
   static PreviewFrameInfo? parse(String stderr) {
     final lines = stderr
         .split('\n')
@@ -61,11 +55,9 @@ class PreviewFrameInfo {
 
     final frame = integer('frame');
     if (frame == null) return null;
-    final subFrames = (integer('sub_frames') ?? 1).clamp(1, 1 << 20);
     return PreviewFrameInfo(
       frame: frame,
-      subFrame: (integer('sub_frame') ?? 0).clamp(0, subFrames - 1),
-      subFrames: subFrames,
+      output: integer('output'),
       generated: integer('generated') == 1,
       outputSar: parseRatio(fields['sar']),
       outputDar: parseRatio(fields['dar']),

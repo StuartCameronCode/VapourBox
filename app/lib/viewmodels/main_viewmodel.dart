@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
@@ -11,6 +12,7 @@ import '../models/filter_registry.dart';
 import '../models/native_res_report.dart';
 import '../models/noise_halo_report.dart';
 import '../models/encoding_settings.dart';
+import '../models/output_timeline.dart';
 import '../models/parameter_converter.dart';
 import '../models/preview_frame_info.dart';
 import '../models/progress_info.dart';
@@ -160,12 +162,16 @@ class MainViewModel extends ChangeNotifier {
   CancelToken? _previewCancelToken;
   Timer? _previewDebounceTimer;
   int _previewGeneration = 0;
-  // Which of the previewed source frame's output frames to show (issue #129),
-  // kept while the same frame of the same item is previewed, and what the
-  // worker said it rendered.
-  int _previewSubFrame = 0;
-  ({String itemId, int frame})? _previewSubFrameFor;
+  // What the worker said it rendered, and for which request (task #146).
   PreviewFrameInfo? _previewFrameInfo;
+  ({String itemId, int frame, int? output})? _previewFrameInfoFor;
+  // The output timeline the step controls move through (task #146), the key
+  // it was asked for (item, pipeline, in/out points), and the output frame
+  // the step controls last selected.
+  OutputTimeline? _outputTimeline;
+  String? _outputTimelineKey;
+  String? _outputTimelineItemId;
+  ({String itemId, int frame})? _selectedOutput;
   Timer? _zoomDebounceTimer;
   bool _isLoadingZoomedThumbnails = false;
 
@@ -804,22 +810,142 @@ class MainViewModel extends ChangeNotifier {
   List<String> get previewLog => _previewGenerator.previewLog;
   String? get previewError => _previewGenerator.lastError;
 
-  /// What the processed preview of the current frame shows: which of its
-  /// output frames, and whether that one is generated. Null while none has
-  /// rendered for this frame.
-  PreviewFrameInfo? get previewFrameInfo =>
-      _previewFrameInfo?.frame == currentFrameIndex ? _previewFrameInfo : null;
+  /// What the processed preview of the current frame shows: the output frame
+  /// it rendered and whether it is generated. Null while none has rendered
+  /// for this frame.
+  PreviewFrameInfo? get previewFrameInfo {
+    final item = selectedItem;
+    if (item == null || _previewFrameInfo == null) return null;
+    return _previewFrameInfoFor == _previewRequestFor(item) ? _previewFrameInfo : null;
+  }
 
-  /// Show the previous / next output frame of the current source frame —
-  /// under a frame rate conversion, the frames made between this source frame
-  /// and the next. Does nothing past either end.
-  void stepPreviewSubFrame(int delta) {
-    final info = previewFrameInfo;
-    if (info == null || !info.hasSubFrames) return;
-    final next = (info.subFrame + delta).clamp(0, info.subFrames - 1);
-    if (next == info.subFrame) return;
-    _previewSubFrame = next;
-    _generateProcessedPreview();
+  /// The request a preview of [item]'s current position makes.
+  ({String itemId, int frame, int? output}) _previewRequestFor(QueueItem item) {
+    final frame = item.seeksAllowed ? _frameForPosition(item.scrubberPosition) : 0;
+    return (itemId: item.id, frame: frame, output: _previewOutputFrame(item));
+  }
+
+  /// The output frame number a preview of [item] asks for, or null to ask
+  /// by source frame (no rate change, or no timeline yet).
+  int? _previewOutputFrame(QueueItem item) {
+    final timeline = _timelineFor(item);
+    if (timeline == null || timeline.isIdentity || !item.seeksAllowed) return null;
+    return currentOutputFrame;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Output timeline (task #146): the step controls move one output frame at a
+  // time. The worker reports the timeline; output N is source frame N when no
+  // pass changes the frame rate.
+  // ---------------------------------------------------------------------------
+
+  OutputTimeline? _timelineFor(QueueItem item) =>
+      _outputTimelineItemId == item.id ? _outputTimeline : null;
+
+  /// The selected video's output timeline, or null until the worker has
+  /// reported it (the controls then step source frames).
+  OutputTimeline? get outputTimeline {
+    final item = selectedItem;
+    return item == null ? null : _timelineFor(item);
+  }
+
+  /// Whether the step controls move through output frames that differ from
+  /// source frames (a pass changes the frame rate).
+  bool get stepsOutputFrames =>
+      !(outputTimeline?.isIdentity ?? true);
+
+  /// The output frame the step controls are on: the one last stepped to,
+  /// while the scrubber is still on its source frame, else the first output
+  /// of the current source frame. Source frame index when there is no rate
+  /// change.
+  int get currentOutputFrame {
+    final timeline = outputTimeline;
+    final frame = currentFrameIndex;
+    if (timeline == null || timeline.isIdentity) return frame;
+    final selected = _selectedOutput;
+    if (selected != null &&
+        selected.itemId == selectedItem?.id &&
+        selected.frame >= 0 &&
+        selected.frame <= timeline.lastOutput &&
+        timeline.sourceFrame(selected.frame) == frame) {
+      return selected.frame;
+    }
+    return timeline.outputForSourceFrame(frame);
+  }
+
+  /// The last output frame number (the last source frame without a rate
+  /// change).
+  int get lastOutputFrame {
+    final timeline = outputTimeline;
+    if (timeline == null || timeline.isIdentity) return totalFrames - 1;
+    return timeline.lastOutput;
+  }
+
+  /// Where the current output frame falls, in source frames: fractional
+  /// between frames under a rate change.
+  double get currentSourcePosition {
+    final timeline = outputTimeline;
+    if (timeline == null || timeline.isIdentity) return currentFrameIndex.toDouble();
+    return timeline.sourcePosition(currentOutputFrame);
+  }
+
+  /// The current output frame's time in seconds, on the source's clock.
+  double get currentTime {
+    if (!stepsOutputFrames) return scrubberPosition * videoDuration;
+    final fps = _previewGenerator.frameRate;
+    return fps > 0 ? currentSourcePosition / fps : scrubberPosition * videoDuration;
+  }
+
+  bool get canStepBack => totalFrames > 0 && currentOutputFrame > 0;
+  bool get canStepForward => totalFrames > 0 && currentOutputFrame < lastOutputFrame;
+
+  /// Ask the worker for [item]'s output timeline if the pipeline or its
+  /// in/out points changed since it last answered.
+  Future<void> _refreshOutputTimeline(QueueItem item) async {
+    final key = [
+      item.id,
+      jsonEncode(_processingPipeline.toJson()),
+      item.inPointFrame,
+      item.outPointFrame,
+      totalFrames,
+    ].join('|');
+    if (key == _outputTimelineKey) return;
+    final timeline = await _previewGenerator.outputTimeline(
+      pipeline: _processingPipeline,
+      fieldOrder: effectiveFieldOrder,
+      encodingSettings: _encodingSettings,
+      startFrame: item.inPointFrame,
+      endFrame: item.outPointFrame,
+    );
+    // A newer request, or another video, got there first.
+    if (selectedItem?.id != item.id) return;
+    _outputTimelineKey = key;
+    if (timeline != _outputTimeline || _outputTimelineItemId != item.id) {
+      _outputTimeline = timeline;
+      _outputTimelineItemId = item.id;
+      // A different timeline numbers its outputs differently: start again
+      // from the current source frame's first.
+      _selectedOutput = null;
+      notifyListeners();
+    }
+  }
+
+  /// Seek to output frame [n] of the output timeline, clamped to it.
+  Future<void> seekToOutputFrame(int n) async {
+    final item = selectedItem;
+    final timeline = outputTimeline;
+    if (item == null) return;
+    if (timeline == null || timeline.isIdentity) return seekToFrame(n);
+    final target = timeline.clamp(n);
+    _selectedOutput = (itemId: item.id, frame: target);
+    final frame = timeline.sourceFrame(target);
+    if (frame == currentFrameIndex) {
+      // Same source frame: only the processed side changes.
+      notifyListeners();
+      _requestPreviewUpdate();
+      return;
+    }
+    await seekToFrame(frame);
   }
 
   /// Total number of source frames in the loaded video (0 if not loaded).
@@ -845,14 +971,20 @@ class MainViewModel extends ChangeNotifier {
     await setScrubberPosition(_positionForFrame(clamped));
   }
 
-  /// Step the scrubber by a signed number of frames (e.g. -1 / +1).
-  Future<void> stepFrame(int delta) => seekToFrame(currentFrameIndex + delta);
+  /// Step by a signed number of output frames (e.g. -1 / +1): source frames
+  /// when no pass changes the frame rate (task #146).
+  Future<void> stepFrame(int delta) => stepsOutputFrames
+      ? seekToOutputFrame(currentOutputFrame + delta)
+      : seekToFrame(currentFrameIndex + delta);
 
   /// Jump to the first frame.
-  Future<void> goToStart() => seekToFrame(0);
+  Future<void> goToStart() =>
+      stepsOutputFrames ? seekToOutputFrame(0) : seekToFrame(0);
 
   /// Jump to the last frame.
-  Future<void> goToEnd() => seekToFrame(totalFrames - 1);
+  Future<void> goToEnd() => stepsOutputFrames
+      ? seekToOutputFrame(lastOutputFrame)
+      : seekToFrame(totalFrames - 1);
 
   /// Jump to the in point, if one is set.
   Future<void> goToInPoint() async {
@@ -1846,23 +1978,28 @@ class MainViewModel extends ChangeNotifier {
 
     final cancelToken = CancelToken();
     _previewCancelToken = cancelToken;
-    // While the reset scan is pending only frame 0 is decoded (task #55).
-    final frameNumber =
-        item.seeksAllowed ? _frameForPosition(item.scrubberPosition) : 0;
-    // A different frame starts again from its first output frame.
-    final subFrameFor = (itemId: item.id, frame: frameNumber);
-    if (_previewSubFrameFor != subFrameFor) {
-      _previewSubFrameFor = subFrameFor;
-      _previewSubFrame = 0;
-    }
 
     try {
+      // The preview asks by output frame when the pipeline changes the frame
+      // rate (task #146), so the timeline must describe this pipeline.
+      await _refreshOutputTimeline(item);
+      if (generation != _previewGeneration || cancelToken.isCancelled) {
+        if (generation == _previewGeneration) {
+          _isGeneratingPreview = false;
+          notifyListeners();
+        }
+        return;
+      }
+      // While the reset scan is pending only frame 0 is decoded (task #55).
+      final request = _previewRequestFor(item);
+      final frameNumber = request.frame;
+
       final preview = await _previewGenerator.generateProcessedPreview(
         frameNumber: frameNumber,
         pipeline: _processingPipeline,
         fieldOrder: effectiveFieldOrder,
         encodingSettings: _encodingSettings,
-        subFrame: _previewSubFrame,
+        outputFrame: request.output,
         startFrame: item.inPointFrame,
         endFrame: item.outPointFrame,
         pitchFactorsPath: item.pitchFactorsPath,
@@ -1872,9 +2009,7 @@ class MainViewModel extends ChangeNotifier {
       if (generation == _previewGeneration && !cancelToken.isCancelled) {
         _acceptProcessedPreview(
             item, preview, preview == null ? null : _previewGenerator.lastFrameInfo);
-        // The worker clamps to the frames there are, e.g. after the frame
-        // rate pass is switched off; step on from what it showed.
-        if (_previewFrameInfo != null) _previewSubFrame = _previewFrameInfo!.subFrame;
+        _previewFrameInfoFor = request;
       }
     } catch (e) {
       // Ignore errors from cancelled previews
@@ -1906,6 +2041,21 @@ class MainViewModel extends ChangeNotifier {
     final item = selectedItem;
     if (item == null) return;
     _acceptProcessedPreview(item, preview, info);
+    _previewFrameInfoFor = info == null
+        ? null
+        : (itemId: item.id, frame: info.frame, output: info.output);
+    notifyListeners();
+  }
+
+  /// Give the selected video an output timeline as the worker would, for
+  /// tests of the step controls (task #146).
+  @visibleForTesting
+  void debugSetOutputTimeline(OutputTimeline? timeline) {
+    final item = selectedItem;
+    if (item == null) return;
+    _outputTimeline = timeline;
+    _outputTimelineItemId = item.id;
+    _selectedOutput = null;
     notifyListeners();
   }
 
