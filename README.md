@@ -169,7 +169,7 @@ Every filter explains in place what it does and when to use it. Where two filter
 - Zoom the preview with the **mouse wheel** or **pinch**; **double-click** resets it. **1:1** shows actual pixels, the way to judge fine detail, and **Fit** shows the whole frame.
 - The **mouse wheel** or **pinch** also zooms the timeline around the cursor, and **Shift+wheel** or a **two-finger swipe** pans it.
 - **Set In** / **Set Out** process only part of the source, handy for trying settings on a short section.
-- When one source frame becomes several output frames — a frame rate conversion, or double-rate deinterlacing — the frame buttons step through the output's frames one at a time. The readout shows the output frame number and where it falls in the source (fractional between source frames, e.g. `Frame 12.4 · Output 31`), and marks frames the conversion **generated**. They are exactly the frames the final video will contain.
+- When one source frame becomes several output frames — a frame rate conversion, or double-rate deinterlacing — the frame buttons step through the output's frames one at a time. The readout shows the output frame number and where it falls in the source (fractional between source frames, e.g. `Src 12.4 · Dst 31`; hover it for the totals), and marks frames the conversion **generated**. They are exactly the frames the final video will contain.
 
 </details>
 

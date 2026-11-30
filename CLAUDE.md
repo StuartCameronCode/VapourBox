@@ -2297,9 +2297,10 @@ time (task #146)**; there is no separate sub-frame stepper.
   through output frames (`currentOutputFrame`, `seekToOutputFrame`) whenever
   the timeline is not 1:1, the scrubber following each output's source
   frame; a scrubber move shows the new source frame's first output. The
-  readout (`previewFrameReadout`) shows `Frame 12.4 / 2999 · Output 31 /
-  7497`, `· generated` for an interpolated frame, and just `Frame 12 / 2999`
-  with no rate change. An older worker (no timeline) steps source frames.
+  readout (`previewFrameReadout`) shows `Src 12.4 · Dst 31`, `· generated`
+  for an interpolated frame, and just `Frame 12` with no rate change; no
+  totals (the time line shows the length), which the tooltip
+  (`previewFrameTooltip`) gives. Not In / Out: those name the trim points. An older worker (no timeline) steps source frames.
 
 - **A retime's phase depends on where its clip starts.** The preview's clip
   starts at its window, the encode's at its in-point, so at a ratio that
