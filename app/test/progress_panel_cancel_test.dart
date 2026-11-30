@@ -21,6 +21,10 @@ void main() {
   late Directory dir;
   late List<List<String>> revealed;
   final original = FileReveal.instance;
+  // The host's own path style: a fake macOS can't take the folder of a
+  // Windows temp path (posix dirname of `C:\\...` is `.`).
+  final windows = Platform.isWindows;
+  final label = windows ? 'Show in Explorer' : 'Show in Finder';
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('vapourbox_progress_panel_');
@@ -29,7 +33,7 @@ void main() {
         runner: runner, continuityService: const NoSourceModelContinuity());
     revealed = [];
     FileReveal.instance = FileReveal(
-      operatingSystem: 'macos',
+      operatingSystem: windows ? 'windows' : 'macos',
       run: (exe, args) async {
         revealed.add([exe, ...args]);
         return ProcessResult(0, 0, '', '');
@@ -66,12 +70,12 @@ void main() {
     await pumpPanel(tester);
 
     expect(find.text('Cancel'), findsOneWidget);
-    await tester.tap(find.text('Show in Finder'));
+    await tester.tap(find.text(label));
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
 
     // Not written yet: its folder opens.
     expect(revealed, [
-      ['open', dir.path]
+      [windows ? 'explorer' : 'open', dir.path]
     ]);
   });
 
@@ -86,13 +90,15 @@ void main() {
     expect(vm.state, ProcessingState.cancelled);
     expect(find.text('Cancelled'), findsOneWidget);
     expect(find.text(out.path), findsOneWidget);
-    expect(find.text('Show in Finder'), findsOneWidget);
+    expect(find.text(label), findsOneWidget);
     expect(find.text('Delete Partial File'), findsOneWidget);
 
-    await tester.tap(find.text('Show in Finder'));
+    await tester.tap(find.text(label));
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     expect(revealed, [
-      ['open', '-R', out.path]
+      windows
+          ? ['explorer', '/select,', out.path.replaceAll('/', r'\')]
+          : ['open', '-R', out.path]
     ]);
 
     await tester.tap(find.text('Done'));
@@ -134,7 +140,7 @@ void main() {
     await pumpPanel(tester);
 
     expect(find.text('No output was written.'), findsOneWidget);
-    expect(find.text('Show in Finder'), findsNothing);
+    expect(find.text(label), findsNothing);
     expect(find.text('Delete Partial File'), findsNothing);
     expect(find.text('Done'), findsOneWidget);
   });
