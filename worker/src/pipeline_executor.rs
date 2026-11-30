@@ -2326,7 +2326,6 @@ impl PipelineExecutor {
         }
     }
 
-    /// Terminate all processes.
     /// Stop a cancelled encode so its output is a playable partial file
     /// (task #148): end the decoder and vspipe, so the encoder reads the end
     /// of its input and writes its trailer (an MP4's `moov`, MKV's cues),
@@ -2377,6 +2376,7 @@ impl PipelineExecutor {
         }
     }
 
+    /// Terminate all processes.
     fn terminate(&mut self) {
         if let Some(ref mut decoder) = self.decoder_process {
             let _ = decoder.kill();
