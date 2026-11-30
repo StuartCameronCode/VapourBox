@@ -123,7 +123,7 @@ def main():
         m["ticks"] = tpos.tolist()
 
         # Clipping: the reference raised 12 dB, then hard-clipped at its own
-        # 95th-percentile peak... the truth is the raised, unclipped signal.
+        # 99.5th-percentile peak; the truth is the raised, unclipped signal.
         loud = ref * 4.0
         thr = float(np.percentile(np.abs(loud), 99.5))
         write_f32(os.path.join(FX, f"{name}_clipref.wav"), loud)

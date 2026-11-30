@@ -194,7 +194,7 @@ music.</li>
 "noise removed" there is small for every gentle denoiser; SI-SDR is the fairer comparison on these fixtures.</p>
 
 <h3>4.2 Hum: dehum_adaptive passes</h3>
-<!--T:hum--><div class=tablewrap><table><caption>Hum: a 50 Hz series of 8 harmonics at −35 dBFS, steady and wandering ±0.5 %. Residual = hum energy left at the 8 harmonics (dBFS, lower is better; input −33.5); low band = mean |dB| from the reference at 40–400 Hz away from the harmonics, loud frames (input in brackets in the text).</caption><tr><th>Candidate</th><th>ΔSDR speech</th><th>ΔSDR music</th><th>ΔSDR speech, wandering</th><th>ΔSDR music, wandering</th><th>residual speech</th><th>residual speech, wandering</th><th>residual music, wandering</th><th>low band speech</th><th>clean SDR speech</th></tr><tr><td>bandreject 50/100/150 q=8 (worker)</td><td>+3.4</td><td>+1.4</td><td>+3.4</td><td>+1.4</td><td>−44.1</td><td>−43.5</td><td>−43.0</td><td>2.55</td><td>14.9</td></tr><tr><td>cathar dehum 50 Hz x8 (fixed)</td><td>−1.7</td><td>−1.4</td><td>−1.8</td><td>−1.6</td><td>−47.0</td><td>−40.1</td><td>−35.5</td><td>2.41</td><td>8.8</td></tr><tr class=best><td>cathar dehum_adaptive auto x8</td><td>+5.7</td><td>+5.3</td><td>+5.5</td><td>+5.5</td><td>−49.7</td><td>−45.5</td><td>−41.3</td><td>2.36</td><td>identical</td></tr></table></div><!--/T:hum-->
+<!--T:hum--><div class=tablewrap><table><caption>Hum: a 50 Hz series of 8 harmonics at −35 dBFS, steady and wandering ±0.5 %. Residual = hum energy left at the 8 harmonics (dBFS, lower is better; input −33.5); low band = mean |dB| from the reference at 40–400 Hz away from the harmonics, loud frames (input in brackets in the text).</caption><tr><th>Candidate</th><th>ΔSDR speech</th><th>ΔSDR music</th><th>ΔSDR speech, wandering</th><th>ΔSDR music, wandering</th><th>ΔSDR tone</th><th>ΔSDR tone, wandering</th><th>residual speech</th><th>residual speech, wandering</th><th>residual music</th><th>residual music, wandering</th><th>low band speech</th><th>clean SDR speech</th></tr><tr><td>bandreject 50/100/150 q=8 (worker)</td><td>+3.4</td><td>+1.4</td><td>+3.4</td><td>+1.4</td><td>+8.0</td><td>+7.9</td><td>−44.1</td><td>−43.5</td><td>−43.9</td><td>−43.0</td><td>2.55</td><td>14.9</td></tr><tr><td>cathar dehum 50 Hz x8 (fixed)</td><td>−1.7</td><td>−1.4</td><td>−1.8</td><td>−1.6</td><td>+7.4</td><td>+6.5</td><td>−47.0</td><td>−40.1</td><td>−44.4</td><td>−35.5</td><td>2.41</td><td>8.8</td></tr><tr class=best><td>cathar dehum_adaptive auto x8</td><td>+5.7</td><td>+5.3</td><td>+5.5</td><td>+5.5</td><td>+14.2</td><td>+14.0</td><td>−49.7</td><td>−45.5</td><td>−39.5</td><td>−41.3</td><td>2.36</td><td>identical</td></tr></table></div><!--/T:hum-->
 <figure><a href="img/1-hum-wander-spectrograms.png"><img src="img/1-hum-wander-spectrograms.png" width="100%" alt="Four low-band spectrograms"></a>
 <figcaption>Figure 1. Speech, 0–450 Hz, with the wandering 50 Hz series. The worker's notches remove the
 first three lines and leave 200–400 Hz humming; <code>dehum_adaptive</code> removes all eight and its
@@ -216,7 +216,7 @@ misses a wandering line).</li>
 <p>Cathar's <code>declick</code> compares each sample to the RMS of a 64-sample window <i>that includes the
 click</i>, so a ~1 ms pop raises its own threshold: at the CLI's default (10) and the vhs chain's (8) it
 detected <b>nothing</b>, on clicks or ticks (output byte-identical). Widened to 512 samples it acts, but loses
-to adeclick on ticks (+6.5 to +9.2 dB against +18.9 to +25.2) and alters clean speech at threshold 3 (25.7 dB).</p>
+to adeclick on ticks (+6.5 to +9.2 dB against +18.9 to +25.2) and alters clean speech at threshold 3 (25.6 dB).</p>
 
 <h3>4.4 Clipping: A-SPADE is the best result here, and too slow</h3>
 <!--T:clip--><div class=tablewrap><table><caption>Clipping: the programme raised 12 dB and cut at its 99.5th-percentile peak (1–1.7 % of samples). ΔSDR overall and inside the clipped runs (±4 samples). Speed is in §5.</caption><tr><th>Candidate</th><th>ΔSDR speech</th><th>ΔSDR music</th><th>ΔSDR tone</th><th>in clipped runs, speech</th><th>in clipped runs, music</th></tr><tr><td>adeclip (worker default)</td><td>+2.8</td><td>+1.0</td><td>−12.4</td><td>+3.5</td><td>+4.5</td></tr><tr class=best><td>cathar declip A-SPADE</td><td>+11.9</td><td>+6.9</td><td>+17.4</td><td>+10.6</td><td>+5.6</td></tr><tr><td>cathar declip cubic</td><td>−9.6</td><td>−11.4</td><td>−17.6</td><td>−10.0</td><td>−12.3</td></tr></table></div><!--/T:clip-->
@@ -243,8 +243,8 @@ smoothly to about −4 dB at 20 kHz: cathar shifts it by linear interpolation
 (<code>align.rs</code>, <code>shift_fractional</code>).</figcaption></figure>
 <ul>
 <li>The skew goes from 14.3 samples to 0.08–0.14; SI-SDR from ~0 to 35–40 dB (the skew is nearly all of the
-input's error). On clean sound GCC-PHAT finds no skew worth the name (SI-SDR 90–94 dB after; the correlation
-method 41–44).</li>
+input's error). On clean sound GCC-PHAT finds no skew worth the name (SI-SDR 90–97 dB after; the correlation
+method 41–44 on speech and music, 79 on the tone).</li>
 <li>A real spaced-microphone stereo recording has inter-channel delays that are not a fault; the step must be
 opt-in, for a mono source on a stereo tape (VHS linear tracks, hi-fi transfers of mono).</li>
 <li>On the tone programme the L/R-lag metric reads the sine's period ambiguously (−12.9 samples after
