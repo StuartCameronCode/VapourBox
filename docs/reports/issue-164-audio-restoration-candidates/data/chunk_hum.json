@@ -1,0 +1,50 @@
+[
+ {
+  "hum_in_db": -33.53,
+  "hum_residual_db": -40.17,
+  "programme": "speech",
+  "sdr": 16.36,
+  "sdr_in": 10.45,
+  "variant": "whole file"
+ },
+ {
+  "hum_in_db": -33.53,
+  "hum_residual_db": -40.12,
+  "programme": "speech",
+  "sdr": 16.29,
+  "sdr_in": 10.45,
+  "variant": "30 s chunks"
+ },
+ {
+  "hum_in_db": -33.53,
+  "hum_residual_db": -40.17,
+  "programme": "speech",
+  "sdr": 16.37,
+  "sdr_in": 10.45,
+  "variant": "60 s chunks"
+ },
+ {
+  "hum_in_db": -33.53,
+  "hum_residual_db": -42.73,
+  "programme": "music",
+  "sdr": 18.5,
+  "sdr_in": 10.5,
+  "variant": "whole file"
+ },
+ {
+  "hum_in_db": -33.53,
+  "hum_residual_db": -39.88,
+  "programme": "music",
+  "sdr": 15.92,
+  "sdr_in": 10.5,
+  "variant": "30 s chunks"
+ },
+ {
+  "hum_in_db": -33.53,
+  "hum_residual_db": -38.35,
+  "programme": "music",
+  "sdr": 15.98,
+  "sdr_in": 10.5,
+  "variant": "60 s chunks"
+ }
+]

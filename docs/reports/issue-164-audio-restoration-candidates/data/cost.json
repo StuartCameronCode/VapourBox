@@ -1,0 +1,460 @@
+{
+ "anlmdn_crash": [
+  {
+   "exit_codes": [
+    0,
+    0,
+    0
+   ],
+   "filter_threads": "auto",
+   "seconds": 30
+  },
+  {
+   "exit_codes": [
+    -11,
+    -11,
+    0
+   ],
+   "filter_threads": "1",
+   "seconds": 30
+  },
+  {
+   "exit_codes": [
+    -6,
+    -6,
+    -6
+   ],
+   "filter_threads": "auto",
+   "seconds": 35
+  },
+  {
+   "exit_codes": [
+    -6,
+    -6,
+    -6
+   ],
+   "filter_threads": "1",
+   "seconds": 35
+  },
+  {
+   "exit_codes": [
+    -6,
+    -6,
+    -6
+   ],
+   "filter_threads": "auto",
+   "seconds": 60
+  },
+  {
+   "exit_codes": [
+    -6,
+    -6,
+    -6
+   ],
+   "filter_threads": "1",
+   "seconds": 60
+  }
+ ],
+ "chunking": [
+  {
+   "identical": false,
+   "max_abs_diff_at_seams": 0.5669752955436707,
+   "max_abs_diff_elsewhere": 0.5669752955436707,
+   "op": "cathar declip A-SPADE",
+   "sdr_whole_vs_chunked": 21.2
+  },
+  {
+   "identical": false,
+   "max_abs_diff_at_seams": 0.021402109414339066,
+   "max_abs_diff_elsewhere": 0.02660958096385002,
+   "op": "cathar declick AR",
+   "sdr_whole_vs_chunked": 59.2
+  },
+  {
+   "identical": false,
+   "max_abs_diff_at_seams": 0.05189760774374008,
+   "max_abs_diff_elsewhere": 0.19879156351089478,
+   "op": "cathar dehum_adaptive",
+   "sdr_whole_vs_chunked": 28.2
+  },
+  {
+   "identical": false,
+   "max_abs_diff_at_seams": 0.000874444842338562,
+   "max_abs_diff_elsewhere": 0.0,
+   "op": "cathar decrackle",
+   "sdr_whole_vs_chunked": 103.2
+  },
+  {
+   "identical": false,
+   "max_abs_diff_at_seams": 1.3251383304595947,
+   "max_abs_diff_elsewhere": 1.4443745613098145,
+   "op": "cathar dewow",
+   "sdr_whole_vs_chunked": -52.4
+  },
+  {
+   "identical": false,
+   "max_abs_diff_at_seams": 5.960464477539063e-08,
+   "max_abs_diff_elsewhere": 0.0,
+   "op": "cathar inpaint_auto",
+   "sdr_whole_vs_chunked": 171.1
+  }
+ ],
+ "determinism": [
+  {
+   "identical": true,
+   "op": "ffmpeg adeclip"
+  },
+  {
+   "identical": true,
+   "op": "ffmpeg adeclick t=2"
+  },
+  {
+   "identical": true,
+   "op": "ffmpeg bandreject x3"
+  },
+  {
+   "identical": true,
+   "op": "ffmpeg afftdn (worker)"
+  },
+  {
+   "identical": true,
+   "op": "ffmpeg afwtdn"
+  },
+  {
+   "identical": true,
+   "op": "cathar declip A-SPADE"
+  },
+  {
+   "identical": true,
+   "op": "cathar declick AR"
+  },
+  {
+   "identical": true,
+   "op": "cathar dehum_adaptive"
+  },
+  {
+   "identical": true,
+   "op": "cathar denoise coherent"
+  },
+  {
+   "identical": true,
+   "op": "cathar decrackle"
+  },
+  {
+   "identical": true,
+   "op": "cathar dewow"
+  },
+  {
+   "identical": true,
+   "op": "cathar azimuth GCC-PHAT"
+  },
+  {
+   "identical": true,
+   "op": "cathar inpaint_auto"
+  },
+  {
+   "identical": true,
+   "op": "cathar vhs_restore"
+  }
+ ],
+ "speed": [
+  {
+   "op": "ffmpeg adeclip",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 33,
+     "realtime_x": 10.6,
+     "secs": 5.68
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 33,
+     "realtime_x": 17.3,
+     "secs": 34.75
+    },
+    {
+     "minutes": 30,
+     "peak_rss_mb": 34,
+     "realtime_x": 16.8,
+     "secs": 107.06
+    }
+   ]
+  },
+  {
+   "op": "ffmpeg adeclick t=2",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 29,
+     "realtime_x": 19.5,
+     "secs": 3.08
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 30,
+     "realtime_x": 19.6,
+     "secs": 30.56
+    },
+    {
+     "minutes": 30,
+     "peak_rss_mb": 28,
+     "realtime_x": 14.9,
+     "secs": 120.49
+    }
+   ]
+  },
+  {
+   "op": "ffmpeg bandreject x3",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 20,
+     "realtime_x": 570.5,
+     "secs": 0.11
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 21,
+     "realtime_x": 952.7,
+     "secs": 0.63
+    },
+    {
+     "minutes": 30,
+     "peak_rss_mb": 21,
+     "realtime_x": 931.8,
+     "secs": 1.93
+    }
+   ]
+  },
+  {
+   "op": "ffmpeg afftdn (worker)",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 20,
+     "realtime_x": 187.9,
+     "secs": 0.32
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 23,
+     "realtime_x": 305.3,
+     "secs": 1.97
+    },
+    {
+     "minutes": 30,
+     "peak_rss_mb": 23,
+     "realtime_x": 296.9,
+     "secs": 6.06
+    }
+   ]
+  },
+  {
+   "op": "ffmpeg afwtdn",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 25,
+     "realtime_x": 242.4,
+     "secs": 0.25
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 26,
+     "realtime_x": 312.0,
+     "secs": 1.92
+    },
+    {
+     "minutes": 30,
+     "peak_rss_mb": 27,
+     "realtime_x": 307.5,
+     "secs": 5.85
+    }
+   ]
+  },
+  {
+   "op": "cathar declip A-SPADE",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 442,
+     "realtime_x": 1.1,
+     "secs": 54.29
+    }
+   ]
+  },
+  {
+   "op": "cathar declick AR",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 83,
+     "realtime_x": 316.2,
+     "secs": 0.19
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 588,
+     "realtime_x": 41.2,
+     "secs": 14.56
+    },
+    {
+     "minutes": 30,
+     "peak_rss_mb": 1528,
+     "realtime_x": 3.8,
+     "secs": 475.06
+    }
+   ]
+  },
+  {
+   "op": "cathar dehum_adaptive",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 57,
+     "realtime_x": 447.2,
+     "secs": 0.13
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 471,
+     "realtime_x": 468.1,
+     "secs": 1.28
+    },
+    {
+     "minutes": 30,
+     "peak_rss_mb": 1393,
+     "realtime_x": 554.1,
+     "secs": 3.25
+    }
+   ]
+  },
+  {
+   "op": "cathar denoise coherent",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 68,
+     "realtime_x": 278.1,
+     "secs": 0.22
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 586,
+     "realtime_x": 308.1,
+     "secs": 1.95
+    },
+    {
+     "minutes": 30,
+     "peak_rss_mb": 1703,
+     "realtime_x": 286.1,
+     "secs": 6.29
+    }
+   ]
+  },
+  {
+   "op": "cathar decrackle",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 71,
+     "realtime_x": 599.0,
+     "secs": 0.1
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 615,
+     "realtime_x": 740.3,
+     "secs": 0.81
+    },
+    {
+     "minutes": 30,
+     "peak_rss_mb": 1794,
+     "realtime_x": 674.5,
+     "secs": 2.67
+    }
+   ]
+  },
+  {
+   "op": "cathar dewow",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 103,
+     "realtime_x": 11.3,
+     "secs": 5.32
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 942,
+     "realtime_x": 11.3,
+     "secs": 52.93
+    },
+    {
+     "minutes": 30,
+     "peak_rss_mb": 1605,
+     "realtime_x": 11.4,
+     "secs": 157.61
+    }
+   ]
+  },
+  {
+   "op": "cathar azimuth GCC-PHAT",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 61,
+     "realtime_x": 678.7,
+     "secs": 0.09
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 476,
+     "realtime_x": 904.2,
+     "secs": 0.66
+    },
+    {
+     "minutes": 30,
+     "peak_rss_mb": 1397,
+     "realtime_x": 783.8,
+     "secs": 2.3
+    }
+   ]
+  },
+  {
+   "op": "cathar inpaint_auto",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 56,
+     "realtime_x": 703.4,
+     "secs": 0.09
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 471,
+     "realtime_x": 858.4,
+     "secs": 0.7
+    },
+    {
+     "minutes": 30,
+     "peak_rss_mb": 1388,
+     "realtime_x": 700.3,
+     "secs": 2.57
+    }
+   ]
+  },
+  {
+   "op": "cathar vhs_restore",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 591,
+     "realtime_x": 1.1,
+     "secs": 53.94
+    }
+   ]
+  }
+ ]
+}

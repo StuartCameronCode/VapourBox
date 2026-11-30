@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audio Restoration Candidates</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f3f0; --surface-1: #fcfcfb; --border: #dddcd7;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+    --code-bg: #efeeea; --best: #e3f1e6; --bad: #f6e3e1; --warn: #9a6700; --bar: #3b6fb6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #121211; --surface-1: #1a1a19; --border: #34332f;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #96958c;
+      --code-bg: #242422; --best: #1d3324; --bad: #3a2321; --warn: #d9a400; --bar: #7aa7e6;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 44px 0 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  .sub { color: var(--text-secondary); margin: 0 0 20px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  .limit { border-left: 3px solid var(--warn); padding: 6px 12px; margin: 12px 0; color: var(--text-secondary); }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; margin: 14px 0 22px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 4px 10px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  tr.best td { background: var(--best); }
+  tr.bad td { background: var(--bad); }
+  figure { margin: 18px 0 26px; }
+  figcaption { color: var(--text-secondary); font-size: 13.5px; margin-top: 6px; }
+  svg text { fill: var(--text-secondary); font: 12px -apple-system, sans-serif; }
+  svg .bar { fill: var(--bar); }
+  svg .axis { stroke: var(--border); }
+</style>
+</head>
+<body>
+<main>
+<h1>Issue #164: which outside audio restoration tools are worth integrating</h1>
+<p class="sub">2026-11-30 · task 147 · cathar 0.8.0 (crates.io) · ffmpeg 9.0.2 (deps bundle, macOS arm64) ·
+deep-filter 0.5.6 · Apple Silicon (M1 class) · synthetic defects on <code>small_clip.mp4</code> ·
+scripts in <code>scripts/</code> (<code>run.sh</code> reproduces every number, table and image)</p>
+
+<div class="card">
+<p><b>Question.</b> <a href="https://github.com/StuartCameronCode/VapourBox/issues/164">Issue #164</a>
+suggests three projects (Cathar, AI Hybrid VHS Audio Restorer, Python Audio Restoration Suite) and two
+curated link lists (HyMPS) as sources for the Audio Restoration pass. Which of them, if any, would make the
+pass better, measured against what it already does with ffmpeg's filters?</p>
+<p><b>Outcome: three Cathar functions pass the decision rule; nothing else does.</b> Nothing ships with this
+report; each passing step is a follow-up task.</p>
+<ul>
+<li><b>Adaptive hum removal</b> (<code>dehum_adaptive</code>) beats the worker's three fixed
+<code>bandreject</code> notches on every programme (SI-SDR gain +5.3 to +14.2 dB against +1.4 to +8.0),
+takes as much hum out or more on speech, and leaves sound with no hum line byte-identical. On clean speech the notches alone leave an error only 14.9 dB below the speech (SI-SDR);
+the adaptive filter leaves it byte-identical.</li>
+<li><b>Stereo azimuth alignment</b> (<code>azimuth_correct</code>, GCC-PHAT) removes a 0.3 ms
+inter-channel skew to 0.1 sample and restores the mono sum's comb-filtered top octave (4.2 → 0.8 dB loss).
+The pass has no such step. Its linear-interpolation shift droops the corrected channel by up to ~4 dB at
+20 kHz, so the follow-up should take cathar's <i>estimate</i> and shift with a better interpolator.</li>
+<li><b>Dropout inpainting</b> (<code>inpaint_auto</code>) fills digital zero runs (+0.5 to +11.8 dB),
+and leaves everything else untouched. It does nothing for a real tape dropout, which is attenuated, not
+zeroed. Narrow value; adopted only because it passes the rule.</li>
+</ul>
+<p>Not adopted: <b>A-SPADE declip</b> is by far the best quality result (+6.9 to +17.4 dB against
+adeclip's +1.0 to +2.8, and −12.4 on the tone) but runs at about real time; Cathar's broadband <b>denoise</b> is no better than
+afftdn; its <b>declick</b> detects nothing at its defaults and loses to adeclick when tuned; <b>dewow</b>
+corrects nothing at tape-like wow and moves the sound by up to 49 ms; <b>decrackle</b> gains ≤ 1.4 dB on a
+vinyl defect; the <b>vhs_restore</b> chain is worse than the worker's chain on every programme. ffmpeg's
+<b>anlmdn</b> delays by 384 samples, removes nothing at useful strengths and crashes on inputs over ~30 s; <b>afwtdn</b> ties afftdn on
+speech and is worse on music. The AI Hybrid VHS Audio Restorer can't be embedded, its UVR models state no
+licence, and pyaudiorestoration offers interactive GPL-2.0 tools, not a step.</p>
+</div>
+
+<h2>1. The suggestions, triaged before measuring</h2>
+<div class="tablewrap"><table>
+<caption>What each suggestion is, and what was measured (licences read from each project, 2026-11-30)</caption>
+<tr><th>Suggestion</th><th>What it is</th><th>Licence</th><th>Measured?</th></tr>
+<tr><td><a href="https://github.com/vbasky/cathar">Cathar</a> 0.8.0</td>
+<td>Pure-Rust DSP library and CLI: denoise, dehum, declick, declip, dewow, azimuth, inpaint, decrackle, a VHS
+chain and more. No ffmpeg, no C. Every effect is a function over <code>&amp;[f32]</code>.</td>
+<td>MIT OR Apache-2.0 ("The cathar Authors")</td>
+<td><b>Yes</b>, as a crate linked the way the worker would link it (<code>scripts/cathar_probe</code>), not
+its CLI: the CLI decodes the source itself (symphonia), bypassing the worker's timing rules, and has no
+linux-arm64 build</td></tr>
+<tr><td><a href="https://github.com/ventura8/AI-Hybrid-VHS-Audio-Restorer">AI Hybrid VHS Audio Restorer</a> 1.4.4</td>
+<td>A standalone Python 3.12 + PyTorch + CUDA application with its own extraction, sync and remux;
+BS-Roformer separation, UVR-DeNoise, Resemble-Enhance, RNNoise, ffmpeg chains, Cathar</td>
+<td>MIT (code); UVR weights: none stated (below)</td>
+<td>No: it is an application, not a step. Its benchmark method is reused (§3)</td></tr>
+<tr><td>UVR-DeNoise / UVR-DeNoise-Lite (from the above)</td>
+<td>VR-architecture PyTorch models (<code>.pth</code>), from the <code>TRvlvr/model_repo</code> release
+<code>all_public_uvr_models</code></td>
+<td><b>None stated</b>: the repository has no licence, an empty README and empty release notes</td>
+<td>No: a model we cannot state a licence for cannot be offered (CLAUDE.md, "Attribution")</td></tr>
+<tr><td><a href="https://github.com/HENDRIX-ZT2/pyaudiorestoration">pyaudiorestoration</a></td>
+<td>Interactive Qt/vispy tools: wow &amp; flutter from a hand-traced curve, speed matching to the hum,
+differential EQ, spectral alignment, dropout restoration</td>
+<td>GPL-2.0 (GitHub's SPDX; "only" or "or later" not confirmed)</td>
+<td>No code taken. Its two automatic ideas are measured through Cathar's equivalents: wow correction by
+tracking a tone (<code>dewow</code>) and dropout restoration (<code>inpaint_auto</code>)</td></tr>
+<tr><td>RNNoise (ffmpeg <code>arnndn</code>, already in the bundle)</td>
+<td>Speech denoiser; needs a model file</td>
+<td>The usual model files (<code>GregorR/rnnoise-models</code>, <code>richardpl/arnndn-models</code>) state none</td>
+<td>No: no licence for the models, and DeepFilterNet already covers speech</td></tr>
+<tr><td>ffmpeg <code>anlmdn</code>, <code>afwtdn</code></td>
+<td>Broadband denoisers already in the bundle</td><td>(the bundle's ffmpeg)</td>
+<td><b>Yes</b>, against afftdn: they cost nothing to integrate</td></tr>
+<tr><td>Generative enhancers from the HyMPS lists (Resemble-Enhance, VoiceFixer, AudioSR)</td>
+<td>Synthesise speech or bandwidth rather than restore it; PyTorch</td><td>various</td>
+<td>No: they invent content and need PyTorch; a possible future add-on question</td></tr>
+<tr><td>Source separation (Demucs, BS-Roformer)</td>
+<td>"Denoise the background, keep the dialogue"</td><td>code MIT; weights vary</td>
+<td>No: out of scope here; noted as a future question</td></tr>
+</table></div>
+
+<h2>2. Fixtures</h2>
+<p>Three 14 s programmes at 48 kHz stereo, RMS −23 dBFS: <b>speech</b> (<code>small_clip.mp4</code> 5–19 s,
+the clip's only speech), <b>music</b> (40–54 s) and <b>tone</b> (a 1 kHz sine at −20 dBFS over the music at
+−35 dBFS: a stable reference pitch, the case wow correction is designed for), plus a <b>lone tone</b> for wow
+only. Each defect is injected on its own copy with its ground truth kept (<code>fixtures.py</code>, fixed
+seed): hiss (pink, −43 dBFS: 20 dB below the programme), a 50 Hz hum series of 8 harmonics at −35 dBFS steady
+and wandering ±0.5 % as tape speed does, ~1 ms clicks, one- or two-sample ticks, clipping (raised 12 dB, cut
+at the 99.5th percentile), wow &amp; flutter (0.5 Hz ±0.3 % + 6 Hz ±0.1 %), a 0.3 ms azimuth skew,
+dropouts (12 runs of 5–40 ms, zeroed or 20 dB down), crackle, and all of hiss, wandering hum, clicks,
+clipping and tape dropouts at once.</p>
+<p class="limit"><b>Correction, kept visible.</b> The first run counted <code>small_clip.mp4</code>'s own
+mains hum as programme: its speech carries 50 and 60 Hz lines 20–23 dB above their neighbours (music 7–14 dB).
+Every hum remover was penalised for removing it, and <code>dehum_adaptive</code> appeared to alter clean speech
+(SI-SDR 16.6 dB) when it was removing that hum. The references now have narrow notches (q = 30) at 50, 60,
+100, 120, 150 and 180 Hz; the numbers below are from that run.</p>
+<p class="limit"><b>Limits.</b> Synthetic defects on one clip are not a population of tapes, and there is no
+real VHS capture with sound in the repository. ventura8's benchmark ran 136 Internet Archive VHS clips and found
+Cathar's dehum <i>added</i> hum on readable humming tapes (−0.74 dB of harmonic excess removed); a synthetic
+series added to a clean recording may not reproduce what real tape hum (rectifier buzz modulated by the
+programme, sidebands, wow) does. The adaptive-hum follow-up must be checked on real captures before it ships.</p>
+
+<h2>3. Metrics and the decision rule</h2>
+<ul>
+<li><b>SI-SDR</b> of the output against the clean reference, after aligning by cross-correlation (±50 ms),
+over both channels; reported as the gain over the defective input (ΔSDR). SI-SDR punishes any change to the
+programme, so it ranks a remover that touches nothing but the defect above one that also carves the programme;
+it does not model hearing.</li>
+<li><b>ventura8's two figures</b> (<a href="https://github.com/ventura8/AI-Hybrid-VHS-Audio-Restorer/blob/main/docs/cathar_vs_auto_pure_linear_1000_benchmark.md">their benchmark</a>):
+noise removed in the frames the reference marks quiet, and programme deviation (mean |dB|, 300–3400 Hz) in the
+loud frames, both after gain-matching on the loud frames, <b>never combined</b>. With a clean reference the
+deviation is measured against the truth rather than the input.</li>
+<li><b>Per defect:</b> hum energy left at the 8 harmonics and the low band's deviation away from them; SI-SDR
+within ±1 ms of each click; inside the clipped runs; inside the gaps; the 1 kHz tone's pitch deviation; the
+channels' lag (GCC-PHAT) and the mono sum's 8–16 kHz level.</li>
+<li><b>Clean:</b> each candidate also runs on the clean reference ("identical" = byte-identical output).
+<b>Timing:</b> output lag and length. <b>Determinism</b>, <b>speed</b>, <b>peak memory</b> and
+<b>chunking</b> in §5.</li>
+</ul>
+<div class="card">
+<p><b>Decision rule</b> (from the plan, stated before any result). Adopt a Cathar function as a replacement
+method if (a) it beats the current step for its defect by ≥ 1 dB SI-SDR without more programme deviation,
+(b) it moves no sound, or by a constant that can be compensated, (c) it is deterministic, (d) its memory is
+bounded natively or by chunking shown to be exact or within a stated tolerance, and (e) it runs at ≥ 10× real
+time. A step the pass doesn't have only needs to fix its defect measurably and leave clean sound alone, plus
+(b)–(e).</p>
+</div>
+
+<h2>4. Results by defect</h2>
+
+<h3>4.1 Hiss: nothing beats afftdn</h3>
+<!--T:hiss--><div class=tablewrap><table><caption>Hiss (pink, 20 dB below the programme). ΔSDR = SI-SDR gain over the noisy input; noise removed / programme deviation are ventura8's two figures (speech only: the music and tone have no quiet frames); clean = SI-SDR when run on the clean reference; lag in samples.</caption><tr><th>Candidate</th><th>ΔSDR speech</th><th>ΔSDR music</th><th>ΔSDR tone</th><th>noise removed dB</th><th>programme dev dB</th><th>clean SDR (speech)</th><th>lag</th></tr><tr class=best><td>afftdn nr=12 (worker default)</td><td>+0.78</td><td>−2.73</td><td>−0.98</td><td>1.8</td><td>2.03</td><td>29.8</td><td>0</td></tr><tr><td>afftdn nr=24</td><td>+0.83</td><td>−3.42</td><td>−1.56</td><td>2.0</td><td>2.25</td><td>29.6</td><td>0</td></tr><tr><td>anlmdn s=1e-4</td><td>−0.12</td><td>−0.28</td><td>−0.48</td><td>0.0</td><td>2.07</td><td>35.5</td><td>384</td></tr><tr><td>anlmdn s=1e-3</td><td>−0.12</td><td>−0.28</td><td>−0.48</td><td>0.0</td><td>2.07</td><td>35.5</td><td>384</td></tr><tr><td>anlmdn s=1e-2</td><td>−0.12</td><td>−0.28</td><td>−0.48</td><td>0.0</td><td>2.07</td><td>34.7</td><td>384</td></tr><tr><td>anlmdn s=1e-1</td><td>+0.22</td><td>−0.28</td><td>−0.48</td><td>1.0</td><td>2.07</td><td>32.1</td><td>384</td></tr><tr><td>afwtdn sigma=floor</td><td>+0.79</td><td>−6.35</td><td>−4.86</td><td>1.6</td><td>2.09</td><td>30.0</td><td>0</td></tr><tr><td>afwtdn sigma=2x floor</td><td>−0.06</td><td>−12.53</td><td>−6.47</td><td>2.5</td><td>2.84</td><td>24.2</td><td>0</td></tr><tr><td>cathar denoise a=2 coherent</td><td>+0.13</td><td>−0.60</td><td>−36.11</td><td>1.0</td><td>2.00</td><td>28.7</td><td>0</td></tr><tr><td>cathar denoise a=3 coherent</td><td>+0.40</td><td>−0.60</td><td>−36.08</td><td>1.5</td><td>1.98</td><td>28.5</td><td>0</td></tr><tr><td>cathar denoise a=2 quiet-window print</td><td>−1.22</td><td>−16.79</td><td>−34.89</td><td>28.4</td><td>8.33</td><td>21.9</td><td>0</td></tr><tr><td>DeepFilterNet (add-on, -a 100)</td><td>−12.61</td><td>−33.49</td><td>−43.00</td><td>25.6</td><td>11.98</td><td>5.4</td><td>0</td></tr></table></div><!--/T:hiss-->
+<ul>
+<li>No candidate gains ≥ 1 dB over the worker's afftdn on speech (+0.78). Cathar's coherent spectral
+subtraction is neutral on music where afftdn costs 2.7 dB, but it removes almost nothing there (0.07 dB):
+it doesn't beat afftdn by the rule, it just does less. On the tone it destroys the programme (−36 dB): minimum
+statistics take a sustained tone for noise.</li>
+<li>Cathar's quiet-window print (the <code>vhs</code> chain's) removes 28 dB in pauses by gating them, at
+8.3 dB of programme deviation on speech and −16.8 dB SI-SDR on music.</li>
+<li><code>anlmdn</code> <b>delays its output by 384 samples (8 ms)</b> at every strength, removes nothing
+up to <code>s=1e-2</code>, and <b>crashes the bundled ffmpeg on any input longer than about 30 s</b>
+(SIGSEGV or SIGABRT, every run, with one filter thread too; found when its 1-minute speed run died, table
+below; macOS arm64 build only checked). The worker doesn't use it; <code>afwtdn</code> at the measured floor ties afftdn on speech and costs 6.4 dB on
+music.</li>
+<li>DeepFilterNet strips the music under the speech, as the 2026-11 report found; it is a speech tool.</li>
+</ul>
+<!--T:anlmdn--><div class=tablewrap><table><caption>ffmpeg <code>anlmdn</code> (defaults) on mono white noise from <code>anoisesrc</code>: exit statuses of three runs as Python reports them (0 = finished; −6 = killed by SIGABRT, −11 = by SIGSEGV).</caption><tr><th>Length</th><th>filter_threads</th><th>Exit codes</th></tr><tr><td>30 s</td><td>auto</td><td>0, 0, 0</td></tr><tr><td>30 s</td><td>1</td><td>-11, -11, 0</td></tr><tr><td>35 s</td><td>auto</td><td>-6, -6, -6</td></tr><tr><td>35 s</td><td>1</td><td>-6, -6, -6</td></tr><tr><td>60 s</td><td>auto</td><td>-6, -6, -6</td></tr><tr><td>60 s</td><td>1</td><td>-6, -6, -6</td></tr></table></div><!--/T:anlmdn-->
+<p class="limit">The speech programme's own quiet frames are not silent (room tone, music beds in the clip), so
+"noise removed" there is small for every gentle denoiser; SI-SDR is the fairer comparison on these fixtures.</p>
+
+<h3>4.2 Hum: dehum_adaptive passes</h3>
+<!--T:hum--><div class=tablewrap><table><caption>Hum: a 50 Hz series of 8 harmonics at −35 dBFS, steady and wandering ±0.5 %. Residual = hum energy left at the 8 harmonics (dBFS, lower is better; input −33.5); low band = mean |dB| from the reference at 40–400 Hz away from the harmonics, loud frames (input in brackets in the text).</caption><tr><th>Candidate</th><th>ΔSDR speech</th><th>ΔSDR music</th><th>ΔSDR speech, wandering</th><th>ΔSDR music, wandering</th><th>residual speech</th><th>residual speech, wandering</th><th>residual music, wandering</th><th>low band speech</th><th>clean SDR speech</th></tr><tr><td>bandreject 50/100/150 q=8 (worker)</td><td>+3.4</td><td>+1.4</td><td>+3.4</td><td>+1.4</td><td>−44.1</td><td>−43.5</td><td>−43.0</td><td>2.55</td><td>14.9</td></tr><tr><td>cathar dehum 50 Hz x8 (fixed)</td><td>−1.7</td><td>−1.4</td><td>−1.8</td><td>−1.6</td><td>−47.0</td><td>−40.1</td><td>−35.5</td><td>2.41</td><td>8.8</td></tr><tr class=best><td>cathar dehum_adaptive auto x8</td><td>+5.7</td><td>+5.3</td><td>+5.5</td><td>+5.5</td><td>−49.7</td><td>−45.5</td><td>−41.3</td><td>2.36</td><td>identical</td></tr></table></div><!--/T:hum-->
+<figure><a href="img/1-hum-wander-spectrograms.png"><img src="img/1-hum-wander-spectrograms.png" width="100%" alt="Four low-band spectrograms"></a>
+<figcaption>Figure 1. Speech, 0–450 Hz, with the wandering 50 Hz series. The worker's notches remove the
+first three lines and leave 200–400 Hz humming; <code>dehum_adaptive</code> removes all eight and its
+output's speech harmonics look like the reference's. Look at the 250 and 350 Hz lines.</figcaption></figure>
+<ul>
+<li><b>SI-SDR:</b> +5.3 to +14.2 dB against the notches' +1.4 to +8.0, steady and wandering alike. The
+notches only cover 50/100/150 Hz, and at q = 8 they take the programme with them: on clean speech the three
+notches alone give 14.9 dB SI-SDR. <code>dehum_adaptive</code> on clean sound is byte-identical (it gates each
+harmonic on standing out).</li>
+<li><b>Hum left:</b> better on speech (−49.7 against −44.1 dBFS steady; −45.5 against −43.5 wandering),
+worse on music (−39.5 against −43.9 steady; −41.3 against −43.0 wandering), where the music's own low notes
+mask some harmonics from its gate. The low band moves less than with the notches in every case.</li>
+<li>The fixed-frequency <code>dehum</code> (8 notches, Q 30) is worse than both (it carves programme and
+misses a wandering line).</li>
+</ul>
+
+<h3>4.3 Clicks and ticks: adeclick stays</h3>
+<!--T:clicks--><div class=tablewrap><table><caption>Clicks (40 decaying pops, ~1 ms) and ticks (40 one- or two-sample spikes). Gain in SI-SDR within ±1 ms of each defect; clean = SI-SDR on the clean reference.</caption><tr><th>Candidate</th><th>clicks speech</th><th>clicks music</th><th>ticks speech</th><th>ticks music</th><th>clean SDR speech</th><th>clean SDR music</th></tr><tr class=best><td>adeclick t=2 (worker default)</td><td>+2.0</td><td>+3.9</td><td>+25.2</td><td>+18.9</td><td>31.5</td><td>29.9</td></tr><tr><td>cathar declick 10/64 AR (CLI default)</td><td>+0.0</td><td>+0.0</td><td>+0.0</td><td>+0.0</td><td>identical</td><td>identical</td></tr><tr><td>cathar declick 8/64 AR (vhs chain)</td><td>+0.0</td><td>+0.0</td><td>+0.0</td><td>+0.0</td><td>identical</td><td>identical</td></tr><tr><td>cathar declick 5/512 AR</td><td>+3.5</td><td>+0.8</td><td>+8.1</td><td>+6.5</td><td>42.0</td><td>identical</td></tr><tr><td>cathar declick 3/512 AR</td><td>+5.9</td><td>+3.8</td><td>+9.2</td><td>+9.1</td><td>25.6</td><td>25.6</td></tr><tr><td>cathar declick 8/64 cubic</td><td>+0.0</td><td>+0.0</td><td>+0.0</td><td>+0.0</td><td>identical</td><td>identical</td></tr></table></div><!--/T:clicks-->
+<p>Cathar's <code>declick</code> compares each sample to the RMS of a 64-sample window <i>that includes the
+click</i>, so a ~1 ms pop raises its own threshold: at the CLI's default (10) and the vhs chain's (8) it
+detected <b>nothing</b>, on clicks or ticks (output byte-identical). Widened to 512 samples it acts, but loses
+to adeclick on ticks (+6.5 to +9.2 dB against +18.9 to +25.2) and alters clean speech at threshold 3 (25.7 dB).</p>
+
+<h3>4.4 Clipping: A-SPADE is the best result here, and too slow</h3>
+<!--T:clip--><div class=tablewrap><table><caption>Clipping: the programme raised 12 dB and cut at its 99.5th-percentile peak (1–1.7 % of samples). ΔSDR overall and inside the clipped runs (±4 samples). Speed is in §5.</caption><tr><th>Candidate</th><th>ΔSDR speech</th><th>ΔSDR music</th><th>ΔSDR tone</th><th>in clipped runs, speech</th><th>in clipped runs, music</th></tr><tr><td>adeclip (worker default)</td><td>+2.8</td><td>+1.0</td><td>−12.4</td><td>+3.5</td><td>+4.5</td></tr><tr class=best><td>cathar declip A-SPADE</td><td>+11.9</td><td>+6.9</td><td>+17.4</td><td>+10.6</td><td>+5.6</td></tr><tr><td>cathar declip cubic</td><td>−9.6</td><td>−11.4</td><td>−17.6</td><td>−10.0</td><td>−12.3</td></tr></table></div><!--/T:clip-->
+<figure><a href="img/2-declip-peak.png"><img src="img/2-declip-peak.png" width="100%" alt="Waveform of a clipped peak"></a>
+<figcaption>Figure 2. The deepest clipped peak in the speech fixture (left channel). adeclip (dashed) rebuilds
+the peaks about halfway; A-SPADE (blue) lands on the truth (grey). Cathar's cubic fill (not drawn) is worse than
+leaving the clip.</figcaption></figure>
+<p>A-SPADE gains +11.9 dB on speech, +6.9 on music and +17.4 on the tone, against adeclip's +2.8, +1.0 and
+−12.4 (adeclip damages the tone). It fails (e): §5. Cathar's cubic fill makes every case worse.</p>
+
+<h3>4.5 Wow &amp; flutter: dewow corrects nothing and moves the sound</h3>
+<!--T:wow--><div class=tablewrap><table><caption>Wow & flutter (0.5 Hz ±0.3 % + 6 Hz ±0.1 %). Pitch deviation = std (Hz) of the 1 kHz tone's instantaneous frequency (reference: 0.0 lone tone, 0.4 tone over music); lag and length in samples.</caption><tr><th>Candidate</th><th>pitch dev, lone tone</th><th>pitch dev, tone + music</th><th>ΔSDR speech</th><th>lag, lone tone</th><th>length change, music</th></tr><tr><td>no correction (worker)</td><td>2.26</td><td>2.29</td><td>+0.0</td><td>1</td><td>0</td></tr><tr><td>cathar dewow</td><td>2.25</td><td>2.31</td><td>−15.3</td><td>2373</td><td>349</td></tr></table></div><!--/T:wow-->
+<p>Even on its documented case, a lone tone, the pitch deviation goes from 2.256 to 2.250 Hz (the reference's is
+0). The output is shifted by 2,373 samples (49 ms) and its length changes (+349 samples on music), which a
+soundtrack locked to a picture can't take. It tracks one "fundamental" over the whole file, so speech and music
+have no reference pitch; it does not track the hum, which is what pyaudiorestoration's speed matching uses.</p>
+
+<h3>4.6 Azimuth: passes</h3>
+<!--T:azimuth--><div class=tablewrap><table><caption>Azimuth: right channel 0.3 ms (14.4 samples) late. L/R lag by GCC-PHAT (samples; reference 0); mono loss = the mono sum's 8–16 kHz level below the reference's.</caption><tr><th>Candidate</th><th>ΔSDR speech</th><th>ΔSDR music</th><th>L/R lag speech</th><th>L/R lag music</th><th>mono loss speech dB</th><th>clean SDR speech</th></tr><tr><td>no correction (worker)</td><td>+0.0</td><td>+0.0</td><td>14.30</td><td>14.31</td><td>4.24</td><td>–</td></tr><tr><td>cathar azimuth correlation</td><td>+39.4</td><td>+37.6</td><td>0.08</td><td>0.11</td><td>0.81</td><td>43.6</td></tr><tr class=best><td>cathar azimuth GCC-PHAT</td><td>+39.1</td><td>+35.2</td><td>0.08</td><td>0.14</td><td>0.81</td><td>89.7</td></tr></table></div><!--/T:azimuth-->
+<figure><a href="img/3-azimuth-mono-sum.png"><img src="img/3-azimuth-mono-sum.png" width="100%" alt="Mono-sum spectra"></a>
+<figcaption>Figure 3. Music: the mono sum against the reference's. A 0.3 ms skew notches the mono sum at
+1.7, 5, 8.3 kHz … (red); after correction (blue) the notches are gone, but the corrected channel droops
+smoothly to about −4 dB at 20 kHz: cathar shifts it by linear interpolation
+(<code>align.rs</code>, <code>shift_fractional</code>).</figcaption></figure>
+<ul>
+<li>The skew goes from 14.3 samples to 0.08–0.14; SI-SDR from ~0 to 35–40 dB (the skew is nearly all of the
+input's error). On clean sound GCC-PHAT finds no skew worth the name (SI-SDR 90–94 dB after; the correlation
+method 41–44).</li>
+<li>A real spaced-microphone stereo recording has inter-channel delays that are not a fault; the step must be
+opt-in, for a mono source on a stereo tape (VHS linear tracks, hi-fi transfers of mono).</li>
+<li>On the tone programme the L/R-lag metric reads the sine's period ambiguously (−12.9 samples after
+correction), while SI-SDR (+48 dB) and the mono loss show the correction worked: a limit of the metric, not
+the filter.</li>
+</ul>
+
+<h3>4.7 Dropouts: inpaint_auto passes, narrowly</h3>
+<!--T:dropouts--><div class=tablewrap><table><caption>Dropouts: 12 runs of 5–40 ms, zeroed (a capture glitch) or 20 dB down (a tape dropout). SI-SDR inside the gaps (zeroed input: −∞).</caption><tr><th>Candidate</th><th>ΔSDR speech, zeroed</th><th>ΔSDR music, zeroed</th><th>ΔSDR tone, zeroed</th><th>in gaps speech, zeroed</th><th>in gaps music, zeroed</th><th>ΔSDR speech, 20 dB down</th></tr><tr><td>no repair (worker)</td><td>+0.0</td><td>+0.0</td><td>+0.0</td><td>−∞</td><td>−∞</td><td>+0.0</td></tr><tr><td>cathar inpaint_auto 50 ms</td><td>+0.5</td><td>+3.1</td><td>+11.8</td><td>−9.4</td><td>0.3</td><td>+0.0</td></tr></table></div><!--/T:dropouts-->
+<figure><a href="img/4-inpaint-dropout.png"><img src="img/4-inpaint-dropout.png" width="100%" alt="A filled 40 ms gap"></a>
+<figcaption>Figure 4. A 40 ms zeroed gap in speech. The AR fill continues the waveform for a few ms at each
+edge and fades towards the middle: better than a hole (SI-SDR in the gaps −∞ → −9.4 dB on speech), far from
+the truth.</figcaption></figure>
+<p>It only finds exact zeros (or NaN), up to 50 ms: digital capture glitches. A tape dropout (20 dB down) is left
+alone (ΔSDR 0.0). A digital source with short runs of true digital silence between sounds would be "filled",
+which no fixture here has; the follow-up must check that before offering it.</p>
+
+<h3>4.8 Crackle: not adopted</h3>
+<!--T:crackle--><div class=tablewrap><table><caption>Crackle (300 small impulses a second, −50 to −30 dBFS).</caption><tr><th>Candidate</th><th>ΔSDR speech</th><th>ΔSDR music</th><th>ΔSDR tone</th><th>clean SDR speech</th></tr><tr><td>no repair</td><td>+0.00</td><td>+0.00</td><td>+0.00</td><td>–</td></tr><tr><td>adeclick t=2 (worker default)</td><td>+0.12</td><td>−1.50</td><td>−4.03</td><td>31.5</td></tr><tr><td>cathar decrackle 5</td><td>+1.30</td><td>−0.02</td><td>+1.37</td><td>44.9</td></tr><tr><td>cathar decrackle 8</td><td>−0.32</td><td>+0.47</td><td>+1.73</td><td>33.9</td></tr></table></div><!--/T:crackle-->
+<p><code>decrackle</code> at 5 gains 1.3 dB on speech and 1.4 on the tone, nothing on music, and changes
+clean sound slightly (SI-SDR 41.7–57 dB). Crackle is a vinyl defect, not a video soundtrack's; adeclick makes it
+worse.</p>
+
+<h3>4.9 The whole chain: vhs_restore is worse than the worker's chain</h3>
+<!--T:all--><div class=tablewrap><table><caption>Everything at once (hiss, wandering hum, clicks, clipping, tape dropouts): the worker's chain (adeclip, adeclick, rumble high-pass, 50/100/150 notches, afftdn at the measured floor) against cathar's vhs_restore with its defaults.</caption><tr><th>Candidate</th><th>SDR speech</th><th>input</th><th>SDR music</th><th>input</th><th>noise removed speech</th><th>programme dev speech</th><th>low band speech</th><th>low band music</th><th>hum residual speech</th></tr><tr class=best><td>worker chain (declip, declick, rumble, hum, afftdn)</td><td>6.9</td><td>8.9</td><td>7.7</td><td>13.6</td><td>8.4</td><td>3.9</td><td>3.3</td><td>2.6</td><td>−39.8</td></tr><tr><td>cathar vhs_restore (defaults)</td><td>3.1</td><td>8.9</td><td>−0.9</td><td>13.6</td><td>18.9</td><td>7.6</td><td>12.7</td><td>20.4</td><td>−34.9</td></tr></table></div><!--/T:all-->
+<p><code>vhs_restore</code>'s 80 Hz 4th-order rumble filter and mono-below-100 Hz take the programme's low band
+with them (12.7 dB deviation on speech, 20.4 on music) and its quiet-window denoise gates the pauses. The
+worker's chain also lowers SI-SDR below the input here: its hum notches and afftdn cost more than this fixture's
+defects (an incidental finding; replacing the notches is the adaptive-hum follow-up).</p>
+
+<h2>5. Cost: speed, memory, chunking, determinism</h2>
+<!--T:speed--><div class=tablewrap><table><caption>Speed and peak memory, 48 kHz stereo float WAV in and out (×RT = minutes of audio per minute of wall time; one process per run; M1-class Apple Silicon). Longer inputs only where the 1-minute run was fast enough (§5).</caption><tr><th>Op</th><th>1 min: ×RT</th><th>1 min: MB</th><th>10 min: ×RT</th><th>10 min: MB</th><th>30 min: ×RT</th><th>30 min: MB</th></tr><tr><td>ffmpeg adeclip</td><td>10.6</td><td>33</td><td>17.3</td><td>33</td><td>16.8</td><td>34</td></tr><tr><td>ffmpeg adeclick t=2</td><td>19.5</td><td>29</td><td>19.6</td><td>30</td><td>14.9</td><td>28</td></tr><tr><td>ffmpeg bandreject x3</td><td>570.5</td><td>20</td><td>952.7</td><td>21</td><td>931.8</td><td>21</td></tr><tr><td>ffmpeg afftdn (worker)</td><td>187.9</td><td>20</td><td>305.3</td><td>23</td><td>296.9</td><td>23</td></tr><tr><td>ffmpeg afwtdn</td><td>242.4</td><td>25</td><td>312.0</td><td>26</td><td>307.5</td><td>27</td></tr><tr><td>cathar declip A-SPADE</td><td>1.1</td><td>442</td><td>–</td><td>–</td><td>–</td><td>–</td></tr><tr><td>cathar declick AR</td><td>316.2</td><td>83</td><td>41.2</td><td>588</td><td>3.8</td><td>1528</td></tr><tr><td>cathar dehum_adaptive</td><td>447.2</td><td>57</td><td>468.1</td><td>471</td><td>554.1</td><td>1393</td></tr><tr><td>cathar denoise coherent</td><td>278.1</td><td>68</td><td>308.1</td><td>586</td><td>286.1</td><td>1703</td></tr><tr><td>cathar decrackle</td><td>599.0</td><td>71</td><td>740.3</td><td>615</td><td>674.5</td><td>1794</td></tr><tr><td>cathar dewow</td><td>11.3</td><td>103</td><td>11.3</td><td>942</td><td>11.4</td><td>1605</td></tr><tr><td>cathar azimuth GCC-PHAT</td><td>678.7</td><td>61</td><td>904.2</td><td>476</td><td>783.8</td><td>1397</td></tr><tr><td>cathar inpaint_auto</td><td>703.4</td><td>56</td><td>858.4</td><td>471</td><td>700.3</td><td>1388</td></tr><tr><td>cathar vhs_restore</td><td>1.1</td><td>591</td><td>–</td><td>–</td><td>–</td><td>–</td></tr></table></div><!--/T:speed-->
+<ul>
+<li><b>Memory is the integration constraint.</b> Every cathar function takes a whole channel as a slice and
+returns a new one, so the driver's peak memory grows ~46 MB per minute of 48 kHz stereo (1.4–1.8 GB at 30 min;
+the driver holds the input and the output as well). A 2-hour capture would need 5–7 GB in one process. The
+worker must not hand cathar a whole soundtrack: it has to stream chunks through it, which is only safe for a
+function shown to be chunk-safe (below). The ffmpeg filters run in 20–35 MB at any length.</li>
+<li><b>Speed.</b> The three passing functions run at 450–900× real time. A-SPADE runs at 1.1× (54 s for a
+minute of stereo), and so does <code>vhs_restore</code>, which contains it; <code>dewow</code> 11×.
+<code>declick</code> AR is <b>superlinear</b>: 316× at 1 minute, 41× at 10, 3.8× at 30, because each click
+rebuilds the whole output buffer (<code>output = inpaint_gap(&amp;output, …)</code> in
+<code>restore.rs</code>).</li>
+<li><b>Timing.</b> No passing function moves the sound or changes its length (§4 tables: lag 0, length 0).</li>
+</ul>
+<!--T:determinism--><div class=tablewrap><table><caption>Run twice on the same 14 s input: are the output files byte-identical?</caption><tr><th>Op</th><th>Identical</th></tr><tr><td>ffmpeg adeclip</td><td>yes</td></tr><tr><td>ffmpeg adeclick t=2</td><td>yes</td></tr><tr><td>ffmpeg bandreject x3</td><td>yes</td></tr><tr><td>ffmpeg afftdn (worker)</td><td>yes</td></tr><tr><td>ffmpeg afwtdn</td><td>yes</td></tr><tr><td>cathar declip A-SPADE</td><td>yes</td></tr><tr><td>cathar declick AR</td><td>yes</td></tr><tr><td>cathar dehum_adaptive</td><td>yes</td></tr><tr><td>cathar denoise coherent</td><td>yes</td></tr><tr><td>cathar decrackle</td><td>yes</td></tr><tr><td>cathar dewow</td><td>yes</td></tr><tr><td>cathar azimuth GCC-PHAT</td><td>yes</td></tr><tr><td>cathar inpaint_auto</td><td>yes</td></tr><tr><td>cathar vhs_restore</td><td>yes</td></tr></table></div><!--/T:determinism-->
+<!--T:chunking--><div class=tablewrap><table><caption>Chunked (30 s pieces, 1 s linear cross-fades) against whole-file, 3 minutes: largest sample difference within 1 s of a seam and elsewhere.</caption><tr><th>Op</th><th>Identical</th><th>SI-SDR chunked vs whole</th><th>max |Δ| near seams</th><th>max |Δ| elsewhere</th></tr><tr><td>cathar declip A-SPADE</td><td>no</td><td>21.2</td><td>5.67e-01</td><td>5.67e-01</td></tr><tr><td>cathar declick AR</td><td>no</td><td>59.2</td><td>2.14e-02</td><td>2.66e-02</td></tr><tr><td>cathar dehum_adaptive</td><td>no</td><td>28.2</td><td>5.19e-02</td><td>1.99e-01</td></tr><tr><td>cathar decrackle</td><td>no</td><td>103.2</td><td>8.74e-04</td><td>0.00e+00</td></tr><tr><td>cathar dewow</td><td>no</td><td>−52.4</td><td>1.33e+00</td><td>1.44e+00</td></tr><tr><td>cathar inpaint_auto</td><td>no</td><td>171.1</td><td>5.96e-08</td><td>0.00e+00</td></tr></table></div><!--/T:chunking-->
+<p><code>inpaint_auto</code> and <code>decrackle</code> are chunk-safe (differences of one float ulp at the
+seams). <code>dehum_adaptive</code> is not exact: it decides which harmonics stand out, and tracks them, over the
+whole input it is given. Whether that matters was measured on 3 minutes of each programme
+(<code>chunk_hum.py</code>):</p>
+<!--T:chunkhum--><div class=tablewrap><table><caption>dehum_adaptive on 3 minutes with the wandering hum: whole file against chunks (1 s cross-fades). Hum residual in dBFS (input −33.5).</caption><tr><th>Programme</th><th>Variant</th><th>SI-SDR (input)</th><th>Hum residual</th></tr><tr><td>speech</td><td>whole file</td><td>16.36 (10.45)</td><td>−40.17</td></tr><tr><td>speech</td><td>30 s chunks</td><td>16.29 (10.45)</td><td>−40.12</td></tr><tr><td>speech</td><td>60 s chunks</td><td>16.37 (10.45)</td><td>−40.17</td></tr><tr><td>music</td><td>whole file</td><td>18.50 (10.50)</td><td>−42.73</td></tr><tr><td>music</td><td>30 s chunks</td><td>15.92 (10.50)</td><td>−39.88</td></tr><tr><td>music</td><td>60 s chunks</td><td>15.98 (10.50)</td><td>−38.35</td></tr></table></div><!--/T:chunkhum-->
+<p>On speech, chunks of 30 or 60 s are as good as the whole file; on music they leave 2.9–4.4 dB more hum
+(SI-SDR 2.5 dB lower) than whole-file, still well ahead of the notches. So the follow-up should <b>decide on
+the whole file and filter in chunks</b>: <code>detect_mains_hz</code> once over the whole track (or a long
+sample), then a chunked filter with that frequency and the harmonics found, which needs either an upstream API
+for a decided-in-advance <code>dehum_adaptive</code> or a check that chunks of several minutes close the gap.
+<code>dewow</code> and A-SPADE fall apart in chunks (SI-SDR −52 and 21 dB against whole-file).</p>
+
+<h2>6. Licences and attribution</h2>
+<ul>
+<li><b>cathar 0.8.0 with default features</b> pulls 67 crates (<code>cargo metadata</code>): all MIT,
+Apache-2.0, MIT OR Apache-2.0, Zlib, Unlicense or Unicode-3.0, except the 16 <b>symphonia</b> crates
+(MPL-2.0, a file-level copyleft compatible with GPL-3.0 under MPL §3.3). The worker would carry symphonia
+without ever decoding with it; cathar has no feature to leave it out (a question for upstream).</li>
+<li>Edition 2024, MSRV 1.87: builds with stable Rust 1.98 here; the worker is edition 2021, which can depend on
+it.</li>
+<li>Credit: "The cathar Authors" (LICENSE-MIT), in NOTICES, About and the README, with the four-place check of
+<code>attribution_test.dart</code>.</li>
+<li>UVR-DeNoise weights: no licence found (§1). pyaudiorestoration: no code taken.</li>
+</ul>
+
+<h2>7. Decisions</h2>
+<div class="tablewrap"><table>
+<caption>Each candidate against the rule (a)–(e)</caption>
+<tr><th>Candidate</th><th>Decision</th><th>Reason</th></tr>
+<tr class=best><td>cathar <code>dehum_adaptive</code></td><td><b>Adopt</b> as a hum method (follow-up task)</td>
+<td>(a) +5.3 to +14.2 dB vs +1.4 to +8.0, less low-band deviation, clean sound byte-identical; (b) lag 0;
+(c) deterministic; (d) whole-file decision needed for music, chunked filter otherwise (§5); (e) 450–550×.
+Check against real hum tapes first (ventura8's result)</td></tr>
+<tr class=best><td>cathar <code>estimate_lag</code> (GCC-PHAT) for azimuth</td><td><b>Adopt</b> as an opt-in step (follow-up task)</td>
+<td>New step: skew 14.3 → 0.1 samples, mono-sum notches gone, clean sound ~unchanged; (b)–(e) met (one lag per
+file, estimated on a bounded window; 680–900×). Apply the shift with a windowed-sinc delay, not cathar's linear
+interpolation (−4 dB at 20 kHz)</td></tr>
+<tr class=best><td>cathar <code>inpaint_auto</code></td><td><b>Adopt</b> as an opt-in step (follow-up task, low priority)</td>
+<td>New step: zero runs filled (+0.5 to +11.8 dB), clean sound byte-identical, chunk-safe, 700–860×. Only digital
+zero runs; check digital sources with short true silences before offering it</td></tr>
+<tr><td>cathar <code>declip</code> (A-SPADE)</td><td>Not adopted</td><td>Best quality result (+6.9 to +17.4 dB vs
+adeclip's +1.0 to +2.8) but fails (e): 1.1× real time, and not chunk-safe. Revisit if it can be restricted to the
+frames that clip</td></tr>
+<tr><td>cathar <code>denoise</code> (coherent / quiet-window)</td><td>Not adopted</td><td>Fails (a): no ≥ 1 dB gain over
+afftdn on speech; neutral on music by removing nothing; destroys a sustained tone; the quiet-window print gates
+pauses</td></tr>
+<tr><td>cathar <code>declick</code></td><td>Not adopted</td><td>Detects nothing at its defaults; tuned, loses to adeclick
+on ticks and alters clean speech; superlinear time</td></tr>
+<tr><td>cathar <code>dewow</code></td><td>Not adopted</td><td>Fails the defect and (b): no reduction even on a lone tone,
+output shifted 49 ms and lengthened</td></tr>
+<tr><td>cathar <code>decrackle</code></td><td>Not adopted</td><td>≤ 1.4 dB, nothing on music, changes clean sound; a vinyl
+defect</td></tr>
+<tr><td>cathar <code>vhs_restore</code></td><td>Not adopted</td><td>Worse than the worker's chain on every programme; 1.1×
+real time</td></tr>
+<tr><td>ffmpeg <code>anlmdn</code></td><td>Not adopted</td><td>8 ms delay, removes nothing at useful strengths, crashes on
+inputs over ~30 s</td></tr>
+<tr><td>ffmpeg <code>afwtdn</code></td><td>Not adopted</td><td>Ties afftdn on speech, −6.4 dB on music</td></tr>
+<tr><td>UVR-DeNoise models</td><td>Not measured</td><td>No licence stated</td></tr>
+<tr><td>AI Hybrid VHS Audio Restorer, pyaudiorestoration, RNNoise, generative enhancers</td><td>Not integrated</td>
+<td>§1</td></tr>
+</table></div>
+
+<h2>8. Not tested</h2>
+<ul>
+<li>Real tape captures (none with sound in the repository; ventura8's corpus is downloaded from the Internet
+Archive, which a report may not depend on).</li>
+<li>x86 and Windows/Linux builds of cathar (pure Rust; the follow-ups build it in CI on all four runners).</li>
+<li>cathar's <code>ml</code> feature (needs trained weights it doesn't ship), <code>dereverb</code>,
+<code>deplosive</code>, <code>deesser</code>, <code>enhance</code> (not restoration of a video soundtrack's
+faults), <code>deemphasis</code> (VHS linear audio is not pre-emphasised in a way the capture leaves in).</li>
+<li>Listening tests. Every figure here is a signal metric.</li>
+</ul>
+
+<h2>9. Reproduce</h2>
+<pre>WORK=/scratch/dir ./scripts/run.sh</pre>
+<p>Needs Python 3 with NumPy and Matplotlib, Rust 1.87+, and the deps bundle (<code>FFMPEG</code>);
+DeepFilterNet's rows run when the add-on is installed or <code>DEEP_FILTER</code> is set. The first build of
+<code>scripts/cathar_probe</code> fetches its crates (pinned by its <code>Cargo.lock</code>) from crates.io;
+everything after runs offline. <code>data/quality.json</code> and <code>data/cost.json</code> hold every
+figure; <code>render.py</code> writes the tables above from them.</p>
+</main>
+</body>
+</html>
