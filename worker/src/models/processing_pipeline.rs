@@ -46,6 +46,11 @@ pub struct PreviewOutput {
     pub sub_frames: u64,
     /// Made by interpolation rather than taken from a source frame.
     pub generated: bool,
+    /// The encode's output index of this frame (0 at the in-point; negative
+    /// for a frame before it), counted at the end of the pipeline. Under a
+    /// decimation it assumes the target's cycle dropped a frame after the
+    /// target; [`DecimatePreview::after_drop_encode_index`] is the other case.
+    pub encode_index: i64,
     /// The same as `rate_pad`, for the Unblend pass: copies of its input's
     /// first frame so its phase (srestore's `n mod denm`) is the encode's.
     pub unblend_pad: u64,
@@ -89,6 +94,8 @@ pub struct DecimatePreview {
     /// `local_index`, `sub_frame`, `sub_frames` and `generated` when the
     /// target's cycle lost a frame at or before the target.
     pub after_drop: (u64, u64, u64, bool),
+    /// `encode_index` in that case.
+    pub after_drop_encode_index: i64,
 }
 
 /// How one pass relates its *input* clip to its *output* clip on the frame
@@ -913,6 +920,22 @@ impl ProcessingPipeline {
         (num, den)
     }
 
+    /// The whole pipeline's frame-rate change, as `(num, den)` output/input,
+    /// reduced: the product of every enabled pass's [`FrameMap::rate_factor`].
+    /// Double-rate deinterlacing is 2/1, 24 -> 60 is 5/2, IVTC is 4/5.
+    pub fn rate_ratio(&self) -> (u64, u64) {
+        let (mut num, mut den) = (1u64, 1u64);
+        for m in self.frame_maps() {
+            let (n, d) = m.rate_factor();
+            num *= n;
+            den *= d;
+            let g = gcd(num, den).max(1);
+            num /= g;
+            den /= g;
+        }
+        (num, den)
+    }
+
     /// Total output frame count for a given source frame count, composing every
     /// enabled pass's forward map. Replaces ad-hoc double-rate / IVTC scaling.
     pub fn output_count(&self, source_frames: u64) -> u64 {
@@ -1007,6 +1030,7 @@ impl ProcessingPipeline {
         if let Some(d) = out.decimate.as_mut() {
             let dropped = self.preview_walk(origin, first, target, sub_frame, ends, 1);
             d.after_drop = (dropped.local_index, dropped.sub_frame, dropped.sub_frames, dropped.generated);
+            d.after_drop_encode_index = dropped.encode_index;
         }
         out
     }
@@ -1042,6 +1066,7 @@ impl ProcessingPipeline {
             sub_frame: 0,
             sub_frames: 1,
             generated: false,
+            encode_index: 0,
             unblend_pad: 0,
             unblend_origin: 0,
             decimate: None,
@@ -1106,6 +1131,7 @@ impl ProcessingPipeline {
                         real_len: real_len as u64,
                         len: len as u64,
                         after_drop: (0, 0, 1, false),
+                        after_drop_encode_index: 0,
                     });
                     e0 = (e0 - pad) / cycle * keep;
                     la = (t / cycle * keep + t % cycle - corr).max(0);
@@ -1126,6 +1152,7 @@ impl ProcessingPipeline {
         out.local_index = m.max(0) as u64;
         out.sub_frame = k;
         out.sub_frames = n;
+        out.encode_index = m + e0;
         if let Some((num, den, synthesizes)) = frame_rate_ratio {
             // In encode terms, at the Frame Rate pass's output (the last pass).
             out.generated = synthesizes && ((m + e0) * den).rem_euclid(num) != 0;
@@ -1362,6 +1389,41 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(progressive.preview_output(0, 7, 10, 5).sub_frames, 1);
+    }
+
+    /// The app's output timeline and the preview agree on which output a
+    /// source frame shows, and the preview reports the encode index it shows
+    /// (task #146).
+    #[test]
+    fn the_output_timeline_agrees_with_the_preview() {
+        let cases = [
+            ProcessingPipeline::default(),
+            retimed((60, 1), (24, 1), FrameRateMethod::Rife, false),
+            retimed((25, 1), (50, 1), FrameRateMethod::Duplicate, false),
+            retimed((24, 1), (25, 1), FrameRateMethod::FlowFps, false),
+            retimed((60, 1), (25, 1), FrameRateMethod::Rife, true),
+            retimed((30000, 1001), (24000, 1001), FrameRateMethod::Rife, false),
+        ];
+        for p in &cases {
+            for origin in [0u64, 3, 7] {
+                let tl = crate::models::OutputTimeline::new(p, origin, 60);
+                for target in 0..50u64 {
+                    let first = target.saturating_sub(5);
+                    let out = p.preview_output(origin, first, target, 0);
+                    assert_eq!(
+                        // An output before the source's start is shown as output 0.
+                        tl.output_number(out.encode_index).max(0),
+                        tl.output_for_source_frame(target) as i64,
+                        "{:?} origin {origin} target {target}", p.rate_ratio()
+                    );
+                    // Every output of the frame is the next encode index.
+                    for k in 0..out.sub_frames {
+                        let o = p.preview_output(origin, first, target, k);
+                        assert_eq!(o.encode_index, out.encode_index + k as i64);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
