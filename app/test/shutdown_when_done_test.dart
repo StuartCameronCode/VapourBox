@@ -181,6 +181,7 @@ void main() {
       expect(vm.shutdownWhenDone, isFalse);
       expect(vm.shutdownSecondsLeft, isNull);
 
+      vm.reset(); // Done on the Cancelled step (task #148)
       await vm.startQueueProcessing();
       await runner.succeed();
       expect(vm.shutdownSecondsLeft, isNull,

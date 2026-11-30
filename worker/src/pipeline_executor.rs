@@ -888,13 +888,16 @@ impl PipelineExecutor {
             .send_log(LogLevel::Debug, &format!("Encoder args: {:?}", ffmpeg_args));
 
         // Start ffmpeg process
-        let mut ffmpeg = Command::new(&ffmpeg_path)
+        let mut ffmpeg_command = Command::new(&ffmpeg_path);
+        ffmpeg_command
             .args(&ffmpeg_args)
             .envs(&env)
             .envs(encoder_env(job.encoding_settings.codec))
             .stdin(vspipe_stdout)
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        encoder_process_group(&mut ffmpeg_command);
+        let mut ffmpeg = ffmpeg_command
             .spawn()
             .with_context(|| format!("Failed to start ffmpeg: {:?}", ffmpeg_path))?;
 
@@ -1013,7 +1016,9 @@ impl PipelineExecutor {
         loop {
             // Check for cancellation
             if on_cancel() {
-                self.terminate();
+                // Let the encoder finish what it has, so the partial output
+                // plays (task #148), rather than killing it mid-write.
+                self.finish_partial(&job.output_path);
                 let _ = fs::remove_file(&progress_file);
                 bail!("Job cancelled");
             }
@@ -2322,6 +2327,56 @@ impl PipelineExecutor {
     }
 
     /// Terminate all processes.
+    /// Stop a cancelled encode so its output is a playable partial file
+    /// (task #148): end the decoder and vspipe, so the encoder reads the end
+    /// of its input and writes its trailer (an MP4's `moov`, MKV's cues),
+    /// then wait up to [`PARTIAL_FINISH_GRACE`] for it before killing it.
+    fn finish_partial(&mut self, output_path: &str) {
+        self.reporter.send_log(
+            LogLevel::Info,
+            "Cancelled: finishing the partial output...",
+        );
+        // Ask the encoder to stop reading every input (the source's sound
+        // too, which would otherwise run on to the end of the file) and
+        // finish; its picture input ending also does, for the picture.
+        if let Some(ffmpeg) = self.ffmpeg_process.as_ref() {
+            ask_encoder_to_finish(ffmpeg);
+        }
+        if let Some(ref mut decoder) = self.decoder_process {
+            let _ = decoder.kill();
+        }
+        if let Some(ref mut vspipe) = self.vspipe_process {
+            let _ = vspipe.kill();
+        }
+        let finished = match self.ffmpeg_process.as_mut() {
+            None => true,
+            Some(ffmpeg) => wait_or_kill(ffmpeg, PARTIAL_FINISH_GRACE),
+        };
+        // Reap the others so nothing outlives the worker.
+        for child in [self.decoder_process.as_mut(), self.vspipe_process.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = child.wait();
+        }
+        if !finished {
+            self.reporter.send_log(
+                LogLevel::Warning,
+                &format!(
+                    "The encoder did not finish within {}s and was stopped; the \
+                     partial output may not play.",
+                    PARTIAL_FINISH_GRACE.as_secs()
+                ),
+            );
+        }
+        if Path::new(output_path).is_file() {
+            self.reporter.send_log(
+                LogLevel::Info,
+                &format!("Partial output kept: {}", output_path),
+            );
+        }
+    }
+
     fn terminate(&mut self) {
         if let Some(ref mut decoder) = self.decoder_process {
             let _ = decoder.kill();
@@ -2341,6 +2396,65 @@ impl Drop for PipelineExecutor {
     }
 }
 
+
+/// How long a cancelled encode's encoder gets to finish the partial output
+/// (task #148). The app's cancel grace (`_shutdownGrace` in
+/// `worker_manager.dart`) must exceed it; `cancel_shutdown_grace_test.dart`
+/// checks.
+pub const PARTIAL_FINISH_GRACE: Duration = Duration::from_secs(10);
+
+/// Put the encoder in a process group of its own on Windows, so
+/// [`ask_encoder_to_finish`] can send it Ctrl+Break alone (task #148).
+/// Nothing elsewhere: a Unix encoder is asked by signal.
+fn encoder_process_group(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
+/// Ask ffmpeg to stop and write its trailer, as Ctrl+C at a terminal does:
+/// SIGINT on Unix, Ctrl+Break to its own process group on Windows (which
+/// works only when the worker has a console; otherwise the encoder still
+/// finishes when its picture input ends, as long as it has no sound left
+/// to copy). Best effort: [`wait_or_kill`] bounds the wait either way.
+fn ask_encoder_to_finish(child: &Child) {
+    #[cfg(unix)]
+    {
+        use nix::sys::signal::{kill, Signal};
+        use nix::unistd::Pid;
+        let _ = kill(Pid::from_raw(child.id() as i32), Signal::SIGINT);
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Console::{GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT};
+        // SAFETY: a plain Win32 call on a process group id we created.
+        let _ = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child.id()) };
+    }
+}
+
+/// Wait for `child` to exit by itself for up to `grace`; kill it after.
+/// Returns whether it exited by itself.
+fn wait_or_kill(child: &mut Child, grace: Duration) -> bool {
+    let deadline = Instant::now() + grace;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
 
 /// Ticks per second of the time base the video delay is stamped in. A
 /// multiple of every broadcast rate's frame duration (25, 50, 24, 30, 60, and

@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/progress_info.dart';
+import '../services/file_reveal.dart';
 import '../services/worker_manager.dart';
 import '../viewmodels/main_viewmodel.dart';
 
@@ -92,7 +91,7 @@ class ProgressPanel extends StatelessWidget {
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: SelectableText(
-                    viewModel.outputPath ?? '',
+                    viewModel.runOutputPath ?? '',
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           fontFamily: 'monospace',
                         ),
@@ -104,8 +103,9 @@ class ProgressPanel extends StatelessWidget {
                   children: [
                     OutlinedButton.icon(
                       icon: const Icon(Icons.folder_open),
-                      label: const Text('Show in Folder'),
-                      onPressed: () => _showInFolder(viewModel.outputPath),
+                      label: Text(FileReveal.instance.label),
+                      onPressed: () => FileReveal.instance
+                          .reveal(viewModel.runOutputPath),
                     ),
                     const SizedBox(width: 16),
                     FilledButton.icon(
@@ -116,6 +116,11 @@ class ProgressPanel extends StatelessWidget {
                   ],
                 ),
               ],
+
+              // Cancelled (task #148): stays until Done, so the partial
+              // output can be looked at first.
+              if (state == ProcessingState.cancelled)
+                ..._buildCancelled(context, viewModel),
 
               // Error message
               if (state == ProcessingState.failed) ...[
@@ -165,10 +170,24 @@ class ProgressPanel extends StatelessWidget {
                   _buildShutdownToggle(context, viewModel),
                 ],
                 const SizedBox(height: 32),
-                TextButton.icon(
-                  icon: const Icon(Icons.cancel),
-                  label: const Text('Cancel'),
-                  onPressed: () => _confirmCancel(context, viewModel),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.folder_open),
+                      label: Text(FileReveal.instance.label),
+                      onPressed: viewModel.runOutputPath == null
+                          ? null
+                          : () => FileReveal.instance
+                              .reveal(viewModel.runOutputPath),
+                    ),
+                    const SizedBox(width: 16),
+                    TextButton.icon(
+                      icon: const Icon(Icons.cancel),
+                      label: const Text('Cancel'),
+                      onPressed: () => _confirmCancel(context, viewModel),
+                    ),
+                  ],
                 ),
               ],
 
@@ -177,6 +196,7 @@ class ProgressPanel extends StatelessWidget {
               if (viewModel.logMessages.isNotEmpty &&
                   (state == ProcessingState.processing ||
                       state == ProcessingState.completed ||
+                      state == ProcessingState.cancelled ||
                       state == ProcessingState.failed)) ...[
                 const SizedBox(height: 32),
                 _buildLogViewer(context, viewModel),
@@ -204,6 +224,13 @@ class ProgressPanel extends StatelessWidget {
         );
 
       case ProcessingState.cancelling:
+        return Icon(
+          Icons.cancel_outlined,
+          size: 64,
+          color: colorScheme.outline,
+        );
+
+      case ProcessingState.cancelled:
         return Icon(
           Icons.cancel_outlined,
           size: 64,
@@ -247,6 +274,8 @@ class ProgressPanel extends StatelessWidget {
         return 'Processing';
       case ProcessingState.cancelling:
         return 'Cancelling...';
+      case ProcessingState.cancelled:
+        return 'Cancelled';
       case ProcessingState.completed:
         return 'Complete!';
       case ProcessingState.failed:
@@ -601,7 +630,10 @@ class ProgressPanel extends StatelessWidget {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Cancel Processing?'),
-        content: const Text('Are you sure you want to cancel? The current video will stop processing.'),
+        content: const Text(
+            'Are you sure you want to cancel? The current video will stop '
+            'processing. The part already encoded is kept, so you can look '
+            'at it before deciding whether to delete it.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
@@ -619,23 +651,89 @@ class ProgressPanel extends StatelessWidget {
     );
   }
 
-  void _showInFolder(String? path) async {
-    if (path == null || path.isEmpty) return;
+  List<Widget> _buildCancelled(BuildContext context, MainViewModel viewModel) {
+    final theme = Theme.of(context);
+    final kept = viewModel.runOutputExists;
+    return [
+      const SizedBox(height: 16),
+      Text(
+        kept
+            ? 'The partially encoded video was kept:'
+            : 'No output was written.',
+        style: theme.textTheme.bodyMedium,
+      ),
+      if (kept) ...[
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: SelectableText(
+            viewModel.runOutputPath ?? '',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontFamily: 'monospace',
+            ),
+          ),
+        ),
+      ],
+      const SizedBox(height: 24),
+      Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 16,
+        runSpacing: 8,
+        children: [
+          if (kept) ...[
+            OutlinedButton.icon(
+              icon: const Icon(Icons.folder_open),
+              label: Text(FileReveal.instance.label),
+              onPressed: () =>
+                  FileReveal.instance.reveal(viewModel.runOutputPath),
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.delete_outline),
+              label: const Text('Delete Partial File'),
+              onPressed: () => _confirmDeletePartial(context, viewModel),
+            ),
+          ],
+          FilledButton.icon(
+            icon: const Icon(Icons.check),
+            label: const Text('Done'),
+            onPressed: () => viewModel.reset(),
+          ),
+        ],
+      ),
+    ];
+  }
 
-    final file = File(path);
-    if (!await file.exists()) return;
-
-    if (Platform.isWindows) {
-      // Windows: use explorer.exe /select,<path>
-      final windowsPath = path.replaceAll('/', '\\');
-      await Process.run('cmd', ['/c', 'explorer', '/select,', windowsPath]);
-    } else if (Platform.isMacOS) {
-      // macOS: use open -R <path> to reveal in Finder
-      await Process.run('open', ['-R', path]);
-    } else if (Platform.isLinux) {
-      // Linux: try xdg-open on the parent directory
-      final parent = file.parent.path;
-      await Process.run('xdg-open', [parent]);
-    }
+  Future<void> _confirmDeletePartial(
+      BuildContext context, MainViewModel viewModel) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Partial File?'),
+        content: Text(
+          'Delete ${viewModel.runOutputPath}? It holds only the part of the '
+          'video encoded before you cancelled.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final problem = await viewModel.deletePartialOutput();
+    if (problem == null || !context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Could not delete the partial file: $problem')),
+    );
   }
 }

@@ -295,6 +295,125 @@ void main() {
               'which does not fit inside WorkerManager._shutdownGrace');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
+    test('a cancelled encode keeps a partial output that plays (task #148)',
+        () async {
+      // A source with sound, so the encoder has a second input that would
+      // otherwise run on to the end of the file after the picture stops.
+      final source = p.join(WorkerHarness.outputDir, 'cancel_long_source_av.mkv');
+      if (!File(source).existsSync()) {
+        final gen = await Process.run(WorkerHarness.ffmpegPath, [
+          '-f', 'lavfi', '-i', 'testsrc2=duration=60:size=720x576:rate=25',
+          '-f', 'lavfi', '-i', 'sine=frequency=440:duration=60',
+          '-vf', 'interlace',
+          '-c:v', 'ffv1', '-flags', '+ilme+ildct',
+          '-c:a', 'aac', '-shortest',
+          '-y', source,
+        ]);
+        expect(gen.exitCode, 0, reason: 'could not build the source: ${gen.stderr}');
+      }
+      final outPath = p.join(WorkerHarness.outputDir, 'test_cancel_partial.mp4');
+      final out = File(outPath);
+      if (out.existsSync()) out.deleteSync();
+
+      final job = VideoJob(
+        id: const Uuid().v4(),
+        inputPath: source,
+        outputPath: outPath,
+        processingPipeline: const ProcessingPipeline(
+          deinterlace: QTGMCParameters(
+            enabled: true,
+            preset: QTGMCPreset.slower,
+            tff: true,
+          ),
+        ),
+        encodingSettings: const EncodingSettings(
+          codec: VideoCodec.h264,
+          container: ContainerFormat.mp4,
+          audioMode: AudioMode.passthrough,
+        ),
+      );
+      final configFile =
+          File(p.join(Directory.systemTemp.path, 'vb_cancel_partial.json'));
+      await configFile.writeAsString(jsonEncode(job.toJson()));
+      final cancelFile = File('${configFile.path}.cancel');
+      if (cancelFile.existsSync()) cancelFile.deleteSync();
+      addTearDown(() async {
+        for (final f in [configFile, cancelFile, out]) {
+          if (await f.exists()) await f.delete();
+        }
+      });
+
+      final proc = await Process.start(
+        WorkerHarness.workerPath,
+        ['--config', configFile.path, '--cancel-file', cancelFile.path],
+        environment: WorkerHarness.workerEnv,
+        workingDirectory: File(WorkerHarness.workerPath).parent.path,
+      );
+      final logs = <String>[];
+      final encoding = Completer<void>();
+      proc.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen((line) {
+        logs.add(line);
+        try {
+          final msg = jsonDecode(line);
+          if (msg is Map &&
+              msg['type'] == 'progress' &&
+              (msg['frame'] as num? ?? 0) >= 50 &&
+              !encoding.isCompleted) {
+            encoding.complete();
+          }
+        } on FormatException {
+          // Not a message.
+        }
+      });
+      proc.stderr.drain<void>();
+
+      await encoding.future.timeout(const Duration(minutes: 2),
+          onTimeout: () => fail('the encode never got going:\n'
+              '${logs.join('\n')}'));
+
+      // The app's cancel on every platform: the cancel file, no signal.
+      cancelFile.writeAsStringSync('cancel');
+      final code = await proc.exitCode.timeout(
+        const Duration(seconds: 20),
+        onTimeout: () {
+          ProcessTree.killTree(proc, ProcessSignal.sigkill);
+          return -1;
+        },
+      );
+      expect(code, isNot(-1), reason: 'the worker ignored its cancel file');
+      expect(code, isNot(0),
+          reason: 'the job finished before the cancel; lengthen the source');
+
+      expect(out.existsSync(), isTrue,
+          reason: 'the partial output must be kept:\n${logs.join('\n')}');
+      expect(logs.any((l) => l.contains('Partial output kept')), isTrue);
+
+      // An MP4 plays only if the encoder wrote its moov: ffprobe can read
+      // it and every frame decodes.
+      final probe = await Process.run(WorkerHarness.ffprobePath, [
+        '-v', 'error',
+        '-count_frames',
+        '-select_streams', 'v:0',
+        '-show_entries', 'stream=nb_read_frames:format=duration',
+        '-of', 'json',
+        outPath,
+      ]);
+      expect(probe.exitCode, 0,
+          reason: 'the partial MP4 does not open: ${probe.stderr}');
+      final info = jsonDecode(probe.stdout as String) as Map<String, dynamic>;
+      final frames = int.parse(
+          ((info['streams'] as List).single as Map)['nb_read_frames'] as String);
+      final duration =
+          double.parse((info['format'] as Map)['duration'] as String);
+      expect(frames, greaterThan(0));
+      expect(duration, lessThan(30),
+          reason: 'the sound ran on past the picture to the end of the '
+              'source instead of stopping with the cancel');
+    }, timeout: const Timeout(Duration(minutes: 4)));
+
     test('the worker leads its own process group, so the tree can be signalled',
         skip: Platform.isWindows
             ? 'POSIX only: Windows has no process groups. The equivalent there '

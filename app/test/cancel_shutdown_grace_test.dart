@@ -91,6 +91,35 @@ void main() {
       );
     });
 
+    test('the app waits longer than the worker gives the encoder to finish '
+        'a partial output (task #148)', () {
+      final rs = File(p.join(root, 'worker', 'src', 'pipeline_executor.rs'))
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n');
+      final dart = File(p.join(
+              root, 'app', 'lib', 'services', 'worker_manager.dart'))
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n');
+      final finish = RegExp(
+        r'PARTIAL_FINISH_GRACE:\s*Duration\s*=\s*Duration::from_secs\((\d+)\)',
+      ).firstMatch(rs);
+      expect(finish, isNotNull,
+          reason: 'could not find PARTIAL_FINISH_GRACE in pipeline_executor.rs');
+      final poll = RegExp(
+        r'let\s+progress_interval\s*=\s*Duration::from_millis\((\d+)\)',
+      ).firstMatch(rs)!;
+      final grace = RegExp(
+        r'_shutdownGrace\s*=\s*Duration\(seconds:\s*(\d+)\)',
+      ).firstMatch(dart)!;
+      final finishMs = int.parse(finish!.group(1)!) * 1000;
+      final pollMs = int.parse(poll.group(1)!);
+      final graceMs = int.parse(grace.group(1)!) * 1000;
+      expect(graceMs, greaterThan(finishMs + pollMs * 4),
+          reason: 'forcing the worker before its encoder has had '
+              'PARTIAL_FINISH_GRACE kills the encoder mid-trailer, and the '
+              'kept partial output does not play');
+    });
+
     test('cancel waits for the process to exit instead of sleeping', () {
       final dart = File(p.join(
               root, 'app', 'lib', 'services', 'worker_manager.dart'))

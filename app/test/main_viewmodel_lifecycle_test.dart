@@ -73,6 +73,14 @@ void main() {
         reason: 'a cancelled item must not read as failed; the queue treats '
             'those completely differently');
     expect(vm.isQueueProcessing, isFalse);
+    expect(vm.state, ProcessingState.cancelled,
+        reason: 'the progress panel stays up after a cancel, so the partial '
+            'output can be looked at (task #148)');
+    expect(vm.state.isActive, isFalse);
+    expect(vm.state.canCancel, isFalse);
+
+    // Done on the Cancelled step returns to idle.
+    vm.reset();
     expect(vm.state, ProcessingState.idle,
         reason: 'stuck anywhere else and Start is disabled forever');
 
@@ -96,10 +104,11 @@ void main() {
 
     await vm.cancelProcessing();
 
-    expect(vm.state, ProcessingState.idle,
+    expect(vm.state, ProcessingState.cancelled,
         reason: 'a missing completion must cost a mislabelled item, not a dead '
             'window');
     expect(vm.isQueueProcessing, isFalse);
+    vm.reset();
     expect(vm.canProcess, isTrue);
   });
 
