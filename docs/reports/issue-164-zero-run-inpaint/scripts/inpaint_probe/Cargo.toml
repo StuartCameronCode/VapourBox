@@ -1,0 +1,14 @@
+[package]
+name = "inpaint_probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Task #152 probe: zero-run detection rules + cathar's inpaint_gap, whole-file
+# and streamed, against cathar's own inpaint_auto. Not a worker dependency.
+[dependencies]
+cathar = "=0.8.0"
+hound = "3"
+
+[profile.release]
+opt-level = 3

@@ -7335,3 +7335,57 @@ The notches stay the default (the user's decision). One short real clip, no
 strongly humming tape, Apple Silicon only.
 
 Report: [docs/reports/task-150-adaptive-hum](reports/task-150-adaptive-hum/index.html).
+
+### Filling digital dropouts (zero runs): not adopted (issue #164, task #152, 2026-12-01)
+
+Task #147 passed cathar's `inpaint_auto` narrowly, with three questions left
+first. The probe answered them against a gate committed before any
+measurement (`GATE.md` in the report).
+
+- **Damaged DV is the one source of fillable runs.** A DV frame whose audio
+  is in error (0x8000, IEC 61834's invalid-sample code, which FFmpeg's DV
+  demuxer decodes as 0) becomes exactly one frame of zeros: 1920 samples in
+  PAL, 1600/1602 in NTSC. A detector (runs of 1 ms to 2048 samples, interior,
+  ≥ −50 dBFS RMS over the 10 ms each side) fills all of them in music and 28
+  of 32 in speech; the rest were in pauses. Damage to part of a frame is
+  spread by DV's shuffling into runs of a few samples, which nothing fills.
+- **Digital silence after a short fade is filled too**, so the gate failed:
+  - all 8 gaps of 5–40 ms after 30 ms fades in music, 3 of 8 in speech;
+  - 2 silences of a hard noise gate on speech;
+  - all in 16-bit PCM. AC-3 decodes silence to non-zero values, and MP2
+    shortens most gaps.
+
+  The fades' borders (−50 to −33 dBFS) overlap the DV errors' in speech (−50
+  to −19), so no border level separates them. A revisit needs real DV
+  captures with errors, and a rule told apart on material it wasn't tuned on.
+  Candidates: an edge-slope test, or "exactly one DV frame long" on a DV
+  source.
+- **Audio Restoration's render splices short packet gaps.**
+  `aresample=first_pts=0` only pads when timestamps drift more than 100 ms
+  (`min_hard_comp`'s default). So a source that lost 21–96 ms of audio
+  packets (AAC in MP4, MP2 in TS, PCM in NUT) has every later sample that
+  much early, until the drift passes 100 ms and is zero-padded back. It
+  never produces a short zero run. A plain encode copies the sound with its
+  timestamps and keeps sync; the render and transcription don't. Filed as
+  task #154.
+- **Never `inpaint_auto` itself:**
+  - it fills any interior run of 2+ zeros (66 samples of clean 16-bit speech
+    rewritten);
+  - it falls back to a linear ramp above 2048 samples (42.7 ms at 48 kHz);
+  - it copies the channel per gap.
+
+  The probe's detector calls `inpaint_gap` on the window it reads (at most
+  ±8192 samples), so streaming is byte-identical to the whole file by
+  construction. The same ΔSI-SDR as `inpaint_auto` where both fill (+0.17 /
+  +3.82 / +11.67 dB on speech / music / tone). The cost is a dense solve of
+  about 30 ms per gap per channel, not per minute.
+
+  A correction to the plan, kept in the report: the plan's "12 zero runs in
+  the DVB-T clip" came from FFmpeg's fixed-point MP2 decoder without the
+  render's `aresample`. Rendered as the worker renders it (`mp2float`), the
+  clip has none.
+
+Synthetic damage on `small_clip.mp4`, no real capture (none available), 48 kHz
+only, Apple Silicon only.
+
+Report: [docs/reports/issue-164-zero-run-inpaint](reports/issue-164-zero-run-inpaint/index.html).

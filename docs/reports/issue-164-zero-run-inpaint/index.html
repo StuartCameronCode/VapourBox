@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zero-Run Dropout Fill</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f3f0; --surface-1: #fcfcfb; --border: #dddcd7;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+    --code-bg: #efeeea; --best: #e3f1e6; --bad: #f6e3e1; --warn: #9a6700;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #121211; --surface-1: #1a1a19; --border: #34332f;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #96958c;
+      --code-bg: #242422; --best: #1d3324; --bad: #3a2321; --warn: #d9a400;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 44px 0 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  .sub { color: var(--text-secondary); margin: 0 0 20px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; white-space: pre-wrap; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  .limit { border-left: 3px solid var(--warn); padding: 6px 12px; margin: 12px 0; color: var(--text-secondary); }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; margin: 14px 0 22px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 4px 10px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  tr.best td { background: var(--best); }
+  tr.bad td { background: var(--bad); }
+  figure { margin: 18px 0 26px; }
+  figure img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+  figcaption { color: var(--text-secondary); font-size: 13.5px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Issue #164: filling digital dropouts (zero runs) in the soundtrack</h1>
+<p class="sub">2026-12-01 · task 152, follow-up to task 147's
+<a href="../issue-164-audio-restoration-candidates/index.html">audio restoration candidates</a> (§4.7) ·
+cathar 0.8.0 (crates.io) · ffmpeg 9.0.2 (deps bundle, macOS arm64) · Apple Silicon (M1 class) ·
+synthetic defects on <code>small_clip.mp4</code> · <code>scripts/run.sh</code> reproduces every number and figure</p>
+
+<div class="card">
+<p><b>Question.</b> Task 147 found that cathar's <code>inpaint_auto</code> fills interior runs of exact zeros
+(+0.5 to +11.8 dB SI-SDR on 12 zeroed runs) and passed it narrowly, with three checks left first: do real
+captures contain such runs; would digital sources with short true silences be "filled"; should a run have to be
+bordered by sound. Should Audio Restoration get an opt-in "Fill digital dropouts" step?</p>
+<p><b>Outcome: not adopted.</b> The gate, stated before measuring (§2), needs two things.</p>
+<ul>
+<li><b>(a) passes.</b> A DV frame whose audio is in error (IEC 61834's invalid-sample code 0x8000, which FFmpeg
+decodes as 0) becomes exactly one frame of zeros: 1920 samples in PAL, 1600–1602 in NTSC. The detector fills
+every such frame in music and 28 of 32 in speech (§4). Dropped audio packets never produce a fillable run:
+the worker's render splices any gap under ~100 ms out and zero-pads longer ones (§3).</li>
+<li><b>(b) fails.</b> Digital silence between sounds is filled when a fade into it is short. All 8 gaps of
+5–40 ms after 30 ms fades in music, 3 of 8 in speech, and 2 silences of a noise gate on speech were filled
+in PCM (§5). Their border levels overlap the DV errors' (Figure 3), so no level threshold separates them.</li>
+</ul>
+<p>So the step is <b>not built</b>. If it is revisited, it needs real DV captures with audio errors and a
+rule that tells a fade from a cut (§8).</p>
+<p><b>Two findings that stand on their own.</b></p>
+<ul>
+<li><b>Audio Restoration splices short packet gaps.</b> Its render (<code>aresample=first_pts=0</code>) splices
+out any gap in the audio timestamps under about 100 ms (<code>aresample</code>'s <code>min_hard_comp</code>
+default). So a capture that lost 21–96 ms of sound plays everything after the gap that much early, up to the
+next pad (§3, Figure 2). Filed as task #154.</li>
+<li><b>cathar's <code>inpaint_auto</code> does not leave clean sound alone.</b> It fills any interior run of 2
+or more zeros, and on speech stored as 16-bit PCM it rewrote 66 samples of clean sound. The detector here
+(runs of at least 1 ms) changes none (§6).</li>
+</ul>
+</div>
+
+<h2>1. The detector</h2>
+<p>cathar 0.8.0's <code>inpaint_auto</code> (<code>src/inpaint.rs</code>) has three behaviours a worker step can't
+use as they are:</p>
+<ul>
+<li><b>It fills any interior run of 2 or more exact zeros (or NaN), up to the given length.</b> Real decodes
+of quiet 16-bit sound have such runs at zero crossings.</li>
+<li><b>Above 2048 samples it falls back to a linear ramp</b> (<code>MAX_SOLVE</code>): 42.7 ms at 48 kHz,
+21 ms at 96 kHz.</li>
+<li><b>It copies the whole channel for every gap</b> (<code>out = inpaint_gap(&amp;out, …)</code>).</li>
+</ul>
+<p>So the probe's detector, <code>scripts/inpaint_probe/src/fill.rs</code>, decides which runs to fill and
+calls cathar's public <code>inpaint_gap</code> on each. A run is filled when all of these hold:</p>
+<ol>
+<li><b>Exact zeros</b> in one channel. Each channel is judged alone.</li>
+<li><b>At least 1 ms long.</b></li>
+<li><b>At most 2048 samples</b>, cathar's AR solve limit: 42.7 ms at 48 kHz (§4: why not the plan's 40 ms).</li>
+<li><b>Interior</b>, not touching the track's start or end.</li>
+<li><b>Bordered by sound:</b> the RMS of the 10 ms before <i>and</i> after is at least −50 dBFS.</li>
+</ol>
+<p><b>It streams exactly.</b> <code>inpaint_gap</code> reads only <code>[start − ctx, start + len + ctx)</code>,
+where <code>ctx = max(4·len, 8·clamp(len, 32, 128), 1024)</code>, at most 8192 samples. So a streamed filler that
+holds that window, and fills gaps left to right as cathar does, gives the whole-file result <b>byte for byte</b>.
+It does so by construction, not to within an ulp. The probe's unit test streams in chunks of 1, 997, 4096,
+48000 and 480000 samples, with gaps on seams and at both edges; §7 repeats the check on music.</p>
+
+<h2>2. The gate, stated before measuring</h2>
+<p>Committed as <code>GATE.md</code> in this directory, in its own commit, before any result was read:</p>
+<pre>PROCEED to building the step only if BOTH hold:
+(a) at least one realistically produced capture failure, rendered as the worker renders sound
+    (dropped audio packets through `aresample=first_pts=0`; damaged DV through FFmpeg's decoder),
+    yields zero runs that pass rules 1-5;
+(b) the digital-silence sources (edited gaps after a fade or between quiet passages, gated speech,
+    each as PCM, AC-3 and MP2) yield no accepted run, except gaps cut hard into and out of
+    programme-level sound, which are indistinguishable from a glitch and meant to be filled.
+Otherwise: not adopted; ship the report only.</pre>
+<p class="limit"><b>No real capture was available.</b> The user has no DV or capture-card files with known
+glitches, so <b>how often real captures contain zero runs was not measured</b>. Condition (a) tests the
+mechanisms that would make them instead. Every source here is synthetic damage on <code>small_clip.mp4</code>'s
+speech (5–19 s) and music (40–54 s), at −23 dBFS RMS, which are task 147's programmes.</p>
+
+<h2>3. Dropped audio packets: spliced, not zeroed</h2>
+<p>A capture program that loses audio buffers leaves a gap in the audio timestamps, not zeros. The probe
+removed bursts of 1–10 consecutive packets with the <code>noise</code> bitstream filter, about 3 s into the
+music. It did this for PCM in NUT (4096-sample packets), AAC in MP4 (1024) and MP2 in MPEG-TS (1152). Each file
+was then rendered as the worker does: <code>AudioPlan::restore_args</code> with no step on, so
+<code>aresample=first_pts=0</code> to a float WAV, and <code>mp2float</code> for MP2.</p>
+<div class="tablewrap"><table>
+<caption>Dropped packets, as the worker renders them (data/packets.json). "Early" is the sound against the
+intact render 2 s after the drop.</caption>
+<tr><th>Source</th><th>Dropped</th><th>What the render does</th><th>Sound afterwards</th><th>Zero run</th></tr>
+<tr class="bad"><td>AAC in MP4</td><td>21.3 / 42.7 / 64.0 / 85.3 ms</td><td>splices the gap out</td><td>21.3 / 42.7 / 64.0 / 85.3 ms early</td><td>none</td></tr>
+<tr><td>AAC in MP4</td><td>106.7 / 128 / 213 ms</td><td>pads with zeros</td><td>in sync</td><td>5120 / 6144 / 10240 samples (too long)</td></tr>
+<tr class="bad"><td>MP2 in MPEG-TS</td><td>24 / 48 / 72 / 96 ms</td><td>splices</td><td>24 / 48 / 72 / 96 ms early</td><td>none</td></tr>
+<tr><td>MP2 in MPEG-TS</td><td>120 / 144 / 240 ms</td><td>pads</td><td>in sync</td><td>5760 / 6912 / 11520 (too long)</td></tr>
+<tr class="bad"><td>PCM in NUT</td><td>85.3 ms</td><td>splices</td><td>85.3 ms early</td><td>none</td></tr>
+<tr><td>PCM in NUT</td><td>171–853 ms</td><td>pads</td><td>in sync</td><td>8192–40960 (too long)</td></tr>
+</table></div>
+<figure><a href="img/2-packet-render.svg"><img src="img/2-packet-render.svg" alt="Sync error against dropped duration"></a>
+<figcaption><b>Figure 2.</b> Sound against picture after a dropped burst, as Audio Restoration renders it. Under
+about 100 ms (dashed), the gap is spliced out and every later sample plays early by the gap (filled dots on the
+diagonal). Above it, <code>aresample</code>'s hard compensation (<code>min_hard_comp</code>, 0.1 s by default)
+inserts zeros of the gap's exact length, and sync returns (hollow dots at 0). Lone drops add up until their sum
+passes 100 ms, so a capture that loses a packet now and then drifts by up to ~100 ms before each correction.</figcaption></figure>
+<p><b>So dropped packets never give the step anything to fill.</b> A short gap leaves no zeros; a long one is
+longer than any fill. The splice is a sync fault of the render itself and is filed as task #154. Making
+the render pad every gap (a smaller <code>min_hard_comp</code>) would turn short packet losses into short zero
+runs, which this step could then fill. That is one reason to revisit (§8).</p>
+<p class="limit">Without Audio Restoration the encoder copies the sound, timestamps and gap included, so a plain
+encode keeps sync. Only the render (Audio Restoration, and the transcription that reads it) splices.</p>
+
+<h2>4. Damaged DV: one frame of zeros, the case the step is for</h2>
+<p>14 s of each programme was encoded as DV in a raw <code>.dv</code> file, PAL (720x576, 25 fps) and NTSC
+(720x480, 29.97), with 16-bit 48 kHz stereo. In 16 single frames at least 8 apart, and in two 2-frame bursts, the
+probe overwrote the sample bytes of the audio DIF blocks (section type 3) three ways:</p>
+<ul>
+<li><b>errcode:</b> 0x8000, IEC 61834's invalid-sample code, which a deck sends for audio it cannot correct;</li>
+<li><b>zero:</b> 0x0000;</li>
+<li><b>garbage:</b> random bytes.</li>
+</ul>
+<p>Each was applied either to the <b>whole</b> frame or to a <b>part</b> of it (3 of its 12 or 10 DIF
+sequences).</p>
+<div class="tablewrap"><table>
+<caption>Runs per verdict, both channels (data/dv.json). 16 single frames × 2 channels = 32 runs that could be
+filled, and 2 bursts × 2 channels too long.</caption>
+<tr><th>Damage</th><th>PAL speech</th><th>PAL music</th><th>NTSC speech</th><th>NTSC music</th></tr>
+<tr class="best"><td>errcode, whole frame</td><td>28 filled, 4 quiet, 4 too long</td><td>32 filled, 4 too long</td><td>28 filled, 4 quiet, 4 too long</td><td>32 filled, 4 too long</td></tr>
+<tr class="best"><td>zero, whole frame</td><td colspan="4" style="text-align:center">identical to errcode: FFmpeg's DV demuxer decodes 0x8000 as 0</td></tr>
+<tr><td>garbage, whole frame</td><td>0 filled</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>errcode / zero, part of the frame</td><td>4310 runs, all &lt; 1 ms</td><td>4260, all &lt; 1 ms</td><td>6447, all &lt; 1 ms</td><td>6417, all &lt; 1 ms</td></tr>
+</table></div>
+<p>A whole frame in error becomes <b>one run of exactly the frame's samples</b> (1920 in PAL; 1600 or 1602 in
+NTSC), bordered by programme sound: the step's target. The 4 runs left alone in speech sat in pauses
+(border below −50 dBFS), where a fill adds nothing. Part of a frame in error is spread across the frame by DV's
+sample shuffling into thousands of runs of a few samples, which no rule here fills. The speech files'
+other 31–32 "too short" runs are the programme's own zero crossings in 16-bit sound, the same in the garbage
+rows.</p>
+<p class="limit"><b>A correction kept visible: the length cap.</b> The plan's cap was 40 ms (1920 samples at
+48 kHz), exactly one PAL frame. In the exploratory scan before these scripts, one damaged PAL frame decoded as a
+1921-sample run, because the programme's own zero sample sat next to it, and 40 ms rejected it. The cap is
+therefore cathar's own limit, 2048 samples. In the scripted run both caps give identical verdicts
+(<code>start</code> and <code>final</code> in data/dv.json).</p>
+<figure><a href="img/1-dv-frame-fill.svg"><img src="img/1-dv-frame-fill.svg" alt="A PAL DV frame of audio errors in music, filled"></a>
+<figcaption><b>Figure 1.</b> One PAL frame (shaded, 1920 samples) of audio errors in the music, left channel.
+Top: the clean DV. Middle: as decoded, 40 ms of zeros. Bottom: filled. The AR fill continues the waveform for a
+few ms from each edge and dies away towards the middle. It is better than a hole (§6: +3.8 dB on music, +11.7 on a
+tone) but far from the original, so most of a 40 ms gap still sounds like a dropout, only softer at the edges.</figcaption></figure>
+
+<h2>5. Digital silence between sounds: filled when the fade is short</h2>
+<p>Gaps of exact digital silence, 5, 10, 20, 40, 100 and 200 ms (two of each), were cut into each programme
+three ways, plus one noise-gated speech track:</p>
+<ul>
+<li><b>hard:</b> cut straight out of and back into programme-level sound;</li>
+<li><b>fade:</b> with 30 ms linear fades out and in;</li>
+<li><b>quiet:</b> inside 200 ms passages at −70 dBFS;</li>
+<li><b>gated:</b> speech through a hard noise gate, closing to exact zero below −45 dBFS (10 ms RMS) with
+20 ms hold.</li>
+</ul>
+<p>Each went through 16-bit PCM, AC-3 (192 kb/s), MP2 (256 kb/s) and AAC (160 kb/s) and the worker's render.
+Gaps of 100 and 200 ms are always too long; the 4 shorter gap sizes × 2 × 2 channels give 16 runs that could be
+filled per row.</p>
+<div class="tablewrap"><table>
+<caption>Runs filled, both channels (data/silences.json). Red rows break gate condition (b).</caption>
+<tr><th>Case</th><th>PCM</th><th>AC-3</th><th>MP2</th><th>AAC</th></tr>
+<tr><td>speech, hard cut (allowed by the gate)</td><td>16</td><td>0</td><td>0</td><td>10</td></tr>
+<tr><td>music, hard cut (allowed)</td><td>16</td><td>0</td><td>2</td><td>12</td></tr>
+<tr class="bad"><td>speech, 30 ms fades</td><td>6</td><td>0</td><td>0</td><td>2</td></tr>
+<tr class="bad"><td>music, 30 ms fades</td><td>16</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>speech, between −70 dBFS passages</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>music, between −70 dBFS passages</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr class="bad"><td>speech, noise gate</td><td>4</td><td>0</td><td>0</td><td>0</td></tr>
+</table></div>
+<p>The border rule keeps silence between quiet passages alone. It does not keep out a gap after a short fade:
+a 30 ms fade's last 10 ms is still −33 to −50 dBFS, which is as loud as many DV errors' borders in speech
+(Figure 3). A hard gate that cuts speech to zero for under 42 ms between syllables is filled too. In both
+cases a sound the producer meant to be silent gets a decaying continuation at each edge.</p>
+<p>The lossy codecs mostly hide the question:</p>
+<ul>
+<li><b>AC-3</b> decodes digital silence to tiny non-zero values here (no run of 2 or more exact zeros in any
+row).</li>
+<li><b>MP2</b> shortens most gaps and leaves their edges quiet.</li>
+<li><b>AAC</b> keeps exact zeros inside a gap, rounded to its 128-sample blocks.</li>
+</ul>
+<figure><a href="img/3-border-levels.svg"><img src="img/3-border-levels.svg" alt="Border levels of filled runs"></a>
+<figcaption><b>Figure 3.</b> The quieter border (RMS of the 10 ms beside the run) of every run the rule fills.
+Blue: DV frame errors, which should be filled. Grey: hard-cut gaps, allowed. Red: silences that should be kept.
+The DV errors in speech span −50 to −19 dBFS, and the fades −50 to −33. A threshold that drops every fade
+(above −32) would also drop 36 of the 56 DV errors in speech (none in music). This comparison was made after the
+results were in, and it shows only that border level cannot separate the two.</figcaption></figure>
+
+<h2>6. Quality: the same as cathar where it fills, nothing where it shouldn't</h2>
+<div class="tablewrap"><table>
+<caption>Task 147's dropout recipe (12 runs of 5–40 ms; seed 164, but with fresh positions, because 147 drew
+other fixtures from the same stream first). ΔSDR: SI-SDR gain over the damaged input; "in gaps": SI-SDR inside
+the runs only (data/quality.json).</caption>
+<tr><th>Programme</th><th>Defect</th><th>Detector ΔSDR</th><th>inpaint_auto ΔSDR</th><th>In gaps (both)</th><th>Runs filled (detector)</th></tr>
+<tr><td>speech</td><td>zeroed</td><td>+0.17</td><td>+0.17</td><td>−13.0 dB</td><td>20 of 24</td></tr>
+<tr><td>music</td><td>zeroed</td><td>+3.82</td><td>+3.82</td><td>+1.8 dB</td><td>24 of 24</td></tr>
+<tr><td>tone</td><td>zeroed</td><td>+11.67</td><td>+11.67</td><td>+12.6 dB</td><td>24 of 24</td></tr>
+<tr><td>all three</td><td>20 dB down (tape dropout)</td><td>0.00</td><td>0.00</td><td>untouched</td><td>0</td></tr>
+<tr><td>all three</td><td>clean</td><td>0 samples changed</td><td>0 samples changed</td><td>–</td><td>0</td></tr>
+</table></div>
+<p>In speech the detector skips 4 runs in pauses (border below −50 dBFS), which <code>inpaint_auto</code>
+fills; ΔSDR is the same to two decimals. As task 147 found, a tape dropout (sound 20 dB down, not zeroed) is left
+alone by both.</p>
+<div class="tablewrap"><table>
+<caption>Clean real decodes, as the worker renders them: samples each one changes.</caption>
+<tr><th>Source</th><th>Detector</th><th>cathar inpaint_auto 50 ms</th></tr>
+<tr><td>small_clip.mp4 (AAC, 105 s)</td><td>0</td><td>0</td></tr>
+<tr><td>pal-dvbt-fieldcoded-25i.ts (MP2, 6 s)</td><td>0</td><td>0</td></tr>
+<tr class="bad"><td>the speech programme as 16-bit PCM</td><td>0</td><td>66</td></tr>
+</table></div>
+<p class="limit"><b>A correction to the plan.</b> The plan said the DVB-T clip had 12 interior zero runs of
+2–15 samples that <code>inpaint_auto</code> would rewrite. That scan decoded MP2 with FFmpeg's default fixed-point
+decoder and without the render's <code>aresample</code>. Rendered as the worker renders it (<code>mp2float</code>),
+the clip has no interior run of 2 or more zeros. The 16-bit PCM row above is where the problem is real. The
+repository's fixtures (§9) have no run the detector fills.</p>
+
+<h2>7. Exactness and cost</h2>
+<p><b>Exact.</b> Music with 12 or 100 zeroed runs of 1–42 ms was streamed through the detector in chunks of
+1000, 48000 and 1048576 samples, at 1 and 10 minutes. All 12 outputs are <b>byte-identical</b> to the
+whole-file fill (data/cost.json, <code>exact</code>). The streamed buffer peaks at the chunk size plus about
+16–19 k samples per channel. With 1 s chunks that is about 63 k samples (250 kB per channel of float), at any
+length.</p>
+<div class="tablewrap"><table>
+<caption>Wall time for a stereo float WAV, read and written by the probe (data/cost.json, <code>speed</code>);
+one run each, M1-class Apple Silicon. A second run (the clean <code>run.sh</code> check) took 0.79–7.1 s for the streamed column: times move by up to ~30% between runs, and every other number in this report was identical.</caption>
+<tr><th>Length</th><th>Zeroed runs</th><th>Detector, whole file</th><th>Detector, streamed (1 s chunks)</th><th>cathar inpaint_auto</th><th>× real time (streamed)</th></tr>
+<tr><td>1 min</td><td>12</td><td>0.79 s</td><td>0.77 s</td><td>0.80 s</td><td>78×</td></tr>
+<tr><td>1 min</td><td>100</td><td>5.4 s</td><td>6.2 s</td><td>5.8 s</td><td>10×</td></tr>
+<tr><td>10 min</td><td>12</td><td>0.69 s</td><td>0.56 s</td><td>0.85 s</td><td>1063×</td></tr>
+<tr><td>10 min</td><td>100</td><td>6.7 s</td><td>6.1 s</td><td>6.7 s</td><td>99×</td></tr>
+</table></div>
+<p><b>The cost is per gap, not per minute.</b> Each fill of a run near 2000 samples is a dense banded solve of
+about 30 ms per channel. Task 147's 700–860× real time held for its 12 runs in 14 s, and the same density over
+10 minutes is about 1000×. On a source with many dropouts the step would cost about 60 ms per dropout (stereo).
+At these lengths <code>inpaint_auto</code>'s whole-channel copy per gap is lost in that solve time.</p>
+
+<h2>8. Decisions</h2>
+<div class="tablewrap"><table>
+<tr><th>Decision</th><th>Reason</th></tr>
+<tr><td><b>Not adopted:</b> no "Fill digital dropouts" step</td><td style="text-align:left">Gate (b) failed: short
+fades and gates into digital silence are filled, and border level cannot tell them from DV errors (§5). (a)
+passed only through damaged DV; how often real captures carry such frames is unmeasured (§2).</td></tr>
+<tr><td>Follow-up task #154: the render splices sub-100 ms timestamp gaps</td><td style="text-align:left">A sync fault in
+Audio Restoration and transcription today, whatever happens to this step (§3).</td></tr>
+<tr><td>If revisited: own detector + <code>inpaint_gap</code>, never <code>inpaint_auto</code></td><td style="text-align:left">
+<code>inpaint_auto</code> rewrites clean 16-bit sound, falls back to a linear ramp above 2048 samples, and copies
+the channel per gap. The detector streams byte-exactly (§1, §7).</td></tr>
+<tr><td>What a revisit needs</td><td style="text-align:left">
+<ul style="margin:0;padding-left:18px">
+<li>Real DV captures with audio errors, to count how often whole frames are zeroed.</li>
+<li>A rule that tells a cut from a fade. Candidates are the level of the last 1–2 ms against the 10 ms before
+it, or that the run is exactly one DV frame long (1920, or 1600/1602) on a DV source. Either must be tested on
+material it was not tuned on.</li>
+<li>Or the render padding every packet gap (§3), which would give short zero runs with an obvious cause.</li>
+</ul></td></tr>
+</table></div>
+
+<h2>9. What wasn't tested</h2>
+<ul>
+<li><b>Real captures of any kind with dropouts</b> (none available). The repository's real fixtures
+(<code>small_clip.mp4</code>, the DVB-T and DVD fixtures, <code>pal-sd-25.mov</code>,
+<code>interlaced_test.avi</code>) were scanned (data/fixtures.json): none has a run the detector fills.
+Their only long zero runs touch the track's start or end.</li>
+<li><b>A real DV deck's concealment.</b> Many decks interpolate errors themselves and send 0x8000 only for
+audio they cannot conceal. Whole-frame errors were made by editing bytes, not by a tape.</li>
+<li><b>Capture cards and capture software</b> (OBS, VirtualDub, dvgrab) and how each writes lost buffers:
+silence, a gap, or nothing.</li>
+<li>Sample rates other than 48 kHz; 12-bit DV audio (32 kHz, four channels).</li>
+<li>Listening tests. SI-SDR inside a 40 ms gap says how close the fill is to the lost sound, not how it
+sounds.</li>
+<li>x86 and Windows (one Apple Silicon machine).</li>
+</ul>
+
+<h2>10. Reproducing</h2>
+<pre>WORK=/scratch/dir ./scripts/run.sh</pre>
+<p><code>run.sh</code> builds <code>scripts/inpaint_probe</code> (cathar 0.8.0, pinned by its Cargo.lock), runs
+its unit test (streamed = whole, byte for byte), then <code>mechanisms.py</code> (§3–5, §9),
+<code>quality.py</code> (§6), <code>cost.py</code> (§7) and <code>figures.py</code>. It needs Python 3 with NumPy,
+a Rust toolchain and the deps bundle's ffmpeg (<code>FFMPEG</code>, default the macOS arm64 bundle beside the
+repo). Fixtures are rebuilt in <code>WORK</code> from <code>Tests/TestResources/small_clip.mp4</code>.</p>
+</main>
+</body>
+</html>
