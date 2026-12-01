@@ -3814,6 +3814,14 @@ GitHub handle) and cost a public correction. When a project genuinely states no
 licence, say so plainly rather than guessing one — see docs/ENGINEERING_NOTES.md
 for the full audit and the specific licence/year errors it found.
 
+**A model with no stated licence may still be offered, as an add-on.** This
+covers any model (AI weights, an RNNoise file, a filter's data file), not
+only AI ones. It must be an optional, separate download the user chooses
+(see "Add-ons"), and none of its code may go into VapourBox or the deps
+bundle: using it appropriately is then the user's responsibility. Its
+`AddonInfo` and NOTICES entry say the licence is not stated; never fill one
+in. The deps bundle still takes nothing without a licence we can state.
+
 ## Code Style
 
 ### Rust

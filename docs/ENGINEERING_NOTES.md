@@ -7245,3 +7245,53 @@ gave the same picture (spread 0.0000 dB over 45 cells). Measured on issue
   also checks `post` keeps FFT3DFilter's patched `measure=0` default).
 
 Report: [docs/reports/task-141-mctd-sigma](reports/task-141-mctd-sigma/index.html).
+
+### Outside audio restoration tools for the Audio Restoration pass (issue #164, task #147, 2026-11-30)
+
+Issue #164 suggested Cathar, the AI Hybrid VHS Audio Restorer, the Python Audio
+Restoration Suite and the HyMPS link lists. Probed before building anything,
+with synthetic defects on `small_clip.mp4` (speech, music, a tone) against the
+worker's own ffmpeg steps; nothing ships with it:
+
+- **Cathar 0.8.0 (pure Rust, MIT OR Apache-2.0) as a crate**, called the way
+  the worker would (`scripts/cathar_probe`), never its CLI, which decodes the
+  source itself and has no linux-arm64 build. Three functions pass the rule
+  and are follow-up tasks: `dehum_adaptive` (SI-SDR +5.3 to +14.2 dB against
+  the three fixed notches' +1.4 to +8.0; clean sound byte-identical; the q = 8
+  notches alone leave clean speech at 14.9 dB), GCC-PHAT azimuth alignment
+  (a 0.3 ms skew to 0.1 sample, mono-sum notches gone) and `inpaint_auto`
+  (digital zero runs only; a tape dropout, 20 dB down, is left alone).
+- **Not adopted:** A-SPADE declip is the best quality result (+6.9 to +17.4 dB
+  against adeclip's +1.0 to +2.8) but runs at 1.1x real time; Cathar's
+  denoise doesn't beat afftdn; its declick detects nothing at its defaults (the
+  RMS window includes the click) and is superlinear (3.8x real time at 30
+  min); dewow corrects nothing at tape-like wow and shifts the sound 49 ms;
+  `vhs_restore` is worse than the worker's chain everywhere.
+- **Cathar holds whole channels**: ~46 MB per minute of stereo, so 5-7 GB for
+  a 2-hour capture. An integration streams chunks through it, which is exact
+  for `inpaint_auto` but not for `dehum_adaptive`: chunked, it leaves 2.9-4.4
+  dB more hum on music (equal on speech), so decide on the whole file and
+  filter in chunks. Its azimuth shift is linear interpolation (-4 dB at 20
+  kHz): take its lag estimate, shift with a better interpolator.
+- **ffmpeg's `anlmdn` crashes the bundled ffmpeg on inputs longer than ~30 s**
+  (SIGSEGV/SIGABRT every run, one thread too; macOS arm64 build) and delays its
+  output 384 samples. The worker doesn't use it; don't start.
+- **The UVR-DeNoise weights state no licence** (`TRvlvr/model_repo`), nor do
+  the usual RNNoise models. That keeps them out of the deps bundle, but not
+  out of an add-on: a model with no stated licence may be a separate download
+  the user chooses, if none of its code goes into VapourBox or the bundle
+  (correction 2026-12-01; the first version said neither could be offered).
+  Neither was measured. The AI Hybrid VHS
+  Audio Restorer is a PyTorch/CUDA application, not a step; its two-sided
+  benchmark method (noise removed in quiet frames, programme deviation in
+  loud ones, never combined) is reused. pyaudiorestoration's tools are
+  interactive GPL-2.0 Python; no code taken.
+- **small_clip.mp4 has mains hum of its own** (50/60 Hz lines 20-23 dB up in
+  the speech). A hum probe that uses it as a clean reference must notch that
+  out first, or every hum remover is penalised for working.
+
+Synthetic defects on one clip, no real tape capture (ventura8's 136-tape corpus
+found Cathar's dehum adding hum on real tapes): the adaptive-hum follow-up must
+be checked on real captures. Apple Silicon only.
+
+Report: [docs/reports/issue-164-audio-restoration-candidates](reports/issue-164-audio-restoration-candidates/index.html).
