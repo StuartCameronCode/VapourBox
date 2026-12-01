@@ -39,6 +39,19 @@ pub enum HumFrequency {
     Hz60,
 }
 
+/// How mains hum is removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum HumMethod {
+    /// Three fixed `bandreject` notches at f, 2f and 3f (q = 8).
+    #[default]
+    Notch,
+    /// cathar's adaptive de-hum (`hum_tracking`): up to 8 harmonics, each
+    /// gated on standing out, followed as tape speed wanders; decided on the
+    /// whole track. Sound without hum is left byte-identical.
+    Tracking,
+}
+
 /// Parameters for the audio restoration pass. Off by default, and every step
 /// inside it is off by default too: switching the pass on changes nothing until
 /// a step is chosen.
@@ -98,6 +111,11 @@ pub struct AudioRestorationParameters {
 
     #[serde(default)]
     pub hum_frequency: HumFrequency,
+
+    /// Fixed notches (the default, and what a pipeline saved before this
+    /// existed means) or tracking (task #150).
+    #[serde(default)]
+    pub hum_method: HumMethod,
 
     /// High-pass out rumble (turntable, handling and wind noise).
     #[serde(default)]
@@ -163,6 +181,7 @@ impl Default for AudioRestorationParameters {
             declick_threshold: default_declick_threshold(),
             hum_removal: false,
             hum_frequency: HumFrequency::Auto,
+            hum_method: HumMethod::Notch,
             rumble_filter: false,
             rumble_cutoff_hz: default_rumble_cutoff_hz(),
             denoise: false,
@@ -205,6 +224,12 @@ impl AudioRestorationParameters {
             && !Self { start_with_picture: false, ..self.clone() }.has_effect()
     }
 
+    /// Whether hum is removed by the tracking stage (`hum_tracking`) rather
+    /// than by the notches in the first ffmpeg run.
+    pub fn tracks_hum(&self) -> bool {
+        self.enabled && self.hum_removal && self.hum_method == HumMethod::Tracking
+    }
+
     /// Whether the job needs the DeepFilterNet add-on.
     pub fn uses_deep_filter(&self) -> bool {
         self.enabled && self.deep_filter
@@ -219,7 +244,7 @@ mod tests {
     fn json_names_match_the_app() {
         let json = r#"{"enabled":true,"streamIndex":1,"channelFix":"leftOnly","offsetMs":-120,
             "startWithPicture":true,"driftCorrection":true,"driftMaxPercent":0.3,"declip":true,"declick":true,
-            "declickThreshold":3,"humRemoval":true,"humFrequency":"60","rumbleFilter":true,
+            "declickThreshold":3,"humRemoval":true,"humFrequency":"60","humMethod":"tracking","rumbleFilter":true,
             "rumbleCutoffHz":60,"denoise":true,"denoiseStrength":18,"deepFilter":true,
             "deepFilterAttenuation":30,"loudnessNormalize":true,"loudnessTarget":-23,
             "limiter":true,"limiterCeilingDb":-2}"#;
@@ -229,11 +254,18 @@ mod tests {
         assert_eq!(p.offset_ms, -120);
         assert!(p.start_with_picture);
         assert_eq!(p.hum_frequency, HumFrequency::Hz60);
+        assert_eq!(p.hum_method, HumMethod::Tracking);
+        assert!(p.tracks_hum());
         assert_eq!(p.deep_filter_attenuation, 30);
         assert_eq!(p.loudness_target, -23.0);
         let back = serde_json::to_value(&p).unwrap();
         assert_eq!(back["channelFix"], "leftOnly");
         assert_eq!(back["humFrequency"], "60");
+        assert_eq!(back["humMethod"], "tracking");
+        for m in ["notch", "tracking"] {
+            let v: HumMethod = serde_json::from_str(&format!("\"{m}\"")).unwrap();
+            assert_eq!(serde_json::to_value(v).unwrap(), m);
+        }
         for fix in ["off", "auto", "leftOnly", "rightOnly", "mix"] {
             let v: ChannelFix = serde_json::from_str(&format!("\"{fix}\"")).unwrap();
             assert_eq!(serde_json::to_value(v).unwrap(), fix);
@@ -244,6 +276,8 @@ mod tests {
     fn an_empty_object_is_the_default_and_does_nothing() {
         let p: AudioRestorationParameters = serde_json::from_str("{}").unwrap();
         assert_eq!(p, AudioRestorationParameters::default());
+        // A pipeline saved before the hum method existed keeps the notches.
+        assert_eq!(p.hum_method, HumMethod::Notch);
         assert!(!p.has_effect());
         // On, with nothing chosen, still does nothing.
         let on = AudioRestorationParameters { enabled: true, ..Default::default() };

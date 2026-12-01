@@ -28,6 +28,7 @@
         "rumbleCutoffHz",
         "humRemoval",
         "humFrequency",
+        "humMethod",
         "denoise",
         "denoiseStrength",
         "deepFilter",
@@ -52,7 +53,12 @@
     {
       "function": "bandreject",
       "role": "notch out mains hum and its first two harmonics",
-      "activeWhen": { "humRemoval": true }
+      "activeWhen": { "humRemoval": true, "humMethod": "notch" }
+    },
+    {
+      "function": "dehum_adaptive (cathar, in the worker)",
+      "role": "tracking hum removal: up to 8 harmonics, each only where it stands out, decided over the whole track",
+      "activeWhen": { "humRemoval": true, "humMethod": "tracking" }
     },
     { "function": "afftdn", "role": "broadband noise reduction", "activeWhen": { "denoise": true } },
     { "function": "atempo", "role": "drift correction", "activeWhen": { "driftCorrection": true } },
@@ -208,7 +214,7 @@
       "default": false,
       "ui": {
         "label": "Remove mains hum",
-        "description": "The steady 50 or 60 Hz hum of a ground loop, with its first two harmonics.",
+        "description": "The steady 50 or 60 Hz hum of a ground loop and its harmonics.",
         "widget": "checkbox"
       }
     },
@@ -221,6 +227,22 @@
         "description": "Automatic measures the sound and removes whichever hum is there — nothing, if neither is. 50 Hz is the mains in Europe, Africa, most of Asia and Australia; 60 Hz in the Americas.",
         "widget": "dropdown",
         "optionLabels": { "auto": "Automatic", "50": "50 Hz", "60": "60 Hz" },
+        "visibleWhen": { "humRemoval": true }
+      }
+    },
+    "humMethod": {
+      "type": "enum",
+      "default": "notch",
+      "options": ["notch", "tracking"],
+      "sinceAppVersion": "1.9.0",
+      "ui": {
+        "label": "Hum method",
+        "description": "Fixed notches cut the hum and its first two harmonics, and the sound at those frequencies with them. Tracking finds up to eight harmonics over the whole soundtrack, removes only those that stand out (with a few Hz of the sound around each), and follows them as tape speed wanders; sound without hum is left exactly as it was. If Automatic leaves the hum in (a hum that is mostly its 50 or 60 Hz tone can fall under its threshold), choose the frequency.",
+        "widget": "dropdown",
+        "optionLabels": {
+          "notch": "Fixed notches (50/100/150 Hz)",
+          "tracking": "Tracking (all harmonics, follows tape speed)"
+        },
         "visibleWhen": { "humRemoval": true }
       }
     },
@@ -336,7 +358,7 @@
       },
       {
         "title": "Repair",
-        "parameters": ["declip", "declick", "declickThreshold", "rumbleFilter", "rumbleCutoffHz", "humRemoval", "humFrequency"],
+        "parameters": ["declip", "declick", "declickThreshold", "rumbleFilter", "rumbleCutoffHz", "humRemoval", "humMethod", "humFrequency"],
         "expanded": true
       },
       {

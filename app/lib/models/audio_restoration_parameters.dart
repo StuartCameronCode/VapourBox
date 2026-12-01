@@ -77,6 +77,23 @@ enum HumFrequency {
   final String displayName;
 }
 
+/// How mains hum is removed (twin of the worker's `HumMethod`).
+enum HumMethod {
+  /// Three fixed notches at f, 2f and 3f: the default, and what a pipeline
+  /// saved before this existed means.
+  @JsonValue('notch')
+  notch('Fixed notches'),
+
+  /// The worker's tracking de-hum (cathar's adaptive de-hum, task #150): up to
+  /// 8 harmonics, each only where it stands out, followed as tape speed
+  /// wanders, decided over the whole track.
+  @JsonValue('tracking')
+  tracking('Tracking');
+
+  const HumMethod(this.displayName);
+  final String displayName;
+}
+
 /// Audio restoration: the one pass that works on the soundtrack.
 ///
 /// Rendered by the worker before the encode (`worker/src/audio_restoration.rs`);
@@ -117,6 +134,9 @@ class AudioRestorationParameters {
   final bool humRemoval;
   final HumFrequency humFrequency;
 
+  @JsonKey(defaultValue: HumMethod.notch, unknownEnumValue: HumMethod.notch)
+  final HumMethod humMethod;
+
   final bool rumbleFilter;
   final int rumbleCutoffHz;
 
@@ -154,6 +174,7 @@ class AudioRestorationParameters {
     this.declickThreshold = 2.0,
     this.humRemoval = false,
     this.humFrequency = HumFrequency.auto,
+    this.humMethod = HumMethod.notch,
     this.rumbleFilter = false,
     this.rumbleCutoffHz = 40,
     this.denoise = false,
@@ -179,6 +200,7 @@ class AudioRestorationParameters {
     double? declickThreshold,
     bool? humRemoval,
     HumFrequency? humFrequency,
+    HumMethod? humMethod,
     bool? rumbleFilter,
     int? rumbleCutoffHz,
     bool? denoise,
@@ -203,6 +225,7 @@ class AudioRestorationParameters {
       declickThreshold: declickThreshold ?? this.declickThreshold,
       humRemoval: humRemoval ?? this.humRemoval,
       humFrequency: humFrequency ?? this.humFrequency,
+      humMethod: humMethod ?? this.humMethod,
       rumbleFilter: rumbleFilter ?? this.rumbleFilter,
       rumbleCutoffHz: rumbleCutoffHz ?? this.rumbleCutoffHz,
       denoise: denoise ?? this.denoise,

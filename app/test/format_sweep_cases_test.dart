@@ -12,6 +12,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:vapourbox/models/anti_alias_parameters.dart';
+import 'package:vapourbox/models/audio_restoration_parameters.dart';
 import 'package:vapourbox/models/chroma_denoise_parameters.dart';
 import 'package:vapourbox/models/crop_resize_parameters.dart';
 import 'package:vapourbox/models/deblock_parameters.dart';
@@ -158,6 +159,16 @@ final methodEnums = <String,
     written: [
       for (final m in UpscaleMethod.values)
         ParameterConverter.fromCropResize(CropResizeParameters(upscaleMethod: m)).values
+    ],
+  ),
+  // Audio Restoration is not a swept (VapourSynth) pass, but its hum method
+  // still has to name the schema's options (task #150).
+  'HumMethod': (
+    filterId: 'audio_restoration',
+    param: 'humMethod',
+    written: [
+      for (final m in HumMethod.values)
+        ParameterConverter.fromAudioRestoration(AudioRestorationParameters(humMethod: m)).values
     ],
   ),
 };

@@ -613,6 +613,13 @@ class _AboutDialogState extends State<AboutDialog> {
                         url: 'https://github.com/Rikorose/DeepFilterNet',
                       ),
                       _ComponentTile(
+                        name: 'cathar (ported code)',
+                        license: 'MIT OR Apache-2.0',
+                        copyright: 'The cathar Authors; its adaptive de-hum '
+                            'ported into the worker for tracking hum removal',
+                        url: 'https://github.com/vbasky/cathar',
+                      ),
+                      _ComponentTile(
                         name: 'libdvdread',
                         license: 'GPL 2.0+',
                         copyright: 'VideoLAN and contributors',

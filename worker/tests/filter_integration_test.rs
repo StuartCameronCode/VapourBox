@@ -10893,3 +10893,30 @@ fn test_273_mctd_post_replaces_the_inert_sigma() {
         }
     }
 }
+
+/// Tracking hum removal (task #150) is the worker's own stage between two
+/// ffmpeg runs: like the rest of Audio Restoration it never reaches either
+/// script, and asks for no add-on.
+#[test]
+fn test_274_tracking_hum_removal_never_touches_the_scripts() {
+    create_output_dir();
+    let generator = ScriptGenerator::new()
+        .unwrap()
+        .with_addons(std::env::temp_dir().join("vb-no-addons-here"), "macos-arm64");
+    let mut job = create_base_job("test_274_tracking_hum");
+    job.processing_pipeline = Some(ProcessingPipeline::default());
+    let (encode_off, preview_off) = both_scripts_with(&generator, &job).unwrap();
+    job.processing_pipeline = Some(ProcessingPipeline {
+        audio: AudioRestorationParameters {
+            enabled: true,
+            hum_removal: true,
+            hum_method: HumMethod::Tracking,
+            ..Default::default()
+        },
+        ..ProcessingPipeline::default()
+    });
+    assert!(job.processing_pipeline.as_ref().unwrap().required_addons().is_empty());
+    let (encode_on, preview_on) = both_scripts_with(&generator, &job).unwrap();
+    assert_eq!(encode_on, encode_off, "the encode script must not change");
+    assert_eq!(preview_on, preview_off, "the preview script must not change");
+}

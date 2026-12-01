@@ -99,6 +99,16 @@ DeepFilterNet — MIT OR Apache-2.0 (at your option)
   Rust libraries it is built from (among them Sonos' tract), each under the
   licence stated in its own crate.
 
+cathar (ported code) — MIT OR Apache-2.0 (used under MIT)
+  Copyright (c) The cathar Authors
+  https://github.com/vbasky/cathar
+  Not linked as a library: its adaptive de-hum (dehum_adaptive and
+  detect_mains_hz, src/adehum.rs of cathar 0.8.0) is ported into the worker
+  as worker/src/hum_tracking.rs, restructured to decide over a whole
+  soundtrack and cancel it in blocks, with the algorithm and its constants
+  unchanged; the MIT notice is kept in that file's header. Used by Audio
+  Restoration's tracking hum removal.
+
 
 -------------------------------------------------------------------------------
 2. VapourSynth Python modules
@@ -836,8 +846,8 @@ Direct dependencies:
                 json_annotation, uuid, shared_preferences, url_launcher,
                 window_manager, rhttp, archive, crypto, package_info_plus
   Rust:         serde, serde_json, uuid, clap, thiserror, anyhow, ctrlc, which,
-                chrono, libloading; nix (macOS and Linux) and windows
-                (Windows)
+                chrono, libloading, realfft (with rustfft); nix (macOS and
+                Linux) and windows (Windows)
 
 
 -------------------------------------------------------------------------------
@@ -855,7 +865,7 @@ Appendix — full text of the short permissive licences
 MIT License
 -----------
 (Applies to zsmooth, vszip and the zigimg library it includes, SangNom's
-source, the code ported from vs-jetpack, CAS,
+source, the code ported from vs-jetpack, the code ported from cathar, CAS,
 DCTFilter, BM3D, descale, the RIFE plugin, rife-ncnn-vulkan, the RIFE model and
 ECCV2022-RIFE, the Real-CUGAN models, whisper.cpp, the Whisper models, ONNX
 Runtime, the RetinaFace face detector, the BiSeNet face parser, facexlib, the
