@@ -1,0 +1,66 @@
+{
+ "click_train_out_peak": 0.44636327028274536,
+ "deterministic_two_runs": true,
+ "identical_channels_stay_identical": true,
+ "input_32000": {
+  "graph_lines": [
+   "[Parsed_arnndn_0 @ 0x6000032200b0] auto-inserting filter 'auto_aresample_0' between the filter 'graph_-1_in_0:0' and the filter 'Parsed_arnndn_0'",
+   "[format_out_#0:0 @ 0x600003220370] auto-inserting filter 'auto_aresample_1' between the filter 'Parsed_arnndn_0' and the filter 'format_out_#0:0'",
+   "[auto_aresample_0 @ 0x600003220420] ch:2 chl:stereo fmt:flt r:32000Hz -> ch:2 chl:stereo fmt:fltp r:48000Hz",
+   "[auto_aresample_1 @ 0x6000032204d0] ch:2 chl:stereo fmt:fltp r:48000Hz -> ch:2 chl:stereo fmt:s16 r:48000Hz"
+  ],
+  "output_stream": "48000,2"
+ },
+ "input_44100": {
+  "graph_lines": [
+   "[Parsed_arnndn_0 @ 0x6000000d8000] auto-inserting filter 'auto_aresample_0' between the filter 'graph_-1_in_0:0' and the filter 'Parsed_arnndn_0'",
+   "[format_out_#0:0 @ 0x6000000d82c0] auto-inserting filter 'auto_aresample_1' between the filter 'Parsed_arnndn_0' and the filter 'format_out_#0:0'",
+   "[auto_aresample_0 @ 0x6000000d8370] ch:2 chl:stereo fmt:flt r:44100Hz -> ch:2 chl:stereo fmt:fltp r:48000Hz",
+   "[auto_aresample_1 @ 0x6000000d8420] ch:2 chl:stereo fmt:fltp r:48000Hz -> ch:2 chl:stereo fmt:s16 r:48000Hz"
+  ],
+  "output_stream": "48000,2"
+ },
+ "lag_samples_click_train": 480,
+ "lag_samples_vs_input": 480,
+ "left_equal_to_stereo_run_left": true,
+ "length_change": 0,
+ "mix": [
+  {
+   "max_abs_vs_blend_with_delayed_input": 0.0,
+   "max_abs_vs_blend_with_undelayed_input": 0.0,
+   "max_abs_vs_removed_part": null,
+   "mix": 1,
+   "rms_db": -23.43414360721559
+  },
+  {
+   "max_abs_vs_blend_with_delayed_input": 0.0,
+   "max_abs_vs_blend_with_undelayed_input": 0.5047475695610046,
+   "max_abs_vs_removed_part": null,
+   "mix": 0.5,
+   "rms_db": -23.240274124501855
+  },
+  {
+   "max_abs_vs_blend_with_delayed_input": 0.0,
+   "max_abs_vs_blend_with_undelayed_input": 1.0094951391220093,
+   "max_abs_vs_removed_part": null,
+   "mix": 0,
+   "rms_db": -22.9588059929139
+  },
+  {
+   "max_abs_vs_blend_with_delayed_input": 0.3650658130645752,
+   "max_abs_vs_blend_with_undelayed_input": 1.29804527759552,
+   "max_abs_vs_removed_part": 0.3650658130645752,
+   "mix": -0.5,
+   "rms_db": -28.220220573510165
+  },
+  {
+   "max_abs_vs_blend_with_delayed_input": 0.7301316261291504,
+   "max_abs_vs_blend_with_undelayed_input": 1.5942941904067993,
+   "max_abs_vs_removed_part": 0.0,
+   "mix": -1,
+   "rms_db": -36.556721716957924
+  }
+ ],
+ "same_with_one_filter_thread": true,
+ "silent_channel_out_peak": 0.0
+}

@@ -132,6 +132,9 @@ that ground. The project's rule is narrower: such a model may be offered as an <
 download the user chooses, provided none of its code goes into VapourBox or the deps bundle. Its credit then
 says plainly that no licence is stated (CLAUDE.md, "Attribution"). Neither was measured, so this changes no
 result here; both are open questions for a later probe.</p>
+<p class="limit"><b>Added 2026-12-01 (task #153).</b> Both are now measured in
+<a href="../issue-164-uvr-rnnoise-addons/index.html">issue-164-uvr-rnnoise-addons</a>: UVR-DeNoise-Lite is
+adopted as an add-on on conditions; RNNoise's <code>std.rnnn</code> turns out to be Xiph's BSD-3 model.</p>
 
 <h2>2. Fixtures</h2>
 <p>Three 14 s programmes at 48 kHz stereo, RMS −23 dBFS: <b>speech</b> (<code>small_clip.mp4</code> 5–19 s,
@@ -361,7 +364,8 @@ real time</td></tr>
 inputs over ~30 s</td></tr>
 <tr><td>ffmpeg <code>afwtdn</code></td><td>Not adopted</td><td>Ties afftdn on speech, −6.4 dB on music</td></tr>
 <tr><td>UVR-DeNoise models</td><td>Not measured</td><td>No licence stated: an add-on at most, never the bundle;
-needs PyTorch or an ONNX conversion first</td></tr>
+needs PyTorch or an ONNX conversion first. <i>Measured since (2026-12-01):
+<a href="../issue-164-uvr-rnnoise-addons/index.html">issue-164-uvr-rnnoise-addons</a></i></td></tr>
 <tr><td>AI Hybrid VHS Audio Restorer, pyaudiorestoration, RNNoise, generative enhancers</td><td>Not integrated</td>
 <td>§1</td></tr>
 </table></div>
