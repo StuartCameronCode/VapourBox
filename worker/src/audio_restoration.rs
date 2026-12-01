@@ -42,7 +42,12 @@
 //! 3. `adeclip` — first of the repairs: it reconstructs peaks from the shape
 //!    of the clipped waveform, which any filter ahead of it would change.
 //! 4. `adeclick` — impulses, before the filters below smear them.
-//! 5. rumble `highpass`, 6. hum notches (`bandreject` at f, 2f, 3f).
+//! 5. rumble `highpass`, 6. hum: notches (`bandreject` at f, 2f, 3f), or
+//!    the tracking stage (`hum_tracking`, task #150). Tracking needs the whole
+//!    track before it can decide, so the first run stops here and writes raw
+//!    float (`prehum.f32`); the stage reads it twice (decide, then cancel in
+//!    blocks) and pipes the result into a second ffmpeg run that carries on
+//!    with step 7. Without tracking, every argument is as it was.
 //! 7. `afftdn`, then `atrim` of its delay: it puts out its input 25 ms late
 //!    at every sample rate and strength (measured: 1200 samples at 48 kHz,
 //!    1102 at 44.1, 800 at 32). Its noise floor (`nf`) is the source's,
@@ -73,8 +78,9 @@ use anyhow::{bail, Context, Result};
 use crate::dependency_locator::DependencyLocator;
 use crate::models::{
     AudioMode, AudioRestorationParameters, ChannelFix, ContainerFormat,
-    EncodingSettings, HumFrequency, LogLevel, ProgressInfo, VideoCodec, VideoJob,
+    EncodingSettings, HumFrequency, HumMethod, LogLevel, ProgressInfo, VideoCodec, VideoJob,
 };
+use crate::hum_tracking;
 use crate::progress_reporter::ProgressReporter;
 
 /// The feature name the DeepFilterNet add-on refusal starts with.
@@ -134,6 +140,8 @@ pub struct SourceAudio {
     pub duration: Option<f64>,
     /// The restored stream's codec, as ffprobe names it (`codec_name`).
     pub codec: Option<String>,
+    /// Its channel layout, as ffprobe names it (`channel_layout`), when stated.
+    pub channel_layout: Option<String>,
 }
 
 /// The decoder the render reads a codec with, when it is not FFmpeg's
@@ -397,6 +405,21 @@ pub struct LoudnessMeasurement {
     pub target_offset: f64,
 }
 
+/// Step 6 by tracking (`hum_tracking`): what the stage between the first
+/// run's two halves is given.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HumTrackingPlan {
+    /// 0 to take 50 vs 60 from the recording; else the user's choice (which
+    /// cathar's rule still overrides when the other series is the one present).
+    pub base_hz: f32,
+    pub harmonics: usize,
+    /// The raw track's layout: what the first half writes.
+    pub channels: u32,
+    pub channel_layout: String,
+    /// `restore_filters[..split]` run before the stage, `[split..]` after it.
+    pub split: usize,
+}
+
 /// Every decision about one job's audio, made up front.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioPlan {
@@ -413,8 +436,12 @@ pub struct AudioPlan {
     /// The decoder the stream is read with, when not FFmpeg's default
     /// ([`render_decoder`]).
     pub decoder: Option<&'static str>,
-    /// The first ffmpeg run's filters, in order.
+    /// The first ffmpeg run's filters, in order. With tracking hum removal
+    /// they are split at [`HumTrackingPlan::split`]: the stage runs between
+    /// the two halves, each its own ffmpeg run.
     pub restore_filters: Vec<String>,
+    /// Tracking hum removal (step 6), when chosen.
+    pub hum_tracking: Option<HumTrackingPlan>,
     /// DeepFilterNet's attenuation limit, when it runs.
     pub deep_filter: Option<u32>,
     /// The loudness target, when normalising.
@@ -483,7 +510,19 @@ impl AudioPlan {
         if p.rumble_filter {
             f.push(format!("highpass=f={}:poles=2", p.rumble_cutoff_hz.clamp(10, 300)));
         }
-        if p.hum_removal {
+        let mut hum_split = None;
+        if p.hum_removal && p.hum_method == HumMethod::Tracking {
+            hum_split = Some(f.len());
+            notes.push(format!(
+                "Hum removal (tracking): {} decided over the whole track, up to {} harmonics, each only where it stands out.",
+                match p.hum_frequency {
+                    HumFrequency::Auto => "50 or 60 Hz".to_string(),
+                    HumFrequency::Hz50 => "50 Hz (60 if that is the hum present)".to_string(),
+                    HumFrequency::Hz60 => "60 Hz (50 if that is the hum present)".to_string(),
+                },
+                hum_tracking::HARMONICS
+            ));
+        } else if p.hum_removal {
             let mains = match p.hum_frequency {
                 HumFrequency::Hz50 => Some(50),
                 HumFrequency::Hz60 => Some(60),
@@ -552,6 +591,7 @@ impl AudioPlan {
         // right behind the padding.
         let read_skip = crate::source_decode::sound_seek_fails(read_start, window.decoder_delay);
         if read_skip {
+            hum_split = hum_split.map(|i| i + 2);
             let n = (read_start * rate as f64).round() as u64;
             f.insert(1, format!("atrim=start_sample={n}"));
             f.insert(2, "asetpts=PTS-STARTPTS".to_string());
@@ -583,6 +623,26 @@ impl AudioPlan {
             f.extend(length_filters((d * rate as f64).round() as u64));
         }
 
+        let pan = pan_filter(fix).is_some() && source.channels == 2;
+        let hum_tracking = hum_split.map(|split| {
+            let channels = if pan { 2 } else { source.channels.max(1) };
+            HumTrackingPlan {
+                base_hz: match p.hum_frequency {
+                    HumFrequency::Auto => 0.0,
+                    HumFrequency::Hz50 => 50.0,
+                    HumFrequency::Hz60 => 60.0,
+                },
+                harmonics: hum_tracking::HARMONICS,
+                channels,
+                channel_layout: if pan {
+                    "stereo".to_string()
+                } else {
+                    source.channel_layout.clone().unwrap_or_else(|| default_layout(channels))
+                },
+                split,
+            }
+        });
+
         Self {
             stream: p.stream_index,
             source_rate: rate,
@@ -591,6 +651,7 @@ impl AudioPlan {
             read_duration,
             decoder: source.codec.as_deref().and_then(render_decoder),
             restore_filters: f,
+            hum_tracking,
             deep_filter,
             loudness_target,
             finish_filters: finish,
@@ -622,9 +683,30 @@ impl AudioPlan {
         }
         args.extend(["-i".into(), source.to_string()]);
         args.extend(["-map".into(), format!("0:a:{}", self.stream)]);
-        args.extend(["-af".into(), self.restore_filters.join(",")]);
-        args.extend(wav_output_args(output));
+        match &self.hum_tracking {
+            // The first half, as raw float for the hum stage.
+            Some(h) => {
+                args.extend(["-af".into(), chain(&self.restore_filters[..h.split])]);
+                args.extend(raw_output_args(output));
+            }
+            None => {
+                args.extend(["-af".into(), self.restore_filters.join(",")]);
+                args.extend(wav_output_args(output));
+            }
+        }
         args
+    }
+
+    /// With tracking hum removal: the second half of the first run, reading
+    /// the stage's raw float from stdin.
+    pub fn after_hum_args(&self, output: &Path) -> Option<Vec<String>> {
+        let h = self.hum_tracking.as_ref()?;
+        let mut args = quiet_args();
+        args.extend(raw_input_args(self.source_rate, &h.channel_layout));
+        args.extend(["-i".into(), "pipe:0".into()]);
+        args.extend(["-af".into(), chain(&self.restore_filters[h.split..])]);
+        args.extend(wav_output_args(output));
+        Some(args)
     }
 
     /// DeepFilterNet on the first run's output, into `out_dir` (it keeps the
@@ -727,6 +809,35 @@ fn wav_output_args(output: &Path) -> Vec<String> {
     .map(|s| s.to_string())
     .chain(std::iter::once(output.to_string_lossy().to_string()))
     .collect()
+}
+
+/// The raw float the first half writes for the hum stage: no header, so
+/// nothing in Rust parses a WAV (or RF64), and the stage can seek in it.
+fn raw_output_args(output: &Path) -> Vec<String> {
+    ["-vn", "-sn", "-dn", "-map_metadata", "-1", "-c:a", "pcm_f32le", "-f", "f32le"]
+        .iter()
+        .map(|s| s.to_string())
+        .chain(std::iter::once(output.to_string_lossy().to_string()))
+        .collect()
+}
+
+/// How the second half reads that raw float back.
+fn raw_input_args(rate: u32, layout: &str) -> Vec<String> {
+    ["-f", "f32le", "-ar", &rate.to_string(), "-ch_layout", layout].iter().map(|s| s.to_string()).collect()
+}
+
+/// A layout for a channel count ffprobe gave no layout for.
+fn default_layout(channels: u32) -> String {
+    match channels {
+        1 => "mono".into(),
+        2 => "stereo".into(),
+        n => format!("{n}c"),
+    }
+}
+
+/// One `-af` value; `anull` when a half has no filters of its own.
+fn chain(filters: &[String]) -> String {
+    if filters.is_empty() { "anull".into() } else { filters.join(",") }
 }
 
 /// Exactly `n` samples: silence added if short, the rest cut if long.
@@ -1408,7 +1519,7 @@ impl AudioRestorer {
         let window = OutputWindow::for_job(job);
 
         let needs_analysis = p.channel_fix == ChannelFix::Auto
-            || (p.hum_removal && p.hum_frequency == HumFrequency::Auto)
+            || (p.hum_removal && p.hum_method == HumMethod::Notch && p.hum_frequency == HumFrequency::Auto)
             || p.denoise;
         let analysis = if needs_analysis {
             self.analyse(&job.input_path, &p, &source, window).unwrap_or_else(|e| {
@@ -1457,8 +1568,20 @@ impl AudioRestorer {
 
         self.log(LogLevel::Info, "Restoring audio...");
         let first = if plan.single_pass() { rendered.track.path.clone() } else { work.join("restore.wav") };
-        self.run_ffmpeg(&ffmpeg, &plan.restore_args(&job.input_path, &first), total, &on_cancel)
-            .context("Audio restoration failed")?;
+        match &plan.hum_tracking {
+            Some(h) => {
+                let raw = work.join("prehum.f32");
+                self.run_ffmpeg(&ffmpeg, &plan.restore_args(&job.input_path, &raw), total, &on_cancel)
+                    .context("Audio restoration failed")?;
+                self.remove_hum(&ffmpeg, &plan, h, &raw, &first, &on_cancel)
+                    .context("Hum removal (tracking) failed")?;
+                let _ = std::fs::remove_file(&raw);
+            }
+            None => {
+                self.run_ffmpeg(&ffmpeg, &plan.restore_args(&job.input_path, &first), total, &on_cancel)
+                    .context("Audio restoration failed")?;
+            }
+        }
 
         let mut current = first;
         if let Some(args) = plan.deep_filter_args(&current, &work.join("dfn")) {
@@ -1703,7 +1826,7 @@ impl AudioRestorer {
         let ffprobe = self.deps.ffprobe_path()?;
         let out = Command::new(&ffprobe)
             .args(["-v", "error", "-select_streams", "a", "-show_entries",
-                   "stream=codec_name,channels,sample_rate,duration:stream_tags=DURATION", "-of", "json", input])
+                   "stream=codec_name,channels,channel_layout,sample_rate,duration:stream_tags=DURATION", "-of", "json", input])
             .envs(self.deps.build_environment())
             .output()
             .context("Failed to run ffprobe on the audio")?;
@@ -1731,7 +1854,7 @@ impl AudioRestorer {
             self.log(LogLevel::Debug, &format!("Audio analysis: channel levels L {:.1} dB, R {:.1} dB", levels[0], levels[1]));
         }
         let mono: Vec<f32> = samples.chunks_exact(ch).map(|f| f.iter().sum::<f32>() / ch as f32).collect();
-        if p.hum_removal && p.hum_frequency == HumFrequency::Auto {
+        if p.hum_removal && p.hum_method == HumMethod::Notch && p.hum_frequency == HumFrequency::Auto {
             a.hum = detect_hum(&mono, rate);
             self.log(LogLevel::Debug, &format!(
                 "Audio analysis: hum prominence 50 Hz {:.1} dB, 60 Hz {:.1} dB",
@@ -1851,6 +1974,102 @@ impl AudioRestorer {
         Ok(stderr)
     }
 
+    /// Step 6 by tracking: decide over the whole raw track, then cancel it in
+    /// blocks into the second half's ffmpeg, which writes `output`.
+    fn remove_hum<F: Fn() -> bool>(
+        &self,
+        ffmpeg: &Path,
+        plan: &AudioPlan,
+        h: &HumTrackingPlan,
+        raw: &Path,
+        output: &Path,
+        on_cancel: &F,
+    ) -> Result<()> {
+        use std::io::Write;
+        let ch = h.channels.max(1) as usize;
+        let bytes = std::fs::metadata(raw).context("the raw track is missing")?.len() as usize;
+        let frames = bytes / (4 * ch);
+        let rate = plan.source_rate;
+        let report = |done: usize, half: usize| {
+            let pct = if frames == 0 { 100 } else { (half * 50 + done * 50 / frames).min(100) as i32 };
+            self.reporter.send_progress_phase(&ProgressInfo::new(pct, 100, 0.0, 0.0), "audio");
+        };
+
+        self.log(LogLevel::Info, "Hum removal (tracking): measuring the whole track...");
+        let mut analyser = hum_tracking::HumAnalyser::new(ch, rate, frames);
+        {
+            let mut file = std::io::BufReader::new(std::fs::File::open(raw)?);
+            let mut buf = vec![0u8; 4 * ch * rate as usize];
+            let mut samples: Vec<f32> = Vec::with_capacity(ch * rate as usize);
+            let mut done = 0usize;
+            while done < frames {
+                if on_cancel() {
+                    bail!("Job cancelled");
+                }
+                let take = (frames - done).min(rate as usize) * 4 * ch;
+                file.read_exact(&mut buf[..take])?;
+                samples.clear();
+                samples.extend(buf[..take].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])));
+                analyser.push_interleaved(&samples);
+                done += take / (4 * ch);
+                report(done, 0);
+            }
+        }
+        let decision = analyser.finish(h.base_hz, h.harmonics);
+        self.log(LogLevel::Info, &decision.describe());
+
+        let args = plan.after_hum_args(output).context("no second half planned")?;
+        self.log(LogLevel::Debug, &format!("audio ffmpeg: {:?}", args));
+        let mut child = Command::new(ffmpeg)
+            .args(&args)
+            .envs(self.deps.build_environment())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("Failed to start ffmpeg for audio")?;
+        let mut stderr = child.stderr.take().context("ffmpeg stderr")?;
+        let errs = thread::spawn(move || {
+            let mut s = String::new();
+            let _ = stderr.read_to_string(&mut s);
+            s
+        });
+        let result = {
+            let mut stdin = std::io::BufWriter::new(child.stdin.take().context("ffmpeg stdin")?);
+            let mut file = std::fs::File::open(raw)?;
+            let r = hum_tracking::cancel_blocks(
+                &mut file,
+                frames,
+                ch,
+                rate,
+                &decision,
+                hum_tracking::Blocks::for_rate(rate),
+                &mut stdin,
+                |done| report(done, 1),
+                on_cancel,
+            );
+            let flushed = stdin.flush();
+            r.and(flushed.map_err(anyhow::Error::from))
+        };
+        if let Err(e) = result {
+            let _ = child.kill();
+            let _ = child.wait();
+            let stderr = errs.join().unwrap_or_default();
+            if on_cancel() {
+                bail!("Job cancelled");
+            }
+            let last: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+            bail!("{e:#}\n{}", last[last.len().saturating_sub(8)..].join("\n"));
+        }
+        let status = child.wait()?;
+        let stderr = errs.join().unwrap_or_default();
+        if !status.success() {
+            let last: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+            bail!("ffmpeg exited with {status}:\n{}", last[last.len().saturating_sub(8)..].join("\n"));
+        }
+        Ok(())
+    }
+
     /// Run a helper program (DeepFilterNet) with indeterminate progress.
     fn run_quiet<F: Fn() -> bool>(&self, bin: &Path, args: &[String], on_cancel: &F) -> Result<()> {
         self.log(LogLevel::Debug, &format!("{}: {:?}", bin.display(), args));
@@ -1909,6 +2128,11 @@ pub fn parse_source_probe(json: &str, stream: u32) -> Option<SourceAudio> {
         sample_rate: int("sample_rate").unwrap_or(48_000),
         duration,
         codec: s.get("codec_name").and_then(|c| c.as_str()).map(str::to_string),
+        channel_layout: s
+            .get("channel_layout")
+            .and_then(|c| c.as_str())
+            .filter(|c| !c.is_empty() && *c != "unknown")
+            .map(str::to_string),
     })
 }
 
@@ -1950,7 +2174,7 @@ mod tests {
     }
 
     fn stereo48() -> SourceAudio {
-        SourceAudio { streams: 1, channels: 2, sample_rate: 48_000, duration: Some(60.0), codec: None }
+        SourceAudio { streams: 1, channels: 2, sample_rate: 48_000, duration: Some(60.0), codec: None, channel_layout: None }
     }
 
     fn window(start: f64, d: f64) -> OutputWindow {
@@ -1997,8 +2221,8 @@ mod tests {
             "asetpts", "asetrate", "adelay", "alimiter", "apad",
         ];
         let rank = |n: &str| order.iter().position(|o| *o == n).unwrap_or_else(|| panic!("unexpected filter {n}"));
-        // 9 toggles → 512 combinations, each with and without a negative offset.
-        for mask in 0u32..512 {
+        // 10 toggles → 1024 combinations, each with and without a negative offset.
+        for mask in 0u32..1024 {
             for (offset, delayed) in [(0, false), (250, false), (-250, false), (0, true), (-250, true)] {
                 let p = AudioRestorationParameters {
                     enabled: true,
@@ -2008,6 +2232,7 @@ mod tests {
                     rumble_filter: mask & 8 != 0,
                     hum_removal: mask & 16 != 0,
                     hum_frequency: HumFrequency::Hz60,
+                    hum_method: if mask & 512 != 0 { HumMethod::Tracking } else { HumMethod::Notch },
                     denoise: mask & 32 != 0,
                     deep_filter: mask & 64 != 0,
                     loudness_normalize: mask & 128 != 0,
@@ -2044,6 +2269,31 @@ mod tests {
                 assert!(ranks.windows(2).all(|w| w[0] <= w[1]), "mask {mask}: {:?}", plan.restore_filters);
                 let restore = plan.restore_args("in.mkv", Path::new("a.wav"));
                 assert_eq!(af_count(&restore), 1, "{restore:?}");
+                // Tracking (step 6) splits the first run between rumble and
+                // afftdn: one -af each side, and no notches.
+                let tracking = mask & 16 != 0 && mask & 512 != 0;
+                assert_eq!(plan.hum_tracking.is_some(), tracking, "mask {mask}");
+                match &plan.hum_tracking {
+                    Some(h) => {
+                        assert!(!plan.restore_filters.iter().any(|f| f.starts_with("bandreject")));
+                        let before = names(&plan.restore_filters[..h.split]);
+                        assert!(before.iter().all(|n| n == "aresample" || n == "atrim" || n == "asetpts" || rank(n) <= rank("highpass")), "mask {mask}: {before:?}");
+                        let after = names(&plan.restore_filters[h.split..]);
+                        assert!(after.iter().all(|n| n == "aresample" || rank(n) >= rank("afftdn")), "mask {mask}: {after:?}");
+                        assert_eq!(restore.last().map(String::as_str), Some("a.wav"));
+                        assert!(restore.windows(2).any(|w| w == ["-f", "f32le"]), "{restore:?}");
+                        let second = plan.after_hum_args(Path::new("b.wav")).unwrap();
+                        assert_eq!(af_count(&second), 1, "{second:?}");
+                        assert!(second.windows(2).any(|w| w == ["-i", "pipe:0"]));
+                    }
+                    None => {
+                        assert!(plan.after_hum_args(Path::new("b.wav")).is_none());
+                        assert_eq!(
+                            plan.restore_filters.iter().filter(|f| f.starts_with("bandreject")).count(),
+                            if mask & 16 != 0 { 3 } else { 0 }
+                        );
+                    }
+                }
                 if !plan.single_pass() {
                     let finish = plan.finish_args(Path::new("a.wav"), Path::new("b.wav"), None);
                     assert_eq!(af_count(&finish), 1, "{finish:?}");
@@ -2209,6 +2459,50 @@ mod tests {
     }
 
     #[test]
+    fn tracking_hum_splits_the_first_run_and_nothing_else_changes() {
+        let tracking = AudioPlan::new(
+            &AudioRestorationParameters { hum_method: HumMethod::Tracking, ..everything() },
+            &stereo48(),
+            window(0.0, 10.0),
+            &Analysis::default(),
+            Some(1.001),
+        );
+        let notch = AudioPlan::new(&everything(), &stereo48(), window(0.0, 10.0), &Analysis::default(), Some(1.001));
+        let h = tracking.hum_tracking.clone().unwrap();
+        // The same chain less the notches, split where they were.
+        let without: Vec<String> =
+            notch.restore_filters.iter().filter(|f| !f.starts_with("bandreject")).cloned().collect();
+        assert_eq!(tracking.restore_filters, without);
+        assert_eq!(tracking.restore_filters[h.split - 1], "highpass=f=40:poles=2");
+        assert!(tracking.restore_filters[h.split].starts_with("afftdn="));
+        assert_eq!((h.base_hz, h.harmonics, h.channels, h.channel_layout.as_str()), (50.0, 8, 2, "stereo"));
+        // The later runs don't know about it.
+        assert_eq!(tracking.deep_filter, notch.deep_filter);
+        assert_eq!(tracking.finish_filters, notch.finish_filters);
+        assert_eq!(
+            tracking.after_hum_args(Path::new("w/restore.wav")).unwrap(),
+            vec![
+                "-hide_banner", "-nostdin", "-nostats", "-y", "-f", "f32le", "-ar", "48000", "-ch_layout", "stereo",
+                "-i", "pipe:0", "-af", &tracking.restore_filters[h.split..].join(","),
+                "-vn", "-sn", "-dn", "-map_metadata", "-1", "-c:a", "pcm_f32le", "-rf64", "auto", "-f", "wav",
+                "w/restore.wav",
+            ]
+        );
+        // Automatic leaves 50 vs 60 to the stage; the layout is the source's
+        // when there is no channel fix.
+        let p = AudioRestorationParameters { hum_removal: true, hum_method: HumMethod::Tracking, ..on() };
+        let src = SourceAudio { channels: 6, channel_layout: Some("5.1(side)".into()), ..stereo48() };
+        let plan = AudioPlan::new(&p, &src, window(0.0, 1.0), &Analysis::default(), None);
+        let h = plan.hum_tracking.unwrap();
+        assert_eq!((h.base_hz, h.channels, h.channel_layout.as_str(), h.split), (0.0, 6, "5.1(side)", 1));
+        let plan = AudioPlan::new(&p, &SourceAudio { channels: 3, ..stereo48() }, window(0.0, 1.0), &Analysis::default(), None);
+        assert_eq!(plan.hum_tracking.unwrap().channel_layout, "3c");
+        // Nothing but the length after the stage still makes a valid run.
+        let plan = AudioPlan::new(&p, &stereo48(), OutputWindow { start: 0.0, duration: None, decoder_delay: 0 }, &Analysis::default(), None);
+        assert!(plan.after_hum_args(Path::new("b.wav")).unwrap().contains(&"anull".to_string()));
+    }
+
+    #[test]
     fn channel_fix_auto_uses_the_analysis() {
         let p = AudioRestorationParameters { channel_fix: ChannelFix::Auto, ..on() };
         let with = |dead| AudioPlan::new(&p, &stereo48(), window(0.0, 1.0), &Analysis { dead_channel: dead, ..Default::default() }, None);
@@ -2319,12 +2613,14 @@ mod tests {
 
     #[test]
     fn source_probe_reads_streams_and_durations() {
-        let json = r#"{"streams":[{"codec_name":"mp2","channels":2,"sample_rate":"48000","duration":"12.5"},
+        let json = r#"{"streams":[{"codec_name":"mp2","channels":2,"channel_layout":"stereo","sample_rate":"48000","duration":"12.5"},
             {"channels":6,"sample_rate":"44100","tags":{"DURATION":"01:00:01.250000000"}}]}"#;
         let a = parse_source_probe(json, 0).unwrap();
         assert_eq!((a.streams, a.channels, a.sample_rate, a.duration), (2, 2, 48_000, Some(12.5)));
         assert_eq!(a.codec.as_deref(), Some("mp2"));
+        assert_eq!(a.channel_layout.as_deref(), Some("stereo"));
         let b = parse_source_probe(json, 1).unwrap();
+        assert_eq!(b.channel_layout, None);
         assert_eq!((b.channels, b.sample_rate, b.duration), (6, 44_100, Some(3601.25)));
         assert!(parse_source_probe(json, 2).is_none());
         assert!(parse_source_probe(r#"{"streams":[]}"#, 0).is_none());
@@ -2364,7 +2660,7 @@ mod tests {
         // The plan reads from the window's start, with nothing else changed.
         let plan = AudioPlan::new(
             &job.effective_pipeline().audio,
-            &SourceAudio { streams: 1, channels: 2, sample_rate: 48_000, duration: Some(6.1), codec: None },
+            &SourceAudio { streams: 1, channels: 2, sample_rate: 48_000, duration: Some(6.1), codec: None, channel_layout: None },
             w,
             &Analysis::default(),
             None,
@@ -2839,7 +3135,7 @@ mod tests {
     /// delay, or further in, reads with -ss exactly as before.
     #[test]
     fn a_delayed_avi_near_its_start_drops_the_head_in_the_chain() {
-        let src = SourceAudio { streams: 1, channels: 1, sample_rate: 32_000, duration: Some(3.0), codec: None };
+        let src = SourceAudio { streams: 1, channels: 1, sample_rate: 32_000, duration: Some(3.0), codec: None, channel_layout: None };
         let start = 2.0 * 1001.0 / 30000.0;
         let delayed = OutputWindow { start, duration: Some(2.0), decoder_delay: 2 };
         let plan = AudioPlan::new(&on(), &src, delayed, &Analysis::default(), None);

@@ -166,6 +166,7 @@ VapourBox/
 | `worker/src/native_res.rs` | `--detect-native`: the resolution and kernel a source was upscaled from, for the Descale pass (see "Descale") |
 | `worker/src/crop_detect.rs` | `--detect-crop`: black borders, blanking, letterbox bars and the head-switching band, for Crop & Resize's Detect (see "Crop Detection"); also the detectors' shared sampling and decode (`decode_samples`) |
 | `worker/src/noise_halo.rs` | `--detect-noise-halo`: a source's noise sigma and halo score, for the pass list's suggestions (see "Noise and Halo Scores") |
+| `worker/src/hum_tracking.rs` | Tracking hum removal: cathar's adaptive de-hum, decided over the whole track (`HumAnalyser`) and cancelled in blocks (`cancel_blocks`) (see "Audio Restoration") |
 | `worker/src/audio_restoration.rs` | Audio restoration: probes, the one `AudioPlan` (every `-af` filter, in order), the render before the encode, and the encoder's audio map/codec args, including the NUT sound copy, the AVI copy cut (`SoundCut`, trimmed or a primed head: `sound_cut_applies`) and the encoder priming for Convert into AVI (`EncoderPriming`) (see "Audio Restoration", "Source Frame Size") |
 | `Tests/TestResources/output_capabilities.json` | What each container holds and how it times it: video codec verdicts, Convert and copied audio codecs, the container traits; compiled into the worker (`worker/src/models/output_capabilities.rs`) and generated into the app (`app/lib/models/output_capabilities_table.dart`) (see "Output capabilities: one table") |
 | `worker/src/avi_header.rs` | An AVI output's AAC block size raised to its largest packet after the encode (task #41; see "Source Frame Size") |
@@ -3070,10 +3071,45 @@ Rules, from docs/reports/2026-11-audio-restoration:
   a WAV has no timestamps) → [`atrim=start_sample` + `asetpts`: the read's
   head, only where a delayed AVI cannot seek its sound, `source_decode` rule
   9] → `pan` → `adeclip` → `adeclick` → rumble `highpass`
-  → hum `bandreject` ×3 → `afftdn` + `atrim` of its delay → drift resample →
-  lead `adelay` → [DeepFilterNet] → `loudnorm` + `aresample` → `alimiter` →
-  `apad`+`atrim` to the picture's length. Each ffmpeg run gets one `-af`
-  (`every_combination_keeps_the_order_and_one_af_per_run`, 512 × 5 cases).
+  → hum (`bandreject` ×3, or the tracking stage) → `afftdn` + `atrim` of its
+  delay → drift resample → lead `adelay` → [DeepFilterNet] → `loudnorm` +
+  `aresample` → `alimiter` → `apad`+`atrim` to the picture's length. Each
+  ffmpeg run gets one `-af`
+  (`every_combination_keeps_the_order_and_one_af_per_run`, 1024 × 5 cases).
+- **Tracking hum removal (`humMethod: tracking`, task #150) is a stage in
+  place of the notches, never a reorder.** It is cathar 0.8.0's adaptive
+  de-hum ported into `worker/src/hum_tracking.rs`: up to 8 harmonics of 50 or
+  60 Hz, each only where it stands out, cancelled by an envelope that follows
+  tape-speed wander; sound without hum comes out byte-identical. Its rules:
+  - **Decided on the whole track, cancelled in blocks.** cathar decides
+    which lines stand out over whatever it is given, so chunks of it left
+    2.9–4.4 dB more hum on music (#164 §5), and whole channels in memory cost
+    ~46 MB a minute of stereo. `HumAnalyser` streams cathar's two spectra
+    (Welch mean, quietest second) in its own summation order, so the
+    decision is cathar's; `cancel_blocks` cancels 60 s blocks with 10 s of
+    context either side and carries the carrier phase with cathar's own
+    accumulator; memory is bounded by the block, not the length.
+  - **The first ffmpeg run splits at step 6** (`HumTrackingPlan::split`):
+    the first half writes raw `f32le` (`prehum.f32`, no WAV/RF64 to parse),
+    the stage reads it twice (decide, then cancel) and pipes into the second
+    half's ffmpeg (`-f f32le -ch_layout <source's> -i pipe:0`, `anull` when
+    it has no filters). Without tracking every argument is as before.
+    `--audio-plan` prints `humTracking` and `afterHum`.
+  - **cathar is the oracle, never a runtime dependency**: `cathar = "=0.8.0"`
+    is a dev-dependency, and `hum_tracking`'s tests compare the stage with
+    `cathar::dehum_adaptive` whole-file (max |Δ| < 1e-5). It would bring
+    symphonia and flacenc into the worker, which it never uses. `realfft` is
+    the runtime dependency, the FFT cathar uses. Bumping cathar re-runs the
+    tests and docs/reports/task-150-adaptive-hum.
+  - **The notches stay the default** (`HumMethod::Notch`; a pipeline saved
+    before the field existed means notches). The tracking decision honours
+    Hum frequency as cathar does: Automatic picks 50/60 itself, 50 or 60 is
+    overridden only when the other series is the one present. Automatic
+    needs the 8 harmonics to average 6 dB over their neighbourhoods, so a
+    hum that is mostly its fundamental can pass unremoved under loud
+    programme; a stated frequency skips that gate (the panel says so). Keep
+    the gate as cathar has it: it is what leaves clean sound untouched
+    (docs/reports/task-150-adaptive-hum).
 - **MP1/MP2 are read with the float decoder** (`render_decoder`:
   `mp2float`, task #58). FFmpeg's default for them is fixed-point, which
   rounds with an error carried from frame to frame, so a render that seeked

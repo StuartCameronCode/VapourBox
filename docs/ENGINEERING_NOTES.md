@@ -7295,3 +7295,43 @@ found Cathar's dehum adding hum on real tapes): the adaptive-hum follow-up must
 be checked on real captures. Apple Silicon only.
 
 Report: [docs/reports/issue-164-audio-restoration-candidates](reports/issue-164-audio-restoration-candidates/index.html).
+
+### Tracking hum removal, decided on the whole track (task #150, 2026-12-01)
+
+The #164 probe's adaptive hum follow-up. cathar's `dehum_adaptive` decides
+which harmonics stand out over whatever it is given and holds whole channels
+in memory, and its halves are private, so it is **ported**
+(`worker/src/hum_tracking.rs`, MIT notice kept) rather than linked: the
+decision (Welch mean spectrum for 50 vs 60, quietest second for the lines) is
+streamed in cathar's own summation order, and the canceller runs on 60 s
+blocks with 10 s of context, carrying cathar's phase accumulator. cathar
+`=0.8.0` is the tests' oracle as a dev-dependency only (it would bring
+symphonia and flacenc into the worker).
+
+- **Exact**: max |Δ| 0 against the whole-file call on every #164 programme,
+  3 minutes across block seams included; #164's music gap for 30 s chunks
+  (18.50 → 15.92 dB SI-SDR) is gone.
+- **Bounded**: ~155 MB at 10 and 60 minutes of stereo (cathar: 574 MB at
+  10); 38–41× real time, cathar's own speed on the same track. #164's
+  450–550× was a track where few lines passed the gate.
+- **Real capture** (`interlaced_test.avi`, the user's choice; 3.1 s, a
+  50.7 Hz line 10.3 dB over its neighbours): tracking lowered it to 6.7 dB
+  (notches 7.5); the harmonics it left rose ≤ 0.33 dB, as under the
+  notches. With #164's hum added: +2.6 to
+  +3.5 dB SI-SDR where the notches *lost* 3.4–3.5 dB on this programme.
+  But each line it cancels takes the programme in its 2–5 Hz band too: 10–15
+  dB dips at 300–400 Hz, one (396.8 Hz, placed from the quietest second)
+  where the whole clip has no line. The notches do the same in their wider
+  bands. No listening test.
+- **Automatic can miss a fundamental-heavy hum**: the 8-harmonic mean must
+  reach 6 dB, and under loud programme only the fundamental stood out. A
+  stated 50/60 Hz skips that gate and removed it; the panel says to choose
+  the frequency. The gate is cathar's and was kept.
+- ventura8's harmonic excess *added* on real tapes was cathar 0.7.3, whose
+  `adehum.rs` cancelled every requested harmonic with no gate, detection or
+  cap; 0.8.0 added all three.
+
+The notches stay the default (the user's decision). One short real clip, no
+strongly humming tape, Apple Silicon only.
+
+Report: [docs/reports/task-150-adaptive-hum](reports/task-150-adaptive-hum/index.html).

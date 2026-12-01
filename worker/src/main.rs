@@ -48,6 +48,7 @@ mod source_model;
 mod progress_reporter;
 mod addons;
 mod audio_restoration;
+mod hum_tracking;
 mod avi_header;
 mod ai_runtime;
 mod animejanai;
@@ -471,7 +472,14 @@ fn run_audio_plan(args: &Args) -> ExitCode {
             "stream": plan.stream,
             "outRate": plan.out_rate,
             "outSamples": plan.out_samples,
-            "restore": plan.restore_args(&job.input_path, &p(first)),
+            "restore": plan.restore_args(&job.input_path, &p(if plan.hum_tracking.is_some() { "prehum.f32" } else { first })),
+            "humTracking": plan.hum_tracking.as_ref().map(|h| serde_json::json!({
+                "baseHz": h.base_hz,
+                "harmonics": h.harmonics,
+                "channels": h.channels,
+                "channelLayout": h.channel_layout,
+            })),
+            "afterHum": plan.after_hum_args(&p(first)),
             "deepFilter": plan.deep_filter_args(&p(first), &p("dfn")),
             "measure": plan.measure_args(&p(first)),
             "finish": (!plan.single_pass()).then(|| plan.finish_args(&p(first), &p("restored.wav"), None)),

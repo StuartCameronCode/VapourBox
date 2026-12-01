@@ -1100,6 +1100,10 @@ class ParameterConverter {
     HumFrequency.hz50: '50',
     HumFrequency.hz60: '60',
   };
+  static const humMethodValues = {
+    HumMethod.notch: 'notch',
+    HumMethod.tracking: 'tracking',
+  };
 
   /// Convert audio restoration parameters to dynamic format.
   static DynamicParameters fromAudioRestoration(AudioRestorationParameters params) {
@@ -1118,6 +1122,7 @@ class ParameterConverter {
         'declickThreshold': params.declickThreshold,
         'humRemoval': params.humRemoval,
         'humFrequency': humFrequencyValues[params.humFrequency],
+        'humMethod': humMethodValues[params.humMethod],
         'rumbleFilter': params.rumbleFilter,
         'rumbleCutoffHz': params.rumbleCutoffHz,
         'denoise': params.denoise,
@@ -1152,6 +1157,7 @@ class ParameterConverter {
       declickThreshold: (v['declickThreshold'] as num?)?.toDouble() ?? d.declickThreshold,
       humRemoval: v['humRemoval'] as bool? ?? d.humRemoval,
       humFrequency: pick(humFrequencyValues, v['humFrequency'], d.humFrequency),
+      humMethod: pick(humMethodValues, v['humMethod'], d.humMethod),
       rumbleFilter: v['rumbleFilter'] as bool? ?? d.rumbleFilter,
       rumbleCutoffHz: _asInt(v['rumbleCutoffHz']) ?? d.rumbleCutoffHz,
       denoise: v['denoise'] as bool? ?? d.denoise,

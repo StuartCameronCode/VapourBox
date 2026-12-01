@@ -26,6 +26,7 @@ const _everything = AudioRestorationParameters(
   declickThreshold: 3.5,
   humRemoval: true,
   humFrequency: HumFrequency.hz60,
+  humMethod: HumMethod.tracking,
   rumbleFilter: true,
   rumbleCutoffHz: 60,
   denoise: true,
@@ -44,6 +45,7 @@ void main() {
     final json = _everything.toJson();
     expect(json['channelFix'], 'rightOnly');
     expect(json['humFrequency'], '60');
+    expect(json['humMethod'], 'tracking');
     expect(json['offsetMs'], -120);
     expect(json['startWithPicture'], true);
     expect(json['deepFilterAttenuation'], 30);
@@ -51,7 +53,7 @@ void main() {
       'enabled', 'streamIndex', 'channelFix', 'offsetMs', 'startWithPicture',
       'driftCorrection',
       'driftMaxPercent', 'declip', 'declick', 'declickThreshold', 'humRemoval',
-      'humFrequency', 'rumbleFilter', 'rumbleCutoffHz', 'denoise',
+      'humFrequency', 'humMethod', 'rumbleFilter', 'rumbleCutoffHz', 'denoise',
       'denoiseStrength', 'deepFilter', 'deepFilterAttenuation',
       'loudnessNormalize', 'loudnessTarget', 'limiter', 'limiterCeilingDb',
     });
@@ -61,6 +63,12 @@ void main() {
               .copyWith(channelFix: fix)
               .toJson());
       expect(back.channelFix, fix);
+    }
+    // A pipeline saved before the hum method existed keeps the notches.
+    expect(AudioRestorationParameters.fromJson(const {'humRemoval': true}).humMethod, HumMethod.notch);
+    expect(AudioRestorationParameters.fromJson(const {'humMethod': 'later'}).humMethod, HumMethod.notch);
+    for (final m in HumMethod.values) {
+      expect(AudioRestorationParameters.fromJson(const AudioRestorationParameters().copyWith(humMethod: m).toJson()).humMethod, m);
     }
     // The pipeline carries it as "audio", which the worker's pipeline reads.
     final pipeline = const ProcessingPipeline(audio: _everything).toJson();

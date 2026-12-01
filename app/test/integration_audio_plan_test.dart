@@ -87,6 +87,47 @@ void main() {
     expect(plan['notes'], contains(contains('noise floor')));
   });
 
+  test('tracking hum removal splits the first run around the stage (task #150)', () async {
+    final plan = await AudioFixtures.plan(AudioFixtures.job(deadRightHum, {
+      'channelFix': 'auto',
+      'humRemoval': true,
+      'humMethod': 'tracking',
+      'rumbleFilter': true,
+      'denoise': true,
+      'limiter': true,
+    }));
+    expect(plan['active'], isTrue);
+    final restore = (plan['restore'] as List).cast<String>();
+    // The first half: up to rumble, written as raw float for the stage.
+    expect(af(restore).split(','), [
+      'aresample=first_pts=0',
+      'pan=stereo|c0=c0|c1=c0',
+      'highpass=f=40:poles=2',
+    ]);
+    expect(restore.join(' '), endsWith('-f f32le prehum.f32'));
+    expect(restore.join(' '), isNot(contains('bandreject')));
+    expect(plan['humTracking'], {'baseHz': 0.0, 'harmonics': 8, 'channels': 2, 'channelLayout': 'stereo'});
+    // The second half reads it back from the stage's pipe and carries on.
+    final after = (plan['afterHum'] as List).cast<String>();
+    expect(after.join(' '), contains('-f f32le -ar 48000 -ch_layout stereo -i pipe:0'));
+    final chain = af(after).split(',');
+    expect(chain.first, startsWith('afftdn='));
+    expect(chain.sublist(chain.length - 3), [
+      'alimiter=limit=0.8913:level=0:latency=1',
+      'apad=whole_len=288000',
+      'atrim=end_sample=288000',
+    ]);
+    expect(after.last, 'restored.wav');
+    expect(plan['notes'], contains(contains('Hum removal (tracking)')));
+  });
+
+  test('fixed notches plan no stage', () async {
+    final plan = await AudioFixtures.plan(AudioFixtures.job(deadRightHum, {'humRemoval': true, 'humMethod': 'notch'}));
+    expect(plan['humTracking'], isNull);
+    expect(plan['afterHum'], isNull);
+    expect(af(plan['restore'] as List), contains('bandreject=f=50'));
+  });
+
   test('a negative offset reads later, a positive one adds silence', () async {
     final early = await AudioFixtures.plan(AudioFixtures.job(deadRightHum, {'offsetMs': -400}));
     final restore = (early['restore'] as List).cast<String>();

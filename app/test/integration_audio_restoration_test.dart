@@ -161,6 +161,55 @@ void main() {
     expect(tone.abs(), lessThan(0.5), reason: 'the 1 kHz tone changed by $tone dB');
   });
 
+  // Tracking hum removal (task #150): 130 s, so the stage's 60 s blocks meet
+  // twice; the hum wanders ±0.5 % as tape speed does.
+  group('tracking hum removal', () {
+    const seconds = 130;
+    // A tone that pauses for 1.5 s every 10 s (the quiet second the stage
+    // places harmonics from), and a 50 Hz series of 8 harmonics whose
+    // fundamental wanders 50 × (1 ± 0.005) at 0.3 Hz.
+    const tone = "0.25*sin(2*PI*1000*t)*gte(mod(t\\,10)\\,1.5)";
+    const phase = '(2*PI*50*t+0.8333*(1-cos(2*PI*0.3*t)))';
+    final hum = [for (var k = 1; k <= 8; k++) '${(0.02 / k).toStringAsFixed(5)}*sin($k*$phase)'].join('+');
+
+    test('removes every harmonic as it wanders, and keeps a 1 kHz tone', () async {
+      final src = await AudioFixtures.source('hum_wandering_$seconds',
+          seconds: seconds.toDouble(),
+          filterComplex: "aevalsrc='$tone+$hum':s=$_rate:d=$seconds,pan=stereo|c0=c0|c1=c0[a]");
+      final out = await _encode(
+          AudioFixtures.job(src, {'humRemoval': true, 'humMethod': 'tracking'}, label: 'hum_tracking'));
+      expect(await AudioFixtures.audioSeconds(out), closeTo(seconds, 0.001));
+      final before = (await AudioFixtures.decode(src, mono: true)).first;
+      final after = (await AudioFixtures.decode(out, mono: true)).first;
+      expect(after.length, before.length);
+      // 55–65 s: across the first seam, away from the track's ends.
+      Float32List mid(Float32List x) => Float32List.sublistView(x, 55 * _rate, 65 * _rate);
+      for (var k = 1; k <= 8; k++) {
+        final drop = AudioFixtures.bandDb(mid(before), _rate, 50.0 * k) - AudioFixtures.bandDb(mid(after), _rate, 50.0 * k);
+        expect(drop, greaterThan(15), reason: '${50 * k} Hz down by only ${drop.toStringAsFixed(1)} dB');
+      }
+      final t = AudioFixtures.bandDb(mid(after), _rate, 1000) - AudioFixtures.bandDb(mid(before), _rate, 1000);
+      expect(t.abs(), lessThan(0.5), reason: 'the 1 kHz tone changed by $t dB');
+    }, timeout: const Timeout(Duration(minutes: 6)));
+
+    test('sound without hum comes out sample for sample', () async {
+      final src = await AudioFixtures.source('hum_free_$seconds',
+          seconds: seconds.toDouble(), filterComplex: "aevalsrc='$tone':s=$_rate:d=$seconds,pan=stereo|c0=c0|c1=c0[a]");
+      final out = await _encode(
+          AudioFixtures.job(src, {'humRemoval': true, 'humMethod': 'tracking'}, label: 'hum_tracking_clean'));
+      final before = await AudioFixtures.decode(src);
+      final after = await AudioFixtures.decode(out);
+      for (var c = 0; c < 2; c++) {
+        expect(after[c].length, before[c].length);
+        var worst = 0.0;
+        for (var i = 0; i < before[c].length; i++) {
+          worst = math.max(worst, (after[c][i] - before[c][i]).abs());
+        }
+        expect(worst, 0.0, reason: 'channel $c changed by up to $worst');
+      }
+    }, timeout: const Timeout(Duration(minutes: 6)));
+  });
+
   test('afftdn lowers the noise floor without moving the clicks', () async {
     final src = await AudioFixtures.source('clicks_noise',
         seconds: 8,

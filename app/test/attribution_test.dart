@@ -296,6 +296,21 @@ void main() {
     });
   });
 
+  // Code ported into VapourBox (not a binary in the bundle, so the plugin
+  // map above can't see it) is credited in all three places all the same.
+  test('ported code is credited in NOTICES, About and the README', () {
+    final about = File(p.join(root, 'app', 'lib', 'views', 'about_dialog.dart')).readAsStringSync();
+    final readme = File(p.join(root, 'README.md')).readAsStringSync();
+    final header = File(p.join(root, 'worker', 'src', 'hum_tracking.rs')).readAsStringSync();
+    for (final (name, holder) in [('cathar', 'The cathar Authors')]) {
+      expect(notices, contains('$name (ported code) — '), reason: name);
+      expect(notices, contains('Copyright (c) $holder'), reason: name);
+      expect(about, contains("name: '$name (ported code)'"), reason: name);
+      expect(readme, contains('**$name** by ${holder.replaceFirst('The ', 'the ')}'), reason: name);
+      expect(header, contains('Copyright (c) $holder'), reason: 'the MIT notice travels with the code');
+    }
+  });
+
   group('About dialog', () {
     test('names only components that NOTICES.txt also credits', () {
       final source = File(
