@@ -7429,11 +7429,11 @@ noise; nothing ships with it:
   chops music, and behind UVR-DeNoise-Lite everywhere.
 - **DeepFilterNet's memory grows with the input** (149 MB at 1 minute, 771 MB
   at 10: ~8 GB for 2 hours; a 30-minute run thrashed on an 8 GB Mac). Not
-  this probe's question; a follow-up task.
+  this probe's question; task #156.
 
 Decisions: UVR-DeNoise-Lite adopted as an add-on beside DeepFilterNet, on
 conditions (CPU speed on x86/Windows first, a dry/wet strength because it
-gates quiet programme); UVR-DeNoise not (speed); RNNoise `std` the fallback
+gates quiet programme; task #155); UVR-DeNoise not (speed); RNNoise `std` the fallback
 if Lite fails on x86 speed. Synthetic noise on one clip, no listening test,
 Apple Silicon only.
 

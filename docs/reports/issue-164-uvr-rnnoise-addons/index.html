@@ -74,7 +74,7 @@ five are Gregor Richards' and state no licence. Through ffmpeg's <code>arnndn</c
 <code>mix</code> an exact dry/wet blend) it is a gentler speech gate than DeepFilterNet (+4.9 to +6.5 dB SI-SDR at
 less deviation) and costs nothing to run, but chops music and is behind UVR-DeNoise-Lite on every programme.</li>
 <li>Found on the way: <b>DeepFilterNet, the shipped add-on, grows with the input's length</b> (149 MB at 1 minute, 771 MB
-at 10: ~8 GB for a 2-hour capture). A follow-up task.</li>
+at 10: ~8 GB for a 2-hour capture). Task #156.</li>
 </ul>
 </div>
 
@@ -247,7 +247,7 @@ hour on the CPU. It fails (e) everywhere.</li>
 below, holding one piece's spectrogram. <b>DeepFilterNet, the shipped add-on, also grows with the length</b>:
 149 MB at 1 minute, 771 MB at 10, about 69 MB a minute, which would be ~8 GB for a 2-hour capture. A 30-minute run
 thrashed on this 8 GB machine (14 minutes of wall time for 1.7 of CPU when stopped). That is a finding about the
-pass as it ships, outside this probe's question, and is a follow-up task.</li>
+pass as it ships, outside this probe's question, and is task #156.</li>
 </ul>
 <!--T:determinism--><div class=tablewrap><table><caption>Two runs on the same 14 s input: byte-identical output? And Core ML against CPU for the same model.</caption><tr><th>Run</th><th>Identical</th><th>Between them</th></tr><tr><td>afftdn (worker)</td><td>yes</td><td></td></tr><tr><td>arnndn std</td><td>yes</td><td></td></tr><tr><td>DeepFilterNet -a 100</td><td>yes</td><td></td></tr><tr><td>UVR-DeNoise-Lite, CPU</td><td>yes</td><td></td></tr><tr><td>UVR-DeNoise-Lite, Core ML</td><td>yes</td><td></td></tr><tr><td>UVR-DeNoise, CPU</td><td>yes</td><td></td></tr><tr><td>UVR-DeNoise, Core ML</td><td>yes</td><td></td></tr><tr><td>UVR-DeNoise-Lite: Core ML vs CPU</td><td>no</td><td>SI-SDR 139.8 dB, max |Δ| 1.5e-07</td></tr><tr><td>UVR-DeNoise: Core ML vs CPU</td><td>no</td><td>SI-SDR 125.5 dB, max |Δ| 1.3e-06</td></tr></table></div><!--/T:determinism-->
 <!--T:chunking--><div class=tablewrap><table><caption>3 minutes, whole against pieces with 2 s linear cross-fades, each piece scaled by its own largest magnitude (Core ML).</caption><tr><th>Model</th><th>Chunk s</th><th>SI-SDR chunked vs whole</th><th>max |Δ| near seams</th><th>max |Δ| elsewhere</th><th>SI-SDR vs clean, whole</th><th>SI-SDR vs clean, chunked</th></tr><tr><td>UVR-DeNoise-Lite</td><td>30</td><td>27.3</td><td>7.00e-02</td><td>1.66e-01</td><td>15.45</td><td>15.92</td></tr><tr><td>UVR-DeNoise-Lite</td><td>60</td><td>28.8</td><td>7.79e-02</td><td>2.25e-01</td><td>15.45</td><td>15.83</td></tr><tr><td>UVR-DeNoise</td><td>30</td><td>34.4</td><td>2.49e-02</td><td>1.22e-01</td><td>16.99</td><td>16.93</td></tr><tr><td>UVR-DeNoise</td><td>60</td><td>32.8</td><td>3.70e-02</td><td>3.10e-01</td><td>16.99</td><td>17.01</td></tr></table></div><!--/T:chunking-->
@@ -273,7 +273,7 @@ weights' licence is not stated.</li>
 <h2>8. Decisions</h2>
 <div class="tablewrap"><table><caption>Each candidate against the rule (a)–(g)</caption>
 <tr><th>Candidate</th><th>Decision</th><th>Reason</th></tr>
-<tr class=best><td>UVR-DeNoise-Lite</td><td>Adopt as an add-on beside DeepFilterNet (follow-up task), on conditions</td>
+<tr class=best><td>UVR-DeNoise-Lite</td><td>Adopt as an add-on beside DeepFilterNet (task #155), on conditions</td>
 <td>(a) against DeepFilterNet on speech: +8.8 / +9.0 dB SI-SDR, a third of its programme deviation, and music kept
 (−2.4 / −0.1 dB against −33.5 / −30.6); against <code>afftdn</code> it gains no SI-SDR on speech but removes 20–22 dB
 in pauses instead of 1–2; (b) no delay, length kept (pad its short tail); (c) deterministic, Core ML within
