@@ -1,0 +1,414 @@
+{
+ "a": [
+  {
+   "case": "clean",
+   "clean_identical_cathar": true,
+   "clean_identical_worker": true,
+   "decision": "Hum removal (tracking): no mains hum stands out, so the sound is left as it is.",
+   "maxdiff": 0.0,
+   "programme": "speech",
+   "res_cathar": null,
+   "res_notches": null,
+   "res_worker": null,
+   "sdr_cathar": 238.2839926862428,
+   "sdr_in": 238.2839926862428,
+   "sdr_notches": 14.924416892873072,
+   "sdr_worker": 238.2839926862428
+  },
+  {
+   "case": "steady",
+   "clean_identical_cathar": false,
+   "clean_identical_worker": false,
+   "decision": "Hum removal (tracking): left: 50 Hz, harmonics 1, 2, 3, 4, 5, 6, 7, 8; right: 50 Hz, harmonics 1, 2, 3, 4, 5, 6, 7, 8.",
+   "maxdiff": 0.0,
+   "programme": "speech",
+   "res_cathar": -45.39868417463037,
+   "res_notches": -43.54566685192681,
+   "res_worker": -45.39868417463037,
+   "sdr_cathar": 16.01968968395314,
+   "sdr_in": 10.519043244121898,
+   "sdr_notches": 13.915340324886127,
+   "sdr_worker": 16.01968968395314
+  },
+  {
+   "case": "wandering",
+   "clean_identical_cathar": false,
+   "clean_identical_worker": false,
+   "decision": "Hum removal (tracking): left: 50 Hz, harmonics 1, 2, 3, 4, 5, 6, 7, 8; right: 50 Hz, harmonics 1, 2, 3, 4, 5, 6, 7, 8.",
+   "maxdiff": 0.0,
+   "programme": "speech",
+   "res_cathar": -45.448490986885055,
+   "res_notches": -43.53402613163752,
+   "res_worker": -45.448490986885055,
+   "sdr_cathar": 16.02305534211354,
+   "sdr_in": 10.512001006794486,
+   "sdr_notches": 13.910884477900316,
+   "sdr_worker": 16.02305534211354
+  },
+  {
+   "case": "clean",
+   "clean_identical_cathar": true,
+   "clean_identical_worker": true,
+   "decision": "Hum removal (tracking): no mains hum stands out, so the sound is left as it is.",
+   "maxdiff": 0.0,
+   "programme": "music",
+   "res_cathar": null,
+   "res_notches": null,
+   "res_worker": null,
+   "sdr_cathar": 238.28399268711144,
+   "sdr_in": 238.28399268711144,
+   "sdr_notches": 12.52683326667189,
+   "sdr_worker": 238.28399268711144
+  },
+  {
+   "case": "steady",
+   "clean_identical_cathar": false,
+   "clean_identical_worker": false,
+   "decision": "Hum removal (tracking): left: 50 Hz, harmonics 1, 2, 4, 5, 6, 8; right: 50 Hz, harmonics 1, 2, 4, 5, 6, 8.",
+   "maxdiff": 0.0,
+   "programme": "music",
+   "res_cathar": -38.42630934075845,
+   "res_notches": -42.89058389241981,
+   "res_worker": -38.42630934075845,
+   "sdr_cathar": 13.860896392349408,
+   "sdr_in": 10.515481286022933,
+   "sdr_notches": 11.894599495337095,
+   "sdr_worker": 13.860896392349408
+  },
+  {
+   "case": "wandering",
+   "clean_identical_cathar": false,
+   "clean_identical_worker": false,
+   "decision": "Hum removal (tracking): left: 50 Hz, harmonics 1, 2, 4, 5; right: 50 Hz, harmonics 1, 2, 4, 5.",
+   "maxdiff": 0.0,
+   "programme": "music",
+   "res_cathar": -39.1076889980293,
+   "res_notches": -42.923311658219525,
+   "res_worker": -39.1076889980293,
+   "sdr_cathar": 15.856708347559167,
+   "sdr_in": 10.525597801906057,
+   "sdr_notches": 11.887292475560793,
+   "sdr_worker": 15.856708347559167
+  },
+  {
+   "case": "clean",
+   "clean_identical_cathar": true,
+   "clean_identical_worker": true,
+   "decision": "Hum removal (tracking): no mains hum stands out, so the sound is left as it is.",
+   "maxdiff": 0.0,
+   "programme": "tone",
+   "res_cathar": null,
+   "res_notches": null,
+   "res_worker": null,
+   "sdr_cathar": 241.4199346387208,
+   "sdr_in": 241.4199346387208,
+   "sdr_notches": 25.181563396203014,
+   "sdr_worker": 241.4199346387208
+  },
+  {
+   "case": "steady",
+   "clean_identical_cathar": false,
+   "clean_identical_worker": false,
+   "decision": "Hum removal (tracking): left: 50 Hz, harmonics 1, 2, 3, 4, 5, 6, 8; right: 50 Hz, harmonics 1, 2, 3, 4, 5, 6, 8.",
+   "maxdiff": 0.0,
+   "programme": "tone",
+   "res_cathar": -48.72096325527763,
+   "res_notches": -44.01767393890932,
+   "res_worker": -48.72096325527763,
+   "sdr_cathar": 27.765501008245998,
+   "sdr_in": 13.653655982868338,
+   "sdr_notches": 21.62992029510319,
+   "sdr_worker": 27.765501008245998
+  },
+  {
+   "case": "wandering",
+   "clean_identical_cathar": false,
+   "clean_identical_worker": false,
+   "decision": "Hum removal (tracking): left: 50 Hz, harmonics 1, 2, 3, 4, 5, 6, 8; right: 50 Hz, harmonics 1, 2, 3, 4, 5, 6, 8.",
+   "maxdiff": 0.0,
+   "programme": "tone",
+   "res_cathar": -48.578998668044086,
+   "res_notches": -43.90586434210836,
+   "res_worker": -48.578998668044086,
+   "sdr_cathar": 27.726709645536527,
+   "sdr_in": 13.654807730874094,
+   "sdr_notches": 21.551068957084397,
+   "sdr_worker": 27.726709645536527
+  }
+ ],
+ "b": [
+  {
+   "maxdiff_vs_whole": 0.0,
+   "programme": "speech",
+   "res": -40.174528728191234,
+   "res_in": -33.530338348117866,
+   "sdr": 16.363142961801536,
+   "sdr_in": 10.451448522755939,
+   "variant": "cathar, whole file"
+  },
+  {
+   "maxdiff_vs_whole": 0.040498264133930206,
+   "programme": "speech",
+   "res": -40.11961842731089,
+   "res_in": -33.530338348117866,
+   "sdr": 16.29343209477244,
+   "sdr_in": 10.451448522755939,
+   "variant": "cathar, 30 s chunks"
+  },
+  {
+   "maxdiff_vs_whole": 0.0,
+   "programme": "speech",
+   "res": -40.174528728191234,
+   "res_in": -33.530338348117866,
+   "sdr": 16.363142961801536,
+   "sdr_in": 10.451448522755939,
+   "variant": "worker stage (60 s blocks, decided on the whole)"
+  },
+  {
+   "maxdiff_vs_whole": 0.0,
+   "programme": "music",
+   "res": -42.72960437323754,
+   "res_in": -33.530338347285145,
+   "sdr": 18.495048627559605,
+   "sdr_in": 10.495853814197263,
+   "variant": "cathar, whole file"
+  },
+  {
+   "maxdiff_vs_whole": 0.06800439953804016,
+   "programme": "music",
+   "res": -39.87703229586976,
+   "res_in": -33.530338347285145,
+   "sdr": 15.91674812953261,
+   "sdr_in": 10.495853814197263,
+   "variant": "cathar, 30 s chunks"
+  },
+  {
+   "maxdiff_vs_whole": 0.0,
+   "programme": "music",
+   "res": -42.72960437323754,
+   "res_in": -33.530338347285145,
+   "sdr": 18.495048627559605,
+   "sdr_in": 10.495853814197263,
+   "variant": "worker stage (60 s blocks, decided on the whole)"
+  }
+ ],
+ "c": {
+  "added": [
+   {
+    "case": "steady",
+    "decision": "Hum removal (tracking): no mains hum stands out, so the sound is left as it is.",
+    "decision_50": "Hum removal (tracking): left: 50 Hz, harmonics 1, 2, 3, 7; right: 50 Hz, harmonics 1, 2, 3, 7.",
+    "excess_in": [
+     13.773417663430976,
+     3.055085620718811,
+     3.4908361579571583,
+     1.937266809194734,
+     0.8982724918053965,
+     2.587887685396215,
+     2.6149627040841184,
+     0.9132700970460874
+    ],
+    "excess_notches": [
+     7.537801759725447,
+     -0.8960227873306603,
+     -3.151134980052657,
+     2.2625932197122487,
+     0.9049007203562714,
+     2.59571708433566,
+     2.6151214547721375,
+     0.9125671685700821
+    ],
+    "excess_worker": [
+     13.773417663430976,
+     3.055085620718811,
+     3.4908361579571583,
+     1.937266809194734,
+     0.8982724918053965,
+     2.587887685396215,
+     2.6149627040841184,
+     0.9132700970460874
+    ],
+    "excess_worker_50": [
+     7.454651072372053,
+     0.19850307298455866,
+     -1.3110504500072073,
+     2.155138897897723,
+     0.9015007176612571,
+     2.5690669035579794,
+     -3.226628274447711,
+     1.2410884969145002
+    ],
+    "maxdiff_cathar": 0.0,
+    "res_in": -33.53036085352804,
+    "res_notches": -38.10743558589493,
+    "res_worker": -33.53036085352804,
+    "res_worker_50": -39.633599417076645,
+    "sdr_in": 10.184625128409419,
+    "sdr_notches": 6.8153339436290015,
+    "sdr_worker": 10.184625128409419,
+    "sdr_worker_50": 13.679578351455778
+   },
+   {
+    "case": "wandering",
+    "decision": "Hum removal (tracking): left: 50 Hz, harmonics 1, 2, 3, 6, 7, 8; right: 50 Hz, harmonics 1, 3, 6, 7, 8.",
+    "decision_50": "Hum removal (tracking): left: 50 Hz, harmonics 1, 2, 3, 6, 7, 8; right: 50 Hz, harmonics 1, 3, 6, 7, 8.",
+    "excess_in": [
+     14.448624770620718,
+     3.081818389931094,
+     4.136079906862163,
+     1.9433871967913274,
+     0.8856320811602183,
+     2.553242231503266,
+     3.3342519953659084,
+     0.855967208675779
+    ],
+    "excess_notches": [
+     7.54074784464976,
+     -0.8970700124152649,
+     -3.1515150812868002,
+     2.2718209172939057,
+     0.8921877406177214,
+     2.5611705649013263,
+     3.334253274279005,
+     0.8553125092923032
+    ],
+    "excess_worker": [
+     7.639482858582999,
+     1.580655931010655,
+     -2.037120949448199,
+     2.1529389939229207,
+     0.9695254159528388,
+     -0.07993577465693558,
+     -3.611338565918623,
+     -1.5559648131802484
+    ],
+    "excess_worker_50": [
+     7.639482858582999,
+     1.580655931010655,
+     -2.037120949448199,
+     2.1529389939229207,
+     0.9695254159528388,
+     -0.07993577465693558,
+     -3.611338565918623,
+     -1.5559648131802484
+    ],
+    "maxdiff_cathar": 0.0,
+    "res_in": -33.53035968791545,
+    "res_notches": -38.13977938479261,
+    "res_worker": -39.66228563172024,
+    "res_worker_50": -39.66228563172024,
+    "sdr_in": 10.26186786571257,
+    "sdr_notches": 6.774402252170917,
+    "sdr_worker": 12.886480361020654,
+    "sdr_worker_50": 12.886480361020654
+   }
+  ],
+  "change_notches": 0.006702273276886984,
+  "change_worker": 0.06630001436133434,
+  "decision": {
+   "cancelSecs": 0.024395,
+   "channels": [
+    {
+     "lines": [
+      {
+       "bandwidth": 2.0,
+       "harmonic": 1,
+       "hz": 50.70258331298828
+      },
+      {
+       "bandwidth": 5.0,
+       "harmonic": 8,
+       "hz": 396.8109130859375
+      }
+     ],
+     "mains": 50.0
+    },
+    {
+     "lines": [
+      {
+       "bandwidth": 2.0,
+       "harmonic": 1,
+       "hz": 50.702735900878906
+      },
+      {
+       "bandwidth": 5.0,
+       "harmonic": 8,
+       "hz": 396.81060791015625
+      }
+     ],
+     "mains": 50.0
+    }
+   ],
+   "decideSecs": 0.016445167,
+   "describe": "Hum removal (tracking): left: 50 Hz, harmonics 1, 8; right: 50 Hz, harmonics 1, 8.",
+   "frames": 150144
+  },
+  "excess_in_50": [
+   10.345443849018999,
+   2.5242124532905983,
+   -0.603381748906762,
+   1.9344035849231669,
+   0.8904107321515522,
+   2.578689603486881,
+   -0.5291257939160334,
+   0.9045890497232671
+  ],
+  "excess_in_60": [
+   8.778814594206573,
+   1.5955487276005087,
+   2.6947237573985463,
+   5.532252584028373,
+   2.578689603486881,
+   1.8439995817300303,
+   2.523958883080421,
+   0.9860276140785091
+  ],
+  "excess_notches": [
+   7.539355634814048,
+   -0.8967512407659766,
+   -3.1508511935242263,
+   2.2610601760345777,
+   0.8970790542197526,
+   2.5865229862471715,
+   -0.5283107486851811,
+   0.9038925811554926
+  ],
+  "excess_worker": [
+   6.721841382566298,
+   2.5166804539819765,
+   -0.6027690587172756,
+   1.935258516962738,
+   0.8904952962109032,
+   2.5761415121611755,
+   -0.3715851679234118,
+   -2.175607735111558
+  ],
+  "identical_cathar": false,
+  "identical_worker": false,
+  "rms_db": -23.247024536132812,
+  "seconds": 3.128
+ },
+ "d": [
+  {
+   "cancel_s": 13.322686583,
+   "cathar_rss_mb": 573.882368,
+   "cathar_wall": 15.055788208992453,
+   "cathar_x_rt": 39.85178269455429,
+   "decide_s": 2.545898958,
+   "lines": 10,
+   "minutes": 10,
+   "rss_mb": 155.107328,
+   "wall": 15.885723208019044,
+   "x_rt": 37.769762959052606
+  },
+  {
+   "cancel_s": 72.859158042,
+   "decide_s": 14.314694667,
+   "lines": 10,
+   "minutes": 60,
+   "rss_mb": 154.370048,
+   "wall": 87.19341470798827,
+   "x_rt": 41.28752167874651
+  }
+ ]
+}

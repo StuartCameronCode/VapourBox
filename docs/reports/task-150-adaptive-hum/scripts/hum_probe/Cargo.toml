@@ -1,0 +1,15 @@
+[package]
+name = "hum_probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Task #150 report: runs the worker's own tracking hum stage
+# (worker/src/hum_tracking.rs) over a raw float track, the way
+# AudioRestorer::render does. Not part of the worker.
+[dependencies]
+vapourbox-worker = { path = "../../../../../worker" }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3

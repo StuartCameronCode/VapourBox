@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tracking Hum Removal</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f3f0; --surface-1: #fcfcfb; --border: #dddcd7;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+    --code-bg: #efeeea; --best: #e3f1e6; --bad: #f6e3e1; --warn: #9a6700;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #121211; --surface-1: #1a1a19; --border: #34332f;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #96958c;
+      --code-bg: #242422; --best: #1d3324; --bad: #3a2321; --warn: #d9a400;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 44px 0 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+  .sub { color: var(--text-secondary); margin: 0 0 20px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  .limit { border-left: 3px solid var(--warn); padding: 6px 12px; margin: 12px 0; color: var(--text-secondary); }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; margin: 14px 0 22px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 4px 10px; text-align: right; }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+  tr.best td { background: var(--best); }
+  tr.bad td { background: var(--bad); }
+  figure { margin: 18px 0 26px; }
+  figure img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+  figcaption { color: var(--text-secondary); font-size: 13.5px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Task #150: tracking hum removal, decided on the whole track</h1>
+<p class="sub">2026-12-01 · task 150 (issue #164) · cathar 0.8.0's <code>dehum_adaptive</code>, ported as
+<code>worker/src/hum_tracking.rs</code> · ffmpeg 9.0.2 (deps 1.18.0, macOS arm64) · Apple M1 ·
+scripts in <code>scripts/</code> (<code>run.sh</code> reproduces every number, table and image)</p>
+
+<div class="card">
+<p><b>Question.</b> The #164 probe
+(<a href="../issue-164-audio-restoration-candidates/index.html">report</a>, §4.2, §5) found cathar's adaptive
+de-hum beat Audio Restoration's three fixed notches, but it holds whole channels in memory and, run on
+chunks, decides again per chunk and leaves more hum on music. Does the worker's version, which decides
+once over the whole track and cancels in blocks, give cathar's result with bounded memory? And what does it
+do to a real capture?</p>
+<p><b>Outcome: shipped as an option, "Tracking", beside the fixed notches, which stay the default.</b></p>
+<ul>
+<li><b>It is cathar's result.</b> The stage's output equals <code>cathar::dehum_adaptive</code> on the
+whole file sample for sample (max |Δ| 0) on every #164 programme, including 3 minutes that cross block
+seams. Clean sound is byte-identical. Deciding on the whole track closes #164's chunking gap on music:
+SI-SDR 18.50 dB against 15.92 for 30 s chunks.</li>
+<li><b>Memory is bounded</b>: about 150 MB at 10 and 60 minutes of stereo alike (table D).</li>
+<li><b>The real capture (<code>interlaced_test.avi</code>) carries a 50.7 Hz line</b> 10.3 dB above
+its neighbours. Tracking takes it to 6.7 dB, the notches to 7.5 dB. Every harmonic it cancelled went down; the ones it left rose by at most 0.33 dB (the notches': 0.33). With #164's hum added it gained +2.6 to +3.5 dB SI-SDR, where the notches lost 3.4 to 3.5 dB. Like the notches, it also takes the programme in each band it cancels (10–15 dB dips a few Hz wide at 300–400 Hz here, one of them where the clip has no hum line).</li>
+<li><b>One failure, inherited from cathar:</b> a steady added hum whose energy is mostly in the
+fundamental stayed under Automatic's 6 dB series gate on this short, loud clip, and was left in.
+Choosing 50 Hz removed it. The panel now says so.</li>
+</ul>
+</div>
+
+<h2>1. What was built</h2>
+<p>cathar's <code>dehum_adaptive</code> has two halves (read from <code>src/adehum.rs</code>, 0.8.0):</p>
+<ul>
+<li><b>A decision over its whole input.</b> 50 vs 60 Hz comes from the Welch mean spectrum (16384-point
+frames, hop 4096): a series counts as hum only if its 8 harmonics average ≥ 6 dB over their
+neighbourhoods. Each harmonic is then placed from the quietest second's spectrum (≥ 3 dB over its
+neighbourhood, near the refined series).</li>
+<li><b>A canceller per line.</b> It demodulates the line, low-passes it forward and backward (2–5 Hz,
+τ ≈ 80 ms), caps the envelope 6 dB over a running level (τ ≈ 0.32 s), then remodulates and subtracts.</li>
+</ul>
+<p>The port streams the decision (both spectra are sums and an argmin over windows, done in cathar's own
+order). It runs the canceller on 60 s blocks read with 10 s of context either side, carrying the carrier
+phase with cathar's own accumulator. In the worker it replaces the notches at step 6: the first ffmpeg run
+stops after the rumble filter and writes raw float, the stage reads that twice, and pipes the result into a
+second run that carries on with noise reduction.</p>
+
+<h2>2. The stage against cathar and the notches</h2>
+<!--T:a-->
+<div class="tablewrap"><table>
+<caption>A. The worker's stage against cathar 0.8.0 (whole file) and the fixed notches, #164's 14 s programmes. ΔSDR = SI-SDR gain over the input (clean rows: SI-SDR of the output, dB); residual = hum left at the 8 harmonics, dBFS (input −33.5); max |Δ| = largest sample difference, worker vs cathar.</caption>
+<tr><th>Programme</th><th>Hum</th><th>ΔSDR worker</th><th>ΔSDR cathar</th><th>ΔSDR notches</th><th>residual worker</th><th>residual cathar</th><th>residual notches</th><th>max |Δ|</th></tr>
+<tr><td>speech</td><td>none (clean)</td><td>identical</td><td>identical</td><td>14.9</td><td>–</td><td>–</td><td>–</td><td>0.0e+00</td></tr>
+<tr><td>speech</td><td>steady</td><td>+5.5</td><td>+5.5</td><td>+3.4</td><td>-45.4</td><td>-45.4</td><td>-43.5</td><td>0.0e+00</td></tr>
+<tr><td>speech</td><td>wandering</td><td>+5.5</td><td>+5.5</td><td>+3.4</td><td>-45.4</td><td>-45.4</td><td>-43.5</td><td>0.0e+00</td></tr>
+<tr><td>music</td><td>none (clean)</td><td>identical</td><td>identical</td><td>12.5</td><td>–</td><td>–</td><td>–</td><td>0.0e+00</td></tr>
+<tr><td>music</td><td>steady</td><td>+3.3</td><td>+3.3</td><td>+1.4</td><td>-38.4</td><td>-38.4</td><td>-42.9</td><td>0.0e+00</td></tr>
+<tr><td>music</td><td>wandering</td><td>+5.3</td><td>+5.3</td><td>+1.4</td><td>-39.1</td><td>-39.1</td><td>-42.9</td><td>0.0e+00</td></tr>
+<tr><td>tone</td><td>none (clean)</td><td>identical</td><td>identical</td><td>25.2</td><td>–</td><td>–</td><td>–</td><td>0.0e+00</td></tr>
+<tr><td>tone</td><td>steady</td><td>+14.1</td><td>+14.1</td><td>+8.0</td><td>-48.7</td><td>-48.7</td><td>-44.0</td><td>0.0e+00</td></tr>
+<tr><td>tone</td><td>wandering</td><td>+14.1</td><td>+14.1</td><td>+7.9</td><td>-48.6</td><td>-48.6</td><td>-43.9</td><td>0.0e+00</td></tr>
+</table></div>
+<!--/T:a-->
+<p>The worker's columns equal cathar's to every digit, and max |Δ| is 0: these inputs fit in one block,
+and the decision is cathar's exactly. Against the notches, tracking gains more SI-SDR in every case
+(+3.4 to +14.1 dB against +1.4 to +8.0). It leaves less hum on speech and the tone, and more on music
+(−38.4/−39.1 against −42.9 dBFS), as #164 found. On clean sound the notches alone bring speech down to
+14.9 dB SI-SDR; tracking returns it unchanged.</p>
+
+<h2>3. Deciding on the whole track</h2>
+<!--T:b-->
+<div class="tablewrap"><table>
+<caption>B. 3 minutes of each programme with the wandering hum: one whole-file call, #164's 30 s chunks (1 s cross-fades), and the worker's stage (decided on the whole track, cancelled in 60 s blocks with 10 s margins). Residual in dBFS (input −33.5); max |Δ| against the whole-file call.</caption>
+<tr><th>Programme</th><th>Variant</th><th>SI-SDR</th><th>input</th><th>hum residual</th><th>max |Δ| vs whole</th></tr>
+<tr><td>speech</td><td>cathar, whole file</td><td>16.36</td><td>10.45</td><td>-40.17</td><td>0.0e+00</td></tr>
+<tr class="bad"><td>speech</td><td>cathar, 30 s chunks</td><td>16.29</td><td>10.45</td><td>-40.12</td><td>4.0e-02</td></tr>
+<tr class="best"><td>speech</td><td>worker stage (60 s blocks, decided on the whole)</td><td>16.36</td><td>10.45</td><td>-40.17</td><td>0.0e+00</td></tr>
+<tr><td>music</td><td>cathar, whole file</td><td>18.50</td><td>10.50</td><td>-42.73</td><td>0.0e+00</td></tr>
+<tr class="bad"><td>music</td><td>cathar, 30 s chunks</td><td>15.92</td><td>10.50</td><td>-39.88</td><td>6.8e-02</td></tr>
+<tr class="best"><td>music</td><td>worker stage (60 s blocks, decided on the whole)</td><td>18.50</td><td>10.50</td><td>-42.73</td><td>0.0e+00</td></tr>
+</table></div>
+<!--/T:b-->
+<p>Over 3 minutes the stage crosses two block seams and still matches the whole-file call exactly
+(max |Δ| 0). With 10 s of context the filters' state converges to the same float values. #164's chunked
+call, which decides per chunk, loses 2.6 dB SI-SDR and 2.9 dB of hum on music; the stage does not.</p>
+
+<h2>4. The real capture</h2>
+<p><code>Tests/TestResources/interlaced_test.avi</code> (the user's choice) carries 3.1 s of 48 kHz stereo
+PCM at −23 dBFS: real programme, and a 50 Hz line. The stage decides "50 Hz, harmonics 1 and 8" in both
+channels and places the fundamental at 50.7 Hz. A tape off speed puts the line there; the notch at
+exactly 50 Hz is centred 0.7 Hz away.</p>
+<!--T:c1-->
+<div class="tablewrap"><table>
+<caption>C1. interlaced_test.avi as it is: each 50 Hz harmonic's excess over its neighbourhood (dB, mean spectrum; ~0–3 dB is no line), before and after each remover, and the 60 Hz series for comparison.</caption>
+<tr><th>Harmonic</th><th>input</th><th>fixed notches</th><th>tracking</th><th>60 Hz series, input</th></tr>
+<tr><td>50 Hz</td><td>10.3</td><td>7.5</td><td>6.7</td><td>8.8 (60 Hz)</td></tr>
+<tr><td>100 Hz</td><td>2.5</td><td>-0.9</td><td>2.5</td><td>1.6 (120 Hz)</td></tr>
+<tr><td>150 Hz</td><td>-0.6</td><td>-3.2</td><td>-0.6</td><td>2.7 (180 Hz)</td></tr>
+<tr><td>200 Hz</td><td>1.9</td><td>2.3</td><td>1.9</td><td>5.5 (240 Hz)</td></tr>
+<tr><td>250 Hz</td><td>0.9</td><td>0.9</td><td>0.9</td><td>2.6 (300 Hz)</td></tr>
+<tr><td>300 Hz</td><td>2.6</td><td>2.6</td><td>2.6</td><td>1.8 (360 Hz)</td></tr>
+<tr><td>350 Hz</td><td>-0.5</td><td>-0.5</td><td>-0.4</td><td>2.5 (420 Hz)</td></tr>
+<tr><td>400 Hz</td><td>0.9</td><td>0.9</td><td>-2.2</td><td>1.0 (480 Hz)</td></tr>
+<tr><td>mean</td><td>2.3</td><td>1.2</td><td>1.4</td><td>3.3</td></tr>
+</table></div>
+<!--/T:c1-->
+<figure><a href="img/real_as_is.png"><img src="img/real_as_is.png" alt="Mean spectrum of interlaced_test.avi, 0 to 450 Hz, before and after each remover"></a>
+<figcaption>Figure 1. <code>interlaced_test.avi</code> as it is, 0–450 Hz (grey lines at the 50 Hz
+series). Tracking (blue, dotted) takes the 50.7 Hz line down and follows the input (black) elsewhere,
+except a 12 dB dip at 396.8 Hz, harmonic 8, where the clip's mean spectrum shows no line: that is the
+programme. The notches (red, dashed) cut wide holes at 100 and 150 Hz, where this clip has no hum line
+either.</figcaption></figure>
+<p>Tracking lowers the fundamental's excess from 10.3 to 6.7 dB; the harmonics it leaves move by at
+most 0.16 dB (350 Hz), except near harmonic 8. There it cancelled a line at 396.8 Hz: the gate placed one
+there from the quietest second, but over the whole clip the mean spectrum shows no line, and the
+canceller took about 12 dB out of a band a few Hz wide (Figure 1). That is programme removed, in a band
+the notches leave alone. Spectral change at 300–3400 Hz is 0.07 dB mean against the notches' 0.01: that
+one band.</p>
+
+<h3>With #164's hum added</h3>
+<!--T:c2-->
+<div class="tablewrap"><table>
+<caption>C2. interlaced_test.avi with #164's 50 Hz series added (the clip as it is is the reference). ΔSDR = SI-SDR gain over the input; residual = hum left at the 8 harmonics (dBFS); excess = mean harmonic excess (dB).</caption>
+<tr><th>Hum</th><th>Remover</th><th>ΔSDR</th><th>residual</th><th>mean excess</th></tr>
+<tr><td>steady</td><td>none (input)</td><td>+0.0</td><td>-33.5</td><td>3.7</td></tr>
+<tr><td>steady</td><td>tracking, Automatic</td><td>+0.0</td><td>-33.5</td><td>3.7</td></tr>
+<tr><td>steady</td><td>tracking, 50 Hz chosen</td><td>+3.5</td><td>-39.6</td><td>1.2</td></tr>
+<tr><td>steady</td><td>fixed notches, 50 Hz</td><td>-3.4</td><td>-38.1</td><td>1.6</td></tr>
+<tr><td>wandering</td><td>none (input)</td><td>+0.0</td><td>-33.5</td><td>3.9</td></tr>
+<tr><td>wandering</td><td>tracking, Automatic</td><td>+2.6</td><td>-39.7</td><td>0.6</td></tr>
+<tr><td>wandering</td><td>tracking, 50 Hz chosen</td><td>+2.6</td><td>-39.7</td><td>0.6</td></tr>
+<tr><td>wandering</td><td>fixed notches, 50 Hz</td><td>-3.5</td><td>-38.1</td><td>1.7</td></tr>
+</table></div>
+<!--/T:c2-->
+<figure><a href="img/real_with_hum.png"><img src="img/real_with_hum.png" alt="Mean spectrum of interlaced_test.avi with added wandering hum, before and after each remover"></a>
+<figcaption>Figure 2. The same clip with #164's wandering 50 Hz series added (grey): the clip as it is
+(black) is the target. Tracking (blue) removes harmonics 1, 2, 3, 6, 7 and 8, and at 300, 350 and 400 Hz it
+cuts 10–15 dB below the target: the added hum there (−50 to −62 dBFS) sat under the programme, and an
+I/Q canceller removes everything in its few-Hz band, hum and programme alike. The notches (red) remove
+50/100/150 Hz, leave 200–400 Hz humming, and cut up to ~15 dB below the target around their three
+lines.</figcaption></figure>
+<p>The notches lose SI-SDR on this real programme (−3.4 and −3.5 dB): what they cut of the programme
+outweighs the hum they remove. Tracking gains +2.6 dB (wandering, Automatic) and +3.5 dB (steady, 50 Hz
+chosen), and lowers the mean harmonic excess every time it acts. Every harmonic it cancels goes down;
+the ones it leaves rise by at most 0.33 dB (200 and 400 Hz), as they do under the notches (200 Hz,
++0.33): measured against a neighbourhood the remover has lowered, a line it left reads higher.</p>
+<p class="limit"><b>Automatic missed the steady hum.</b> #164's series puts most of its energy in the
+fundamental (−35 dBFS; harmonics −40 to −62). Under this clip's loud programme only the fundamental stood
+out, so the 8-harmonic mean stayed under cathar's 6 dB gate, and the stage, like cathar, decided "no hum".
+The wandering copy happened to pass it. Choosing 50 Hz skips that gate (cathar's rule: a stated frequency
+is used unless the other series is present), and the stage then removed it (+3.5 dB). The Hum method's
+panel text now says to choose the frequency when Automatic leaves the hum in. The gate is cathar's own,
+kept so that clean sound stays untouched; lowering it is a change to the algorithm and was not tried.</p>
+
+<h2>5. Memory and speed</h2>
+<!--T:d-->
+<div class="tablewrap"><table>
+<caption>D. The stage (hum_probe, release build) on 48 kHz stereo float: speed as minutes of audio per minute of wall time, the two passes' times, and the process's peak memory. Apple M1, one process per run.</caption>
+<tr><th>Length</th><th>Run</th><th>lines cancelled</th><th>× real time</th><th>decide (s)</th><th>cancel (s)</th><th>peak RSS (MB)</th></tr>
+<tr><td>10 min</td><td>worker stage</td><td>10</td><td>38</td><td>2.5</td><td>13.3</td><td>155</td></tr>
+<tr><td>10 min</td><td>cathar 0.8.0, whole file</td><td>10</td><td>40</td><td>–</td><td>–</td><td>574</td></tr>
+<tr><td>60 min</td><td>worker stage</td><td>10</td><td>41</td><td>14.3</td><td>72.9</td><td>154</td></tr>
+</table></div>
+<!--/T:d-->
+<p>Peak memory is the same at 10 and 60 minutes, about 155 MB. cathar's whole-file call took 574 MB for
+10 minutes and grows with the length (#164: ~46 MB a stereo minute). The stage runs at 38–41× real time,
+as fast as cathar on the same track (40×). A 2-hour tape takes about 3 minutes. Speed depends on how many
+lines are cancelled, 10 here (5 per channel). #164's 450–550× was measured on a track where few or no lines
+passed the gate. A correction, kept visible: this report's first version cached nothing and ran 34×.
+Keeping each sample's sine and cosine from the demodulation for the remodulation gives the same samples,
+and with 60 s blocks instead of 30 s it reaches 38–41×.</p>
+<p class="limit">Decide and cancel are reported separately: the decision reads the track once (2.5 s
+for 10 minutes), the canceller once more with its margins. The worker adds the time ffmpeg takes to write
+and read the raw float. Measured on one M1; the x86 runners only run the equivalence tests.</p>
+
+<h2>6. ventura8's finding on real tapes</h2>
+<p>ventura8's 136-tape benchmark found cathar <b>0.7.3</b>'s dehum adding harmonic excess on humming tapes
+(−0.74 dB). In 0.7.3, <code>adehum.rs</code> (164 lines, read from the crates.io source) cancelled
+<b>every</b> harmonic it was asked for, unconditionally. It had no 50/60 detection, no gate on a line
+standing out, and no envelope cap, so it carved a 2 Hz band at every harmonic whatever was there.
+0.8.0 (555 lines) adds all three, and it is 0.8.0 that is ported. Here, on the one real capture, tracking
+lowered the excess of every harmonic it cancelled; the ones it left rose by at most 0.33 dB, as under the
+notches. One clip is not 136 tapes.</p>
+
+<h2>7. Limits</h2>
+<ul>
+<li><b>Tracking removes the programme inside each band it cancels</b> (2–5 Hz wide), as the notches do in
+theirs (about 6 Hz at 50 Hz, wider above). On this clip that cost 10–15 dB in narrow bands at 300–400 Hz,
+one of them (396.8 Hz) where no hum was present. Sharp dips in a narrow band are less audible than the
+spectrum makes them look, but no listening test was done. SI-SDR, which counts that loss, still rose.</li>
+<li><b>One real capture, 3.1 s</b>, with a weak hum. The decision's quietest second is a third of the
+clip, so a long tape decides from a far better sample than this. A strongly humming tape was not
+available, so ventura8's case is answered from the source, not measured.</li>
+<li>SI-SDR needs a reference, so it is reported only where the hum was added (the clip's own line counts
+as programme there). Harmonic excess and spectral change need no reference, but they don't say what
+the cancelled energy was.</li>
+<li>Apple Silicon only. The port is plain Rust with no SIMD of its own, and the equivalence tests
+(<code>hum_tracking</code>'s, against cathar) run on all four CI runners.</li>
+<li>No listening test.</li>
+</ul>
+
+<h2>8. Decisions</h2>
+<ul>
+<li><b>Port, don't link.</b> cathar exposes only the whole-channel call. It would bring symphonia (16 MPL
+crates) and flacenc into the worker, which never decodes with them. cathar <code>=0.8.0</code> stays as a
+dev-dependency, the oracle of the tests. A request for a plan/apply API and an optional decode feature is
+drafted, not filed.</li>
+<li><b>Tracking is an option; the notches stay the default</b> (the user's decision). A pipeline saved
+before the option existed keeps the notches.</li>
+<li><b>The gate is kept as cathar has it</b>, with the panel saying to choose the frequency when
+Automatic leaves hum in.</li>
+</ul>
+
+<h2>9. Reproduce</h2>
+<pre>WORK=/scratch/dir ./scripts/run.sh</pre>
+<p>Needs Python 3 with NumPy and Matplotlib, Rust 1.87+, and the deps bundle (<code>FFMPEG</code>). It
+builds <code>scripts/hum_probe</code> (the worker library's stage) and the #164 report's
+<code>cathar_probe</code> (cathar itself); their first builds fetch crates. <code>data/results.json</code>
+holds every figure; <code>render.py</code> writes the tables above from it.</p>
+</main>
+</body>
+</html>
