@@ -78,8 +78,9 @@ afftdn; its <b>declick</b> detects nothing at its defaults and loses to adeclick
 corrects nothing at tape-like wow and moves the sound by up to 49 ms; <b>decrackle</b> gains ≤ 1.4 dB on a
 vinyl defect; the <b>vhs_restore</b> chain is worse than the worker's chain on every programme. ffmpeg's
 <b>anlmdn</b> delays by 384 samples, removes nothing at useful strengths and crashes on inputs over ~30 s; <b>afwtdn</b> ties afftdn on
-speech and is worse on music. The AI Hybrid VHS Audio Restorer can't be embedded, its UVR models state no
-licence, and pyaudiorestoration offers interactive GPL-2.0 tools, not a step.</p>
+speech and is worse on music. The AI Hybrid VHS Audio Restorer can't be embedded, and pyaudiorestoration offers interactive GPL-2.0
+tools, not a step. Its UVR-DeNoise models and the RNNoise models state no licence, which rules out the deps
+bundle but not a user-chosen add-on; they were not measured here (§1).</p>
 </div>
 
 <h2>1. The suggestions, triaged before measuring</h2>
@@ -102,7 +103,7 @@ BS-Roformer separation, UVR-DeNoise, Resemble-Enhance, RNNoise, ffmpeg chains, C
 <td>VR-architecture PyTorch models (<code>.pth</code>), from the <code>TRvlvr/model_repo</code> release
 <code>all_public_uvr_models</code></td>
 <td><b>None stated</b>: the repository has no licence, an empty README and empty release notes</td>
-<td>No: a model we cannot state a licence for cannot be offered (CLAUDE.md, "Attribution")</td></tr>
+<td>No. Could be an add-on (correction below); needs PyTorch, or an ONNX conversion for the AI runtime</td></tr>
 <tr><td><a href="https://github.com/HENDRIX-ZT2/pyaudiorestoration">pyaudiorestoration</a></td>
 <td>Interactive Qt/vispy tools: wow &amp; flutter from a hand-traced curve, speed matching to the hum,
 differential EQ, spectral alignment, dropout restoration</td>
@@ -112,7 +113,7 @@ tracking a tone (<code>dewow</code>) and dropout restoration (<code>inpaint_auto
 <tr><td>RNNoise (ffmpeg <code>arnndn</code>, already in the bundle)</td>
 <td>Speech denoiser; needs a model file</td>
 <td>The usual model files (<code>GregorR/rnnoise-models</code>, <code>richardpl/arnndn-models</code>) state none</td>
-<td>No: no licence for the models, and DeepFilterNet already covers speech</td></tr>
+<td>No: DeepFilterNet already covers speech. The models could be an add-on (correction below)</td></tr>
 <tr><td>ffmpeg <code>anlmdn</code>, <code>afwtdn</code></td>
 <td>Broadband denoisers already in the bundle</td><td>(the bundle's ffmpeg)</td>
 <td><b>Yes</b>, against afftdn: they cost nothing to integrate</td></tr>
@@ -123,6 +124,12 @@ tracking a tone (<code>dewow</code>) and dropout restoration (<code>inpaint_auto
 <td>"Denoise the background, keep the dialogue"</td><td>code MIT; weights vary</td>
 <td>No: out of scope here; noted as a future question</td></tr>
 </table></div>
+<p class="limit"><b>Correction, kept visible (2026-12-01).</b> The first version of this report said a model
+whose licence we cannot state cannot be offered at all, and ruled UVR-DeNoise and the RNNoise models out on
+that ground. The project's rule is narrower: such a model may be offered as an <b>add-on</b>, a separate
+download the user chooses, provided none of its code goes into VapourBox or the deps bundle. Its credit then
+says plainly that no licence is stated (CLAUDE.md, "Attribution"). Neither was measured, so this changes no
+result here; both are open questions for a later probe.</p>
 
 <h2>2. Fixtures</h2>
 <p>Three 14 s programmes at 48 kHz stereo, RMS −23 dBFS: <b>speech</b> (<code>small_clip.mp4</code> 5–19 s,
@@ -314,7 +321,8 @@ without ever decoding with it; cathar has no feature to leave it out (a question
 it.</li>
 <li>Credit: "The cathar Authors" (LICENSE-MIT), in NOTICES, About and the README, with the four-place check of
 <code>attribution_test.dart</code>.</li>
-<li>UVR-DeNoise weights: no licence found (§1). pyaudiorestoration: no code taken.</li>
+<li>UVR-DeNoise and RNNoise weights: no licence found (§1). That keeps them out of the deps bundle, not out of
+an add-on (the correction in §1). pyaudiorestoration: no code taken.</li>
 </ul>
 
 <h2>7. Decisions</h2>
@@ -349,7 +357,8 @@ real time</td></tr>
 <tr><td>ffmpeg <code>anlmdn</code></td><td>Not adopted</td><td>8 ms delay, removes nothing at useful strengths, crashes on
 inputs over ~30 s</td></tr>
 <tr><td>ffmpeg <code>afwtdn</code></td><td>Not adopted</td><td>Ties afftdn on speech, −6.4 dB on music</td></tr>
-<tr><td>UVR-DeNoise models</td><td>Not measured</td><td>No licence stated</td></tr>
+<tr><td>UVR-DeNoise models</td><td>Not measured</td><td>No licence stated: an add-on at most, never the bundle;
+needs PyTorch or an ONNX conversion first</td></tr>
 <tr><td>AI Hybrid VHS Audio Restorer, pyaudiorestoration, RNNoise, generative enhancers</td><td>Not integrated</td>
 <td>§1</td></tr>
 </table></div>

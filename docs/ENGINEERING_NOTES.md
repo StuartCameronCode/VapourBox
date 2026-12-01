@@ -7277,7 +7277,11 @@ worker's own ffmpeg steps; nothing ships with it:
   (SIGSEGV/SIGABRT every run, one thread too; macOS arm64 build) and delays its
   output 384 samples. The worker doesn't use it; don't start.
 - **The UVR-DeNoise weights state no licence** (`TRvlvr/model_repo`), nor do
-  the usual RNNoise models, so neither can be offered. The AI Hybrid VHS
+  the usual RNNoise models. That keeps them out of the deps bundle, but not
+  out of an add-on: a model with no stated licence may be a separate download
+  the user chooses, if none of its code goes into VapourBox or the bundle
+  (correction 2026-12-01; the first version said neither could be offered).
+  Neither was measured. The AI Hybrid VHS
   Audio Restorer is a PyTorch/CUDA application, not a step; its two-sided
   benchmark method (noise removed in quiet frames, programme deviation in
   loud ones, never combined) is reused. pyaudiorestoration's tools are
