@@ -97,7 +97,7 @@ T["hiss"] = quality_table(
     "hiss",
     "Pink hiss, −43 dBFS (20 dB below the programme; task #147's fixture). ΔSDR = SI-SDR gain over the noisy input "
     "(positive is better). Noise removed / programme deviation: ventura8's two figures on the speech programme. Quiet "
-    "programme: 50 ms windows where the clean speech is −55 to −30 dBFS (" +
+    "programme: 50 ms windows where the clean speech is below −30 dBFS but at least 3 dB above the added noise (" +
     f"{row_of('speech', 'hiss', 'arnndn std')['quiet_window_share'] * 100:.0f} % of the fixture). Clean SDR = the "
     "candidate run on the clean reference. Lag in samples.",
     best=("afftdn nr=12 (worker default)", "UVR-DeNoise"))
