@@ -273,8 +273,10 @@ one run each, M1-class Apple Silicon. A second run (the clean <code>run.sh</code
 <tr><td>10 min</td><td>100</td><td>6.7 s</td><td>6.1 s</td><td>6.7 s</td><td>99×</td></tr>
 </table></div>
 <p><b>The cost is per gap, not per minute.</b> Each fill of a run near 2000 samples is a dense banded solve of
-about 30 ms per channel. Task 147's 700–860× real time held for its 12 runs in 14 s, and the same density over
-10 minutes is about 1000×. On a source with many dropouts the step would cost about 60 ms per dropout (stereo).
+about 30 ms per channel: 12 runs take about 0.6–0.8 s whether in 1 or 10 minutes, 100 runs about 6 s.
+<i>Corrected in review (2026-12-01):</i> this sentence first said task 147's 700–860× real time "held for its 12
+runs in 14 s". It did not: 147 timed <code>inpaint_auto</code> on tiled clean speech with no zeroed runs, so
+that figure is the cost of scanning, not of filling. On a source with many dropouts the step would cost about 60 ms per dropout (stereo).
 At these lengths <code>inpaint_auto</code>'s whole-channel copy per gap is lost in that solve time.</p>
 
 <h2>8. Decisions</h2>
