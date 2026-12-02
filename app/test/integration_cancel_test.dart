@@ -412,6 +412,23 @@ void main() {
       expect(duration, lessThan(30),
           reason: 'the sound ran on past the picture to the end of the '
               'source instead of stopping with the cancel');
+      // The sound stops with the picture: the signal races the picture input
+      // ending (and never reaches a Windows encoder), so the worker cuts a
+      // partial's sound at its picture's end (task #157).
+      final picture = await Process.run(WorkerHarness.ffprobePath, [
+        '-v', 'error', '-select_streams', 'v:0',
+        '-show_entries', 'stream=start_time,duration', '-of', 'json', outPath,
+      ]);
+      final v = ((jsonDecode(picture.stdout as String) as Map)['streams'] as List)
+          .single as Map;
+      final pictureEnd = double.parse(v['start_time'] as String) +
+          double.parse(v['duration'] as String);
+      // ignore: avoid_print
+      print('partial: picture ends at ${pictureEnd.toStringAsFixed(2)} s, file at '
+          '${duration.toStringAsFixed(2)} s'
+          '${logs.any((l) => l.contains('Trimmed the partial')) ? ' (sound trimmed by the worker)' : ''}');
+      expect(duration - pictureEnd, lessThan(1.0),
+          reason: 'the sound runs on past the picture:\n${logs.join('\n')}');
     }, timeout: const Timeout(Duration(minutes: 4)));
 
     test('the worker leads its own process group, so the tree can be signalled',

@@ -215,7 +215,7 @@ impl ExitOutcome {
             )),
             ExitOutcome::Unkillable { line, waited } => Some(format!(
                 "vspipe printed \"{}\" but had not exited {}s later, and was still running \
-                 {}s after it was stopped: Windows could not end the process (task #122)",
+                 {}s after it was stopped: the system could not end the process (task #122)",
                 line.line,
                 waited.as_secs(),
                 KILL_WAIT.as_secs()

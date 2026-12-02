@@ -7438,3 +7438,28 @@ if Lite fails on x86 speed. Synthetic noise on one clip, no listening test,
 Apple Silicon only.
 
 Report: [docs/reports/issue-164-uvr-rnnoise-addons](reports/issue-164-uvr-rnnoise-addons/index.html).
+
+### A `Command` keeps its `Stdio`: the held vspipe pipe (task #157, 2026-12-02)
+
+Task #148 named the encoder's `Command` (`let mut ffmpeg_command`) so it could
+put the encoder in a process group of its own. A `std::process::Command` keeps
+the `Stdio` it was given until it is dropped, so for the rest of `execute` the
+worker held the read end of vspipe's stdout. An encoder that exits before
+vspipe has finished (its own error, `-shortest`, IVTC's early end) then no
+longer gives vspipe EPIPE: vspipe blocks in `fwrite` forever, never prints its
+final line, and `vspipe_exit::wait_after_final` waits forever. The 11-30
+nightly showed it on every heavy leg (macOS sample: vspipe in `outputFrame →
+fwrite`, the worker in `wait_after_final`, the encoder defunct;
+`integration_script_errors_test`'s bad encoder timed out at 30 s). The
+encoder's `Command` is now dropped straight after its spawn, and
+`the_encoder_command_is_dropped_after_its_spawn` holds it. **Any `Command`
+handed a pipe end must not outlive its spawn.**
+
+The same nightly found two more faults, both fixed in task #157: a trimmed
+encode with the source's subtitles on their own input (issue #266) stopped at
+the last cue, because `-shortest` ends the output with any stream (it now ends
+at the window's length, `-t`); and a cancelled encode's sound ran to the end of
+the source on Linux and Windows (task #148's signal races the picture input
+ending, and Windows' worker has no console for Ctrl+Break), so the partial is
+now cut at its picture's end by a stream-copy remux (`partial_output.rs`).
+

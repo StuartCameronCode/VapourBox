@@ -37,6 +37,7 @@ mod cpu;
 mod dependency_locator;
 mod dvd_reader;
 mod pipeline_executor;
+mod partial_output;
 mod vspipe_exit;
 mod vspipe_failure;
 mod pixel_format;
