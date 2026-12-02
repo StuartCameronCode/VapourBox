@@ -903,9 +903,12 @@ it). `pipeline_executor::subtitle_mapping` is the one decision: a second `-i`
 of the source with input 1's own seek, last of the inputs, added only when
 the probe finds a subtitle stream (a failed probe keeps Matroska's old
 `1:s?`). Never `-max_interleave_delta 0` instead: it buffers the sound until
-the next cue. Trimmed encodes were never affected (`-shortest`'s sync
-queue). `integration_subtitle_interleave_test.dart` (heavy) measures the
-file order (docs/reports/issue-266-subtitle-interleave).
+the next cue. A trimmed encode's interleave was never affected
+(`-shortest`'s sync queue), but that input ends with its last cue, and
+`-shortest` ended the whole output there: a trim with it stops at the
+window's length instead (`encode_end_args`' `-t`, task #157).
+`integration_subtitle_interleave_test.dart` (heavy) measures the file order
+and the trimmed output's length (docs/reports/issue-266-subtitle-interleave).
 
 **Nothing of unbounded length goes on a child process's command line.**
 Windows caps it at 32,767 characters and refuses to start the process (os
@@ -2196,9 +2199,17 @@ panel stays up (the cancelled file's path, **Show in Finder / Explorer**,
   Ctrl+Break to its own process group on Windows, `encoder_process_group`),
   kills the decoder and vspipe, and waits `PARTIAL_FINISH_GRACE` (10 s) for
   the trailer (an MP4's `moov`) before killing it. Never `terminate()` on a
-  cancel: a killed encoder leaves an MP4 that doesn't open. The sound must
-  stop too, which is why the encoder is signalled rather than left to run
-  out its picture input (an untrimmed encode has no `-shortest`).
+  cancel: a killed encoder leaves an MP4 that doesn't open.
+- **A partial whose sound outlasts its picture is cut at the picture's end
+  (task #157).** The signal races the picture input ending: with no picture
+  left to pace it, ffmpeg copies a passthrough sound to the end of the source
+  in milliseconds (Linux), and Windows' worker has no console, so Ctrl+Break
+  never arrives. So after the encoder finishes, `partial_output` measures
+  each stream's end and, past 0.5 s, stream-copies every stream to a
+  temporary file stopped at the picture's end (`-t`, `+faststart` where the
+  encode used it) and renames it over the output. Probe (3 s) and remux
+  (5 s) are bounded so the worker still exits inside the app's grace; a
+  failure is a warning and leaves the file as it was.
 - **The app cancels through `--cancel-file`** (`<config>.cancel`, created
   by `WorkerManager.cancel`) on every platform, then SIGTERMs the group on
   Unix; on Windows it forces the tree (`taskkill /T /F`) only after

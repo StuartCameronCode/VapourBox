@@ -67,6 +67,9 @@ pre { background: var(--code); padding: 8px 12px; overflow-x: auto; font-size: .
 <h3>A correction made during the work</h3>
 <p>The first version of the trimmed check expected the second cue at 30.0 s on the file's own timeline, and it read 30.968 s, on the old and the new worker alike. That isn't an error in either. A trimmed copy into MKV keeps the sound from the keyframe before the in-point, and the output stores the picture that much later (task #24, CLAUDE.md "Source Frame Size"). Here the picture starts at 0.968 s, so the check now measures the cue from the first picture.</p>
 
+<h3>Correction, 2026-12-02 (task #157): a trimmed encode lost everything after the last cue</h3>
+<p class="box">"Trimmed encodes were never affected" held for the interleave only. The subtitle input of its own ends with its last cue, and a trimmed encode ends with <code>-shortest</code>, which ends the <em>whole output</em> when any stream ends. Trimmed 125..999 (5 s to 40 s), the output stopped at about 31 s, when the last cue (35–36 s) had been read, instead of 35 s. On macOS and Linux vspipe then got EPIPE, the job succeeded, and the trimmed test passed on the truncated file, since it checked only the lead and the cue; on Windows vspipe's write failed (<code>errno 22</code>) and the job failed. A trim with the subtitle input now stops at the window's length (<code>encode_end_args</code>, <code>-t</code>), as Convert into AVI already did for its priming, and the test checks that all 875 pictures and 35 s of sound are stored. The numbers in the table above are unchanged: they measure the lead and the cue, which the length did not affect.</p>
+
 <h2>The change</h2>
 <pre>// before (one input, sound and subtitles)
 -ss T -i source.mkv ... -map 1:a? -map 1:s? -c:s copy

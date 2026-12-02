@@ -5,10 +5,13 @@
 // FFmpeg's scheduler waits for, so the source's sound ran ahead of the
 // picture vspipe was still making and the muxer flushed it out ahead. The
 // subtitles now come from an input of their own (pipeline_executor.rs,
-// `subtitle_mapping`). A trimmed encode was never affected (`-shortest`'s
-// sync queue holds the streams together); it stays here to check that the
-// subtitle input is seeked as the sound's. See
-// docs/reports/issue-266-subtitle-interleave.
+// `subtitle_mapping`). A trimmed encode's interleave was never affected
+// (`-shortest`'s sync queue holds the streams together). But that input ends
+// with its last cue, and `-shortest` ended the whole trimmed output there
+// (task #157: this test passed on a file cut at ~31 s of 35), so a trim with
+// that input stops at the window's length (`-t`), and the trimmed test
+// checks the subtitle input is seeked as the sound's and the output's
+// length. See docs/reports/issue-266-subtitle-interleave.
 @Tags(['heavy'])
 @Timeout(Duration(minutes: 10))
 library;
@@ -71,6 +74,29 @@ Future<List<double>> _cues(String path) async {
   ];
 }
 
+/// The number of stored video packets.
+Future<int> _videoPackets(String path) async {
+  final j = await WorkerHarness.ffprobeJson([
+    '-v', 'error', '-select_streams', 'v:0', '-count_packets',
+    '-show_entries', 'stream=nb_read_packets', '-of', 'json', path,
+  ]);
+  return int.parse('${(j['streams'] as List).first['nb_read_packets']}');
+}
+
+/// Where a stream's last packet ends, in seconds.
+Future<double> _streamEnd(String path, String stream) async {
+  final j = await WorkerHarness.ffprobeJson([
+    '-v', 'error', '-select_streams', stream,
+    '-show_entries', 'packet=pts_time,duration_time', '-of', 'json', path,
+  ]);
+  var end = 0.0;
+  for (final pk in j['packets'] as List) {
+    final t = double.parse('${pk['pts_time']}') + double.parse('${pk['duration_time'] ?? 0}');
+    if (t > end) end = t;
+  }
+  return end;
+}
+
 void main() {
   setUpAll(() async {
     await WorkerHarness.ensureReady();
@@ -119,5 +145,9 @@ void main() {
     ]);
     final videoStart = double.parse('${(first['packets'] as List).first['pts_time']}');
     expect(cues.last - videoStart, closeTo(30.0, 0.02), reason: 'the 35 s cue, 5 s into the trim');
+    // The whole trim, not cut at the last cue's end (task #157).
+    expect(await _videoPackets(out), 875, reason: 'frames 125..999 all stored');
+    final soundEnd = await _streamEnd(out, 'a:0');
+    expect(soundEnd - videoStart, closeTo(35.0, 0.1), reason: 'the sound runs to the end of the trim');
   });
 }

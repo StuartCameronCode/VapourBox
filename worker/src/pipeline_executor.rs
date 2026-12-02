@@ -900,6 +900,12 @@ impl PipelineExecutor {
         let mut ffmpeg = ffmpeg_command
             .spawn()
             .with_context(|| format!("Failed to start ffmpeg: {:?}", ffmpeg_path))?;
+        // A `Command` keeps the `Stdio` it was given until it is dropped, so
+        // this one holds the read end of vspipe's stdout. Kept to the end of
+        // the job, an encoder that exits before vspipe has finished (its own
+        // error, `-shortest`, IVTC's early end) leaves vspipe blocked in
+        // `fwrite` instead of getting EPIPE, and the job hangs (task #157).
+        drop(ffmpeg_command);
 
         let ffmpeg_stderr = ffmpeg.stderr.take().context("Failed to get ffmpeg stderr")?;
 
@@ -1018,7 +1024,7 @@ impl PipelineExecutor {
             if on_cancel() {
                 // Let the encoder finish what it has, so the partial output
                 // plays (task #148), rather than killing it mid-write.
-                self.finish_partial(&job.output_path);
+                self.finish_partial(job);
                 let _ = fs::remove_file(&progress_file);
                 bail!("Job cancelled");
             }
@@ -1659,8 +1665,9 @@ impl PipelineExecutor {
         args.extend(priming);
 
         // When trimming, stop with the trimmed video: `-shortest`, or the
-        // window's length under an encoder priming (see `encode_end_args`).
-        args.extend(encode_end_args(job, self.encoder_priming.as_ref()));
+        // window's length under an encoder priming or with the subtitles'
+        // own input (see `encode_end_args`).
+        args.extend(encode_end_args(job, self.encoder_priming.as_ref(), subtitles.own_input));
 
         // Embed VapourBox version in output metadata, preserving any existing
         // comment: the global tags come from input 2, the metadata file.
@@ -2330,7 +2337,11 @@ impl PipelineExecutor {
     /// (task #148): end the decoder and vspipe, so the encoder reads the end
     /// of its input and writes its trailer (an MP4's `moov`, MKV's cues),
     /// then wait up to [`PARTIAL_FINISH_GRACE`] for it before killing it.
-    fn finish_partial(&mut self, output_path: &str) {
+    /// A partial whose sound runs past its picture is then cut at the
+    /// picture's end (`partial_output`, task #157): the signal races the
+    /// picture input ending, and Windows has no console for Ctrl+Break.
+    fn finish_partial(&mut self, job: &VideoJob) {
+        let output_path = job.output_path.as_str();
         self.reporter.send_log(
             LogLevel::Info,
             "Cancelled: finishing the partial output...",
@@ -2369,10 +2380,41 @@ impl PipelineExecutor {
             );
         }
         if Path::new(output_path).is_file() {
+            self.trim_partial_sound(job);
             self.reporter.send_log(
                 LogLevel::Info,
                 &format!("Partial output kept: {}", output_path),
             );
+        }
+    }
+
+    /// Cut a cancelled partial's sound at its picture's end when it runs on
+    /// past it (task #157). A failure is a warning; the file stays as it is.
+    fn trim_partial_sound(&self, job: &VideoJob) {
+        let (Ok(ffprobe), Ok(ffmpeg)) = (self.deps.ffprobe_path(), self.deps.ffmpeg_path()) else {
+            return;
+        };
+        let settings = &job.encoding_settings;
+        let faststart = settings.container.is_iso_media() && uses_faststart(settings.codec);
+        let outcome = crate::partial_output::trim_sound_to_picture(
+            &ffprobe,
+            &ffmpeg,
+            &self.deps.build_environment(),
+            Path::new(&job.output_path),
+            faststart,
+        );
+        match outcome {
+            crate::partial_output::TrimOutcome::NotNeeded => {}
+            crate::partial_output::TrimOutcome::Trimmed { picture, sound } => self.reporter.send_log(
+                LogLevel::Info,
+                &format!(
+                    "Trimmed the partial output's sound to its picture ({picture:.2} s; it ran to {sound:.2} s)."
+                ),
+            ),
+            crate::partial_output::TrimOutcome::Failed(why) => self.reporter.send_log(
+                LogLevel::Warning,
+                &format!("Could not trim the partial output's sound to its picture ({why}); it may run on past the picture."),
+            ),
         }
     }
 
@@ -2420,8 +2462,9 @@ fn encoder_process_group(command: &mut Command) {
 /// Ask ffmpeg to stop and write its trailer, as Ctrl+C at a terminal does:
 /// SIGINT on Unix, Ctrl+Break to its own process group on Windows (which
 /// works only when the worker has a console; otherwise the encoder still
-/// finishes when its picture input ends, as long as it has no sound left
-/// to copy). Best effort: [`wait_or_kill`] bounds the wait either way.
+/// finishes when its picture input ends, after copying the rest of its
+/// sound, which `partial_output` then cuts at the picture's end, task #157).
+/// Best effort: [`wait_or_kill`] bounds the wait either way.
 fn ask_encoder_to_finish(child: &Child) {
     #[cfg(unix)]
     {
@@ -2503,20 +2546,31 @@ pub fn source_audio_input_seek(job: &VideoJob, priming: Option<&EncoderPriming>)
 }
 
 /// How a trimmed encode stops with its picture: `-shortest`, so ffmpeg does
-/// not read the rest of the source's sound. Under an encoder priming
-/// ([`EncoderPriming`], Convert into AVI) every sound input is read late by
-/// the priming P, so a sound that ends with the window (the restored track,
-/// always exactly the window long; a source whose sound ends at the out
-/// point) ends P before the picture on ffmpeg's timeline, and `-shortest`
-/// dropped the last picture: 49 stored for 50 (task #58). There the output
-/// stops at the window's length instead (`-t`, rounded up like a seek), which
-/// keeps every picture and ends the sound with the picture. Untrimmed: none.
-pub fn encode_end_args(job: &VideoJob, priming: Option<&EncoderPriming>) -> Vec<String> {
+/// not read the rest of the source's sound. Two cases stop at the window's
+/// length instead (`-t`, rounded up like a seek), which keeps every picture
+/// and ends the sound with the picture:
+///
+/// - **An encoder priming** ([`EncoderPriming`], Convert into AVI): every
+///   sound input is read late by the priming P, so a sound that ends with the
+///   window (the restored track, always exactly the window long; a source
+///   whose sound ends at the out point) ends P before the picture on ffmpeg's
+///   timeline, and `-shortest` dropped the last picture: 49 stored for 50
+///   (task #58).
+/// - **The source's subtitles from an input of their own**
+///   (`subtitle_input`, [`SubtitleMapping::own_input`], issue #266): that
+///   input ends with its last cue, and `-shortest` ended the whole output
+///   there, so a trim lost everything after the last subtitle (task #157).
+///
+/// Without a frame count the window is unknown and it stays `-shortest`.
+/// Untrimmed: none.
+pub fn encode_end_args(job: &VideoJob, priming: Option<&EncoderPriming>, subtitle_input: bool) -> Vec<String> {
     let is_trimmed = job.start_frame.is_some() || job.end_frame.is_some();
     if !is_trimmed {
         return Vec::new();
     }
-    let window = priming.and_then(|_| audio_restoration::OutputWindow::for_job(job).duration);
+    let window = (priming.is_some() || subtitle_input)
+        .then(|| audio_restoration::OutputWindow::for_job(job).duration)
+        .flatten();
     match window {
         Some(d) => vec!["-t".to_string(), crate::source_decode::seek_arg(d)],
         None => vec!["-shortest".to_string()],
@@ -3290,11 +3344,11 @@ mod tests {
     fn a_primed_trim_stops_at_the_window_not_the_shortest_stream() {
         let mut job = convert_avi_job();
         job.total_frames = Some(50);
-        assert!(encode_end_args(&job, Some(&AAC_PRIMING)).is_empty(), "untrimmed: no end option");
+        assert!(encode_end_args(&job, Some(&AAC_PRIMING), false).is_empty(), "untrimmed: no end option");
         job.start_frame = Some(2);
         job.end_frame = Some(51);
-        assert_eq!(encode_end_args(&job, Some(&AAC_PRIMING)), vec!["-t", "2.000000"]);
-        assert_eq!(encode_end_args(&job, None), vec!["-shortest"]);
+        assert_eq!(encode_end_args(&job, Some(&AAC_PRIMING), false), vec!["-t", "2.000000"]);
+        assert_eq!(encode_end_args(&job, None, false), vec!["-shortest"]);
         let joined = build_ffmpeg_args_with_priming(&job, Some(AAC_PRIMING)).join(" ");
         assert!(joined.contains("-avoid_negative_ts disabled -t 2.000000 -y /tmp/out.avi"), "{joined}");
         assert!(!joined.contains("-shortest"), "{joined}");
@@ -3302,7 +3356,47 @@ mod tests {
         assert!(plain.contains("-shortest -y /tmp/out.avi") && !plain.contains(" -t "), "{plain}");
         // Without a frame count the window is unknown: -shortest as before.
         job.total_frames = None;
-        assert_eq!(encode_end_args(&job, Some(&AAC_PRIMING)), vec!["-shortest"]);
+        assert_eq!(encode_end_args(&job, Some(&AAC_PRIMING), false), vec!["-shortest"]);
+    }
+
+    /// Task #157: the source's subtitles from an input of their own end with
+    /// their last cue, and `-shortest` ended a trimmed encode there. With that
+    /// input a trim stops at the window's length; without it, as before.
+    #[test]
+    fn a_trim_with_its_own_subtitle_input_stops_at_the_window() {
+        let mut job = avi_trim_job(ContainerFormat::Mkv);
+        job.input_frame_rate = Some(25.0);
+        job.start_frame = None;
+        job.end_frame = None;
+        job.total_frames = Some(1000);
+        assert!(encode_end_args(&job, None, true).is_empty(), "untrimmed: no end option");
+        job.start_frame = Some(125);
+        job.end_frame = Some(999);
+        job.total_frames = Some(875);
+        assert_eq!(encode_end_args(&job, None, true), vec!["-t", "35.000000"]);
+        assert_eq!(encode_end_args(&job, None, false), vec!["-shortest"], "no subtitle input: unchanged");
+        // Without a frame count the window is unknown: -shortest as before.
+        job.total_frames = None;
+        assert_eq!(encode_end_args(&job, None, true), vec!["-shortest"]);
+    }
+
+    /// Task #157: the encoder's `Command` holds the `Stdio` it was given, here
+    /// vspipe's stdout. Kept alive through the job, an encoder that exits
+    /// before vspipe has finished (its own error, `-shortest`, IVTC's early
+    /// end) leaves vspipe blocked writing to a pipe nobody reads, and the job
+    /// hangs. It must be dropped straight after the spawn.
+    #[test]
+    fn the_encoder_command_is_dropped_after_its_spawn() {
+        let src = include_str!("pipeline_executor.rs").replace("\r\n", "\n");
+        let spawn = src.find("let mut ffmpeg = ffmpeg_command\n            .spawn()").expect("encoder spawn");
+        let drop_at = src.find("drop(ffmpeg_command);").expect("the encoder command is dropped");
+        let stderr = src.find("let ffmpeg_stderr = ffmpeg.stderr.take()").expect("stderr");
+        assert!(spawn < drop_at && drop_at < stderr, "dropped right after the spawn");
+        // No other named Command is handed vspipe's stdout.
+        let needle = format!(".stdin({})", "vspipe_stdout");
+        assert_eq!(src.matches(needle.as_str()).count(), 2, "encode and preview");
+        let preview = src.find("let mut ffmpeg_enc = Command::new(&ffmpeg_path)").expect("preview encoder");
+        assert!(src[preview..preview + 600].contains(".spawn()"), "the preview's Command is a temporary");
     }
 
     /// The real builder ends the encode through `encode_end_args`.
@@ -3312,7 +3406,7 @@ mod tests {
         let start = src.find("fn build_ffmpeg_args(\n").expect("real builder");
         let body = &src[start..];
         let body = &body[..body.find("\n    }\n").expect("end of builder")];
-        assert!(body.contains("args.extend(encode_end_args(job, self.encoder_priming.as_ref()));"));
+        assert!(body.contains("args.extend(encode_end_args(job, self.encoder_priming.as_ref(), subtitles.own_input));"));
         assert!(!body.contains("\"-shortest\""), "-shortest only through encode_end_args");
     }
 
@@ -3737,7 +3831,9 @@ mod tests {
         // The encoder's priming keeps every stream's timestamps (mirrors
         // build_ffmpeg_args; its IVTC `make_zero` is not mirrored here).
         args.extend(encoder_priming_output_args(priming.as_ref()));
-        args.extend(encode_end_args(job, priming.as_ref()));
+        // No subtitle input is mirrored here, so `false` (the subtitle case is
+        // tested on `encode_end_args` itself).
+        args.extend(encode_end_args(job, priming.as_ref(), false));
 
         // Custom arguments
         if !settings.custom_ffmpeg_args.is_empty() {
