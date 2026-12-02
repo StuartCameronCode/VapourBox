@@ -1,0 +1,218 @@
+{
+ "clean_real": [
+  {
+   "cathar inpaint_auto 50 ms": 0,
+   "gated": 0,
+   "samples": 10091424,
+   "source": "small_clip.mp4 (AAC)"
+  },
+  {
+   "cathar inpaint_auto 50 ms": 0,
+   "gated": 0,
+   "samples": 592128,
+   "source": "pal-dvbt-fieldcoded-25i.ts (MP2)"
+  },
+  {
+   "cathar inpaint_auto 50 ms": 66,
+   "gated": 0,
+   "samples": 1344000,
+   "source": "speech as 16-bit PCM"
+  }
+ ],
+ "dropouts": [
+  {
+   "cathar inpaint_auto 50 ms": {
+    "changed_samples": 28038,
+    "dsdr": 0.17,
+    "filled": null,
+    "gap_sdr": -13.02
+   },
+   "defect": "zeroed",
+   "gated": {
+    "changed_samples": 24020,
+    "dsdr": 0.17,
+    "filled": 20,
+    "gap_sdr": -13.02
+   },
+   "programme": "speech"
+  },
+  {
+   "cathar inpaint_auto 50 ms": {
+    "changed_samples": 0,
+    "dsdr": 0.0,
+    "filled": null,
+    "gap_sdr": 152.39
+   },
+   "defect": "20 dB down",
+   "gated": {
+    "changed_samples": 0,
+    "dsdr": 0.0,
+    "filled": 0,
+    "gap_sdr": 152.39
+   },
+   "programme": "speech"
+  },
+  {
+   "cathar inpaint_auto 50 ms": {
+    "changed_samples": 0,
+    "dsdr": 0.0,
+    "filled": null,
+    "gap_sdr": null
+   },
+   "defect": "clean",
+   "gated": {
+    "changed_samples": 0,
+    "dsdr": 0.0,
+    "filled": 0,
+    "gap_sdr": null
+   },
+   "programme": "speech"
+  },
+  {
+   "cathar inpaint_auto 50 ms": {
+    "changed_samples": 28038,
+    "dsdr": 3.82,
+    "filled": null,
+    "gap_sdr": 1.78
+   },
+   "defect": "zeroed",
+   "gated": {
+    "changed_samples": 28038,
+    "dsdr": 3.82,
+    "filled": 24,
+    "gap_sdr": 1.78
+   },
+   "programme": "music"
+  },
+  {
+   "cathar inpaint_auto 50 ms": {
+    "changed_samples": 0,
+    "dsdr": 0.0,
+    "filled": null,
+    "gap_sdr": 152.14
+   },
+   "defect": "20 dB down",
+   "gated": {
+    "changed_samples": 0,
+    "dsdr": 0.0,
+    "filled": 0,
+    "gap_sdr": 152.14
+   },
+   "programme": "music"
+  },
+  {
+   "cathar inpaint_auto 50 ms": {
+    "changed_samples": 0,
+    "dsdr": 0.0,
+    "filled": null,
+    "gap_sdr": null
+   },
+   "defect": "clean",
+   "gated": {
+    "changed_samples": 0,
+    "dsdr": 0.0,
+    "filled": 0,
+    "gap_sdr": null
+   },
+   "programme": "music"
+  },
+  {
+   "cathar inpaint_auto 50 ms": {
+    "changed_samples": 28038,
+    "dsdr": 11.67,
+    "filled": null,
+    "gap_sdr": 12.57
+   },
+   "defect": "zeroed",
+   "gated": {
+    "changed_samples": 28038,
+    "dsdr": 11.67,
+    "filled": 24,
+    "gap_sdr": 12.57
+   },
+   "programme": "tone"
+  },
+  {
+   "cathar inpaint_auto 50 ms": {
+    "changed_samples": 0,
+    "dsdr": 0.0,
+    "filled": null,
+    "gap_sdr": 152.51
+   },
+   "defect": "20 dB down",
+   "gated": {
+    "changed_samples": 0,
+    "dsdr": 0.0,
+    "filled": 0,
+    "gap_sdr": 152.51
+   },
+   "programme": "tone"
+  },
+  {
+   "cathar inpaint_auto 50 ms": {
+    "changed_samples": 0,
+    "dsdr": 0.0,
+    "filled": null,
+    "gap_sdr": null
+   },
+   "defect": "clean",
+   "gated": {
+    "changed_samples": 0,
+    "dsdr": 0.0,
+    "filled": 0,
+    "gap_sdr": null
+   },
+   "programme": "tone"
+  }
+ ],
+ "runs": [
+  [
+   72000,
+   1692
+  ],
+  [
+   96000,
+   1125
+  ],
+  [
+   108000,
+   240
+  ],
+  [
+   132000,
+   1310
+  ],
+  [
+   144000,
+   1677
+  ],
+  [
+   216000,
+   1449
+  ],
+  [
+   228000,
+   1346
+  ],
+  [
+   288000,
+   663
+  ],
+  [
+   444000,
+   1518
+  ],
+  [
+   564000,
+   1730
+  ],
+  [
+   600000,
+   984
+  ],
+  [
+   612000,
+   285
+  ]
+ ]
+}

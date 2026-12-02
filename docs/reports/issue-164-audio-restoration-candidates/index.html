@@ -52,6 +52,8 @@
 deep-filter 0.5.6 · Apple Silicon (M1 class) · synthetic defects on <code>small_clip.mp4</code> ·
 scripts in <code>scripts/</code> (<code>run.sh</code> reproduces every number, table and image)</p>
 
+<p class="limit"><b>Note added 2026-12-01:</b> the zero-run inpainting follow-up (§4.7, §7) was probed and <b>not adopted</b>: <a href="../issue-164-zero-run-inpaint/index.html">Issue #164: filling digital dropouts</a>.</p>
+
 <div class="card">
 <p><b>Question.</b> <a href="https://github.com/StuartCameronCode/VapourBox/issues/164">Issue #164</a>
 suggests three projects (Cathar, AI Hybrid VHS Audio Restorer, Python Audio Restoration Suite) and two
@@ -260,6 +262,7 @@ the filter.</li>
 </ul>
 
 <h3>4.7 Dropouts: inpaint_auto passes, narrowly</h3>
+<p class="limit"><b>Note added 2026-12-01 (task 152):</b> the follow-up probe did not adopt this step. Damaged DV gives exactly the runs it fills, but digital silence after a short fade is filled too, and <code>inpaint_auto</code> itself rewrites clean 16-bit sound. See <a href="../issue-164-zero-run-inpaint/index.html">Issue #164: filling digital dropouts</a>.</p>
 <!--T:dropouts--><div class=tablewrap><table><caption>Dropouts: 12 runs of 5–40 ms, zeroed (a capture glitch) or 20 dB down (a tape dropout). SI-SDR inside the gaps (zeroed input: −∞).</caption><tr><th>Candidate</th><th>ΔSDR speech, zeroed</th><th>ΔSDR music, zeroed</th><th>ΔSDR tone, zeroed</th><th>in gaps speech, zeroed</th><th>in gaps music, zeroed</th><th>ΔSDR speech, 20 dB down</th></tr><tr><td>no repair (worker)</td><td>+0.0</td><td>+0.0</td><td>+0.0</td><td>−∞</td><td>−∞</td><td>+0.0</td></tr><tr><td>cathar inpaint_auto 50 ms</td><td>+0.5</td><td>+3.1</td><td>+11.8</td><td>−9.4</td><td>0.3</td><td>+0.0</td></tr></table></div><!--/T:dropouts-->
 <figure><a href="img/4-inpaint-dropout.png"><img src="img/4-inpaint-dropout.png" width="100%" alt="A filled 40 ms gap"></a>
 <figcaption>Figure 4. A 40 ms zeroed gap in speech. The AR fill continues the waveform for a few ms at each

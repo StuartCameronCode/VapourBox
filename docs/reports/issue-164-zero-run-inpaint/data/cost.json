@@ -1,0 +1,142 @@
+{
+ "exact": [
+  {
+   "byte_identical": true,
+   "chunk": 1000,
+   "gaps": 12,
+   "minutes": 1,
+   "peak_buf_samples": 18792,
+   "secs": 0.7728
+  },
+  {
+   "byte_identical": true,
+   "chunk": 48000,
+   "gaps": 12,
+   "minutes": 1,
+   "peak_buf_samples": 60992,
+   "secs": 0.7732
+  },
+  {
+   "byte_identical": true,
+   "chunk": 1048576,
+   "gaps": 12,
+   "minutes": 1,
+   "peak_buf_samples": 1056768,
+   "secs": 0.7764
+  },
+  {
+   "byte_identical": true,
+   "chunk": 1000,
+   "gaps": 100,
+   "minutes": 1,
+   "peak_buf_samples": 18912,
+   "secs": 5.5422
+  },
+  {
+   "byte_identical": true,
+   "chunk": 48000,
+   "gaps": 100,
+   "minutes": 1,
+   "peak_buf_samples": 62912,
+   "secs": 6.195
+  },
+  {
+   "byte_identical": true,
+   "chunk": 1048576,
+   "gaps": 100,
+   "minutes": 1,
+   "peak_buf_samples": 1056768,
+   "secs": 6.3675
+  },
+  {
+   "byte_identical": true,
+   "chunk": 1000,
+   "gaps": 12,
+   "minutes": 10,
+   "peak_buf_samples": 16392,
+   "secs": 0.5522
+  },
+  {
+   "byte_identical": true,
+   "chunk": 48000,
+   "gaps": 12,
+   "minutes": 10,
+   "peak_buf_samples": 63392,
+   "secs": 0.5647
+  },
+  {
+   "byte_identical": true,
+   "chunk": 1048576,
+   "gaps": 12,
+   "minutes": 10,
+   "peak_buf_samples": 1056768,
+   "secs": 0.5535
+  },
+  {
+   "byte_identical": true,
+   "chunk": 1000,
+   "gaps": 100,
+   "minutes": 10,
+   "peak_buf_samples": 18952,
+   "secs": 5.6965
+  },
+  {
+   "byte_identical": true,
+   "chunk": 48000,
+   "gaps": 100,
+   "minutes": 10,
+   "peak_buf_samples": 62672,
+   "secs": 6.0848
+  },
+  {
+   "byte_identical": true,
+   "chunk": 1048576,
+   "gaps": 100,
+   "minutes": 10,
+   "peak_buf_samples": 1056768,
+   "secs": 5.8951
+  }
+ ],
+ "speed": [
+  {
+   "cathar inpaint_auto (s)": 0.7962,
+   "gaps": 12,
+   "gated streamed 1 s chunks (s)": 0.7732,
+   "gated whole (s)": 0.7906,
+   "minutes": 1,
+   "streamed peak buffer (samples/channel)": 60992,
+   "x realtime, inpaint_auto": 75,
+   "x realtime, streamed": 78
+  },
+  {
+   "cathar inpaint_auto (s)": 5.783,
+   "gaps": 100,
+   "gated streamed 1 s chunks (s)": 6.195,
+   "gated whole (s)": 5.4337,
+   "minutes": 1,
+   "streamed peak buffer (samples/channel)": 62912,
+   "x realtime, inpaint_auto": 10,
+   "x realtime, streamed": 10
+  },
+  {
+   "cathar inpaint_auto (s)": 0.8516,
+   "gaps": 12,
+   "gated streamed 1 s chunks (s)": 0.5647,
+   "gated whole (s)": 0.6863,
+   "minutes": 10,
+   "streamed peak buffer (samples/channel)": 63392,
+   "x realtime, inpaint_auto": 705,
+   "x realtime, streamed": 1063
+  },
+  {
+   "cathar inpaint_auto (s)": 6.6547,
+   "gaps": 100,
+   "gated streamed 1 s chunks (s)": 6.0848,
+   "gated whole (s)": 6.6696,
+   "minutes": 10,
+   "streamed peak buffer (samples/channel)": 62672,
+   "x realtime, inpaint_auto": 90,
+   "x realtime, streamed": 99
+  }
+ ]
+}

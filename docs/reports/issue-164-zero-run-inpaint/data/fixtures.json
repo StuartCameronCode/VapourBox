@@ -1,0 +1,241 @@
+[
+ {
+  "codec": "flac",
+  "file": "avi_aac_overshoot.mkv",
+  "longest": 0,
+  "ones": 1867,
+  "runs_ge_2": 0,
+  "seconds": 8.0,
+  "verdicts": {}
+ },
+ {
+  "codec": "pcm_s16le",
+  "file": "avi_h264_bframes.avi",
+  "longest": 0,
+  "ones": 241,
+  "runs_ge_2": 0,
+  "seconds": 2.0,
+  "verdicts": {}
+ },
+ {
+  "codec": "mp3",
+  "file": "conf_delayed.avi",
+  "longest": 0,
+  "ones": 2,
+  "runs_ge_2": 0,
+  "seconds": 4.03,
+  "verdicts": {}
+ },
+ {
+  "codec": "mp2",
+  "file": "conf_late_video.ts",
+  "longest": 0,
+  "ones": 2,
+  "runs_ge_2": 0,
+  "seconds": 5.02,
+  "verdicts": {}
+ },
+ {
+  "codec": "aac",
+  "file": "conf_plain.mp4",
+  "longest": 0,
+  "ones": 0,
+  "runs_ge_2": 0,
+  "seconds": 4.0,
+  "verdicts": {}
+ },
+ {
+  "codec": "mp2",
+  "file": "conf_reset.mpg",
+  "longest": 0,
+  "ones": 2,
+  "runs_ge_2": 0,
+  "seconds": 4.01,
+  "verdicts": {}
+ },
+ {
+  "codec": "mp2",
+  "file": "conf_reset_offgrid.mpg",
+  "longest": 0,
+  "ones": 2,
+  "runs_ge_2": 0,
+  "seconds": 4.03,
+  "verdicts": {}
+ },
+ {
+  "codec": "mp2",
+  "file": "dvd_titles/VIDEO_TS/VTS_01_1.VOB",
+  "longest": 0,
+  "ones": 2,
+  "runs_ge_2": 0,
+  "seconds": 9.05,
+  "verdicts": {}
+ },
+ {
+  "codec": "pcm_s16le",
+  "file": "interlaced_test.avi",
+  "longest": 0,
+  "ones": 60,
+  "runs_ge_2": 0,
+  "seconds": 3.13,
+  "verdicts": {}
+ },
+ {
+  "codec": "flac",
+  "file": "late_video.mkv",
+  "longest": 0,
+  "ones": 2000,
+  "runs_ge_2": 0,
+  "seconds": 5.0,
+  "verdicts": {}
+ },
+ {
+  "codec": "aac",
+  "file": "late_video.mp4",
+  "longest": 0,
+  "ones": 0,
+  "runs_ge_2": 0,
+  "seconds": 5.0,
+  "verdicts": {}
+ },
+ {
+  "codec": "mp2",
+  "file": "late_video_gop.ts",
+  "longest": 0,
+  "ones": 2,
+  "runs_ge_2": 0,
+  "seconds": 5.02,
+  "verdicts": {}
+ },
+ {
+  "codec": "mp2",
+  "file": "late_video_intra.ts",
+  "longest": 0,
+  "ones": 2,
+  "runs_ge_2": 0,
+  "seconds": 5.02,
+  "verdicts": {}
+ },
+ {
+  "codec": "mp2",
+  "file": "pal-dvbt-fieldcoded-25i.ts",
+  "longest": 0,
+  "ones": 4,
+  "runs_ge_2": 0,
+  "seconds": 6.17,
+  "verdicts": {}
+ },
+ {
+  "codec": "pcm_s24le",
+  "file": "pal-sd-25.mov",
+  "longest": 240000,
+  "ones": 0,
+  "runs_ge_2": 2,
+  "seconds": 5.0,
+  "verdicts": {
+   "edge": 2
+  }
+ },
+ {
+  "codec": "aac",
+  "file": "primed_aac.mkv",
+  "longest": 0,
+  "ones": 0,
+  "runs_ge_2": 0,
+  "seconds": 4.01,
+  "verdicts": {}
+ },
+ {
+  "codec": "mp3",
+  "file": "primed_mp3.mp4",
+  "longest": 0,
+  "ones": 0,
+  "runs_ge_2": 0,
+  "seconds": 4.0,
+  "verdicts": {}
+ },
+ {
+  "codec": "pcm_s24le",
+  "file": "reserved_colour_tags.mov",
+  "longest": 23552,
+  "ones": 0,
+  "runs_ge_2": 2,
+  "seconds": 0.49,
+  "verdicts": {
+   "edge": 2
+  }
+ },
+ {
+  "codec": "mp2",
+  "file": "seek_dvd_pal.mpg",
+  "longest": 97,
+  "ones": 1,
+  "runs_ge_2": 1,
+  "seconds": 6.0,
+  "verdicts": {
+   "edge": 1
+  }
+ },
+ {
+  "codec": "mp2",
+  "file": "seek_gop_late_video.ts",
+  "longest": 161,
+  "ones": 1,
+  "runs_ge_2": 1,
+  "seconds": 7.01,
+  "verdicts": {
+   "edge": 1
+  }
+ },
+ {
+  "codec": "mp2",
+  "file": "seek_reset_dvd_pal.mpg",
+  "longest": 336993,
+  "ones": 1,
+  "runs_ge_2": 2,
+  "seconds": 12.0,
+  "verdicts": {
+   "edge": 2
+  }
+ },
+ {
+  "codec": "mp2",
+  "file": "seek_reset_h264.ts",
+  "longest": 337025,
+  "ones": 1,
+  "runs_ge_2": 2,
+  "seconds": 12.0,
+  "verdicts": {
+   "edge": 2
+  }
+ },
+ {
+  "codec": "aac",
+  "file": "seek_timebase_2997.mov",
+  "longest": 0,
+  "ones": 0,
+  "runs_ge_2": 0,
+  "seconds": 3.0,
+  "verdicts": {}
+ },
+ {
+  "codec": "aac",
+  "file": "small_clip.mp4",
+  "longest": 201,
+  "ones": 0,
+  "runs_ge_2": 2,
+  "seconds": 105.12,
+  "verdicts": {
+   "edge": 2
+  }
+ },
+ {
+  "codec": "aac",
+  "file": "sparse_subs.mkv",
+  "longest": 0,
+  "ones": 0,
+  "runs_ge_2": 0,
+  "seconds": 40.0,
+  "verdicts": {}
+ }
+]
