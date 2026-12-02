@@ -109,6 +109,12 @@ class AudioRestorationParameters {
 
   final ChannelFix channelFix;
 
+  /// Move the right channel into step with the left when the two carry one
+  /// mono recording slightly apart (twin of the worker's `stereo_align`,
+  /// task #151). Opt-in only: never suggested, never in a preset.
+  @JsonKey(defaultValue: false)
+  final bool stereoAlign;
+
   /// Positive delays the sound, negative advances it (milliseconds).
   final int offsetMs;
 
@@ -165,6 +171,7 @@ class AudioRestorationParameters {
     this.enabled = false,
     this.streamIndex = 0,
     this.channelFix = ChannelFix.off,
+    this.stereoAlign = false,
     this.offsetMs = 0,
     this.startWithPicture = false,
     this.driftCorrection = false,
@@ -191,6 +198,7 @@ class AudioRestorationParameters {
     bool? enabled,
     int? streamIndex,
     ChannelFix? channelFix,
+    bool? stereoAlign,
     int? offsetMs,
     bool? startWithPicture,
     bool? driftCorrection,
@@ -216,6 +224,7 @@ class AudioRestorationParameters {
       enabled: enabled ?? this.enabled,
       streamIndex: streamIndex ?? this.streamIndex,
       channelFix: channelFix ?? this.channelFix,
+      stereoAlign: stereoAlign ?? this.stereoAlign,
       offsetMs: offsetMs ?? this.offsetMs,
       startWithPicture: startWithPicture ?? this.startWithPicture,
       driftCorrection: driftCorrection ?? this.driftCorrection,
@@ -244,6 +253,7 @@ class AudioRestorationParameters {
   bool get hasEffect =>
       enabled &&
       (channelFix != ChannelFix.off ||
+          stereoAlign ||
           offsetMs != 0 ||
           startWithPicture ||
           driftCorrection ||
@@ -258,6 +268,7 @@ class AudioRestorationParameters {
 
   /// The steps switched on, in the order they run, for the pass row.
   List<String> get activeSteps => [
+        if (stereoAlign) 'Align channels',
         if (channelFix != ChannelFix.off) 'Channels',
         if (declip) 'Declip',
         if (declick) 'Declick',

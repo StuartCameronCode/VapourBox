@@ -167,6 +167,7 @@ VapourBox/
 | `worker/src/native_res.rs` | `--detect-native`: the resolution and kernel a source was upscaled from, for the Descale pass (see "Descale") |
 | `worker/src/crop_detect.rs` | `--detect-crop`: black borders, blanking, letterbox bars and the head-switching band, for Crop & Resize's Detect (see "Crop Detection"); also the detectors' shared sampling and decode (`decode_samples`) |
 | `worker/src/noise_halo.rs` | `--detect-noise-halo`: a source's noise sigma and halo score, for the pass list's suggestions (see "Noise and Halo Scores") |
+| `worker/src/stereo_align.rs` | Stereo alignment: the coherence-weighted GCC lag per block (`Gcc`, cathar's GCC-PHAT ported), the verdict (`skew_decision`) and the streamed windowed-sinc delay (`FractionalDelay`, `align_blocks`) (see "Audio Restoration") |
 | `worker/src/hum_tracking.rs` | Tracking hum removal: cathar's adaptive de-hum, decided over the whole track (`HumAnalyser`) and cancelled in blocks (`cancel_blocks`) (see "Audio Restoration") |
 | `worker/src/audio_restoration.rs` | Audio restoration: probes, the one `AudioPlan` (every `-af` filter, in order), the render before the encode, and the encoder's audio map/codec args, including the NUT sound copy, the AVI copy cut (`SoundCut`, trimmed or a primed head: `sound_cut_applies`) and the encoder priming for Convert into AVI (`EncoderPriming`) (see "Audio Restoration", "Source Frame Size") |
 | `Tests/TestResources/output_capabilities.json` | What each container holds and how it times it: video codec verdicts, Convert and copied audio codecs, the container traits; compiled into the worker (`worker/src/models/output_capabilities.rs`) and generated into the app (`app/lib/models/output_capabilities_table.dart`) (see "Output capabilities: one table") |
@@ -3082,12 +3083,12 @@ Rules, from docs/reports/2026-11-audio-restoration:
   `aresample=first_pts=0` (a stream that starts after the video keeps its gap —
   a WAV has no timestamps) → [`atrim=start_sample` + `asetpts`: the read's
   head, only where a delayed AVI cannot seek its sound, `source_decode` rule
-  9] → `pan` → `adeclip` → `adeclick` → rumble `highpass`
+  9] → [stereo alignment stage] → `pan` → `adeclip` → `adeclick` → rumble `highpass`
   → hum (`bandreject` ×3, or the tracking stage) → `afftdn` + `atrim` of its
   delay → drift resample → lead `adelay` → [DeepFilterNet] → `loudnorm` +
   `aresample` → `alimiter` → `apad`+`atrim` to the picture's length. Each
   ffmpeg run gets one `-af`
-  (`every_combination_keeps_the_order_and_one_af_per_run`, 1024 × 5 cases).
+  (`every_combination_keeps_the_order_and_one_af_per_run`, 2048 × 5 cases).
 - **Tracking hum removal (`humMethod: tracking`, task #150) is a stage in
   place of the notches, never a reorder.** It is cathar 0.8.0's adaptive
   de-hum ported into `worker/src/hum_tracking.rs`: up to 8 harmonics of 50 or
@@ -3122,6 +3123,49 @@ Rules, from docs/reports/2026-11-audio-restoration:
     programme; a stated frequency skips that gate (the panel says so). Keep
     the gate as cathar has it: it is what leaves clean sound untouched
     (docs/reports/task-150-adaptive-hum).
+- **Stereo alignment (`stereoAlign`, task #151) moves the right channel
+  into step with the left, once per file, before the channel fix.** For a
+  mono recording carried on two channels a fraction of a millisecond apart
+  (VHS linear audio, a mono transfer to stereo), whose mix comb-filters the
+  top octave. `worker/src/stereo_align.rs`. Its rules:
+  - **Measured by blocks, trusted by agreement.** Two minutes from the
+    window's middle, at the source rate, before any filter
+    (`AudioRestorer::measure_skew`), cut into 2^16-frame blocks; each gets
+    a generalised cross-correlation lag (`Gcc`, cathar 0.8.0's GCC-PHAT
+    ported, bit for bit against cathar in the tests as `Weight::Phat`),
+    **weighted by coherence** (`Weight::Coherence`, γ²/(1−γ²) from 4096-
+    frame Welch frames), its peak refined on the band-limited correlation
+    (cathar's parabola reads 14.3 samples as 14.18). **Never plain PHAT**:
+    on tape sound (band-limited, hiss in each channel) its equal weights
+    gave the hiss-only bins the vote and the blocks stopped agreeing
+    (report, part E). `skew_decision` keeps blocks alike over ≥ 500 Hz
+    (`MIN_COHERENT_HZ`: rules out a lone tone, hiss alone, unrelated
+    channels) and applies their median only with ≥ 8 of them, ≥ 60% within
+    0.25 samples of it, inside the ±3 ms search and ≥ 0.05 samples;
+    otherwise it says why in the log. cathar reads only the first 2^17
+    samples it is given and reports no confidence, which is why the blocks
+    are ours.
+  - **Applied by our Kaiser-windowed sinc** (`FractionalDelay`, 128 taps,
+    β 9: flat to 0.0003 dB at 20 kHz at 44.1 and 48 kHz; a whole-sample lag
+    is a plain copy), streamed in blocks (`align_blocks`, the same output as
+    the whole buffer bit for bit). The left channel is copied unchanged.
+    **Never cathar's `shift_fractional` / `azimuth_correct*` / `align*`**:
+    linear interpolation, ~−4 dB at 20 kHz.
+  - **Before `pan`**, because `Mix` sums the channels, which is where a
+    skew does its damage. The first run splits after step 1/1a
+    (`StereoAlignPlan::split`): the head writes `prealign.f32`, the stage
+    pipes into the run after it (`after_align_args`), which writes the
+    first run's WAV, or `prehum.f32` when tracking hum removal is on too.
+    With the step off, or unable to act (not stereo, `LeftOnly` /
+    `RightOnly` / Automatic resolving to one, a skipped or failed
+    measurement), every argument is as without it, and a note says why.
+    `--audio-plan` prints `stereoAlign` and `afterAlign`.
+  - **Opt-in only: never suggested, never in a preset**
+    (`audio_restoration_test.dart`). Real stereo from spaced microphones
+    has a delay between its channels that belongs to the sound, and nothing
+    in the measurement can tell it from a skewed mono recording; an
+    independent pair is refused by the agreement test, a spaced pair is not
+    always (docs/reports/task-151-stereo-align).
 - **MP1/MP2 are read with the float decoder** (`render_decoder`:
   `mp2float`, task #58). FFmpeg's default for them is fixed-point, which
   rounds with an error carried from frame to frame, so a render that seeked

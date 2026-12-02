@@ -107,7 +107,11 @@ cathar (ported code) — MIT OR Apache-2.0 (used under MIT)
   as worker/src/hum_tracking.rs, restructured to decide over a whole
   soundtrack and cancel it in blocks, with the algorithm and its constants
   unchanged; the MIT notice is kept in that file's header. Used by Audio
-  Restoration's tracking hum removal.
+  Restoration's tracking hum removal. Its GCC-PHAT lag estimate
+  (estimate_lag_with_method with LagMethod::GccPhat, src/align.rs of cathar
+  0.8.0) is ported the same way into worker/src/stereo_align.rs, with the
+  same notice, and weighted by coherence there, for Audio Restoration's
+  stereo channel alignment.
 
 
 -------------------------------------------------------------------------------

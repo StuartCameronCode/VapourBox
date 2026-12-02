@@ -121,6 +121,60 @@ void main() {
     expect(plan['notes'], contains(contains('Hum removal (tracking)')));
   });
 
+  // Each plan measures the skew (two minutes' worth of GCC blocks) in the
+  // debug worker: ~1 s a plan on an M1, past the default 30 s for the eight
+  // plans below on the macOS x64 runner (PR #302's first CI run).
+  const stereoTimeout = Timeout(Duration(minutes: 3));
+
+  group('stereo alignment (task #151)', () {
+    late String skewed;
+    late String aligned;
+    late String realStereo;
+
+    setUpAll(() async {
+      skewed = await AudioFixtures.skewedStereo('plan_skew_14_3', lateSamples480k: 143);
+      aligned = await AudioFixtures.skewedStereo('plan_skew_0');
+      realStereo = await AudioFixtures.skewedStereo('plan_independent', independent: true);
+    });
+
+    test('a measured skew splits the first run before the channel fix', () async {
+      final plan = await AudioFixtures.plan(
+          AudioFixtures.job(skewed, {'stereoAlign': true, 'channelFix': 'mix', 'humRemoval': true, 'humMethod': 'tracking'}));
+      final align = plan['stereoAlign'] as Map<String, dynamic>;
+      expect((align['rightAdvanceSamples'] as num).toDouble(), closeTo(14.3, 0.2));
+      expect((align['ms'] as num).toDouble(), closeTo(0.298, 0.005));
+      final restore = (plan['restore'] as List).cast<String>();
+      expect(af(restore), 'aresample=first_pts=0');
+      expect(restore.join(' '), endsWith('-f f32le prealign.f32'));
+      // The run after the stage starts with the channel fix and hands on to
+      // the hum stage.
+      final after = (plan['afterAlign'] as List).cast<String>();
+      expect(after.join(' '), contains('-f f32le -ar 48000 -ch_layout stereo -i pipe:0'));
+      expect(af(after), startsWith('pan=stereo|c0=0.5*c0+0.5*c1'));
+      expect(after.join(' '), endsWith('-f f32le prehum.f32'));
+      expect(plan['afterHum'], isNotNull);
+      expect(plan['notes'], contains(contains('right channel is 0.298 ms')));
+    }, timeout: stereoTimeout);
+
+    test('no stage when it cannot or need not act', () async {
+      Future<void> expectSkipped(String source, Map<String, dynamic> audio, String note) async {
+        final plan = await AudioFixtures.plan(AudioFixtures.job(source, {'stereoAlign': true, 'limiter': true, ...audio}));
+        expect(plan['stereoAlign'], isNull, reason: note);
+        expect(plan['afterAlign'], isNull, reason: note);
+        expect((plan['restore'] as List).join(' '), endsWith('-f wav restored.wav'));
+        expect(plan['notes'], contains(allOf(startsWith('Stereo alignment'), contains(note))));
+        // The same arguments as without it.
+        final off = await AudioFixtures.plan(AudioFixtures.job(source, {'limiter': true, ...audio}));
+        expect(plan['restore'], off['restore']);
+      }
+
+      await expectSkipped(aligned, {}, 'already aligned');
+      await expectSkipped(realStereo, {}, 'alike over too narrow a band');
+      await expectSkipped(skewed, {'channelFix': 'leftOnly'}, 'one channel is used for both');
+      await expectSkipped(twoStreams, {}, '1 channel(s)');
+    }, timeout: stereoTimeout);
+  });
+
   test('fixed notches plan no stage', () async {
     final plan = await AudioFixtures.plan(AudioFixtures.job(deadRightHum, {'humRemoval': true, 'humMethod': 'notch'}));
     expect(plan['humTracking'], isNull);

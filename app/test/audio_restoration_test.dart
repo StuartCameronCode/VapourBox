@@ -11,12 +11,14 @@ import 'package:vapourbox/models/audio_restoration_parameters.dart';
 import 'package:vapourbox/models/filter_schema.dart';
 import 'package:vapourbox/models/parameter_converter.dart';
 import 'package:vapourbox/models/processing_pipeline.dart';
+import 'package:vapourbox/models/processing_preset.dart';
 import 'package:vapourbox/models/progress_info.dart';
 
 const _everything = AudioRestorationParameters(
   enabled: true,
   streamIndex: 1,
   channelFix: ChannelFix.rightOnly,
+  stereoAlign: true,
   offsetMs: -120,
   startWithPicture: true,
   driftCorrection: true,
@@ -50,7 +52,7 @@ void main() {
     expect(json['startWithPicture'], true);
     expect(json['deepFilterAttenuation'], 30);
     expect(json.keys.toSet(), {
-      'enabled', 'streamIndex', 'channelFix', 'offsetMs', 'startWithPicture',
+      'enabled', 'streamIndex', 'channelFix', 'stereoAlign', 'offsetMs', 'startWithPicture',
       'driftCorrection',
       'driftMaxPercent', 'declip', 'declick', 'declickThreshold', 'humRemoval',
       'humFrequency', 'humMethod', 'rumbleFilter', 'rumbleCutoffHz', 'denoise',
@@ -64,6 +66,9 @@ void main() {
               .toJson());
       expect(back.channelFix, fix);
     }
+    expect(json['stereoAlign'], true);
+    // A pipeline saved before alignment existed does not align.
+    expect(AudioRestorationParameters.fromJson(const {'enabled': true}).stereoAlign, isFalse);
     // A pipeline saved before the hum method existed keeps the notches.
     expect(AudioRestorationParameters.fromJson(const {'humRemoval': true}).humMethod, HumMethod.notch);
     expect(AudioRestorationParameters.fromJson(const {'humMethod': 'later'}).humMethod, HumMethod.notch);
@@ -113,7 +118,22 @@ void main() {
     expect(const AudioRestorationParameters().summary, 'Off');
     expect(on.copyWith(offsetMs: 40).hasEffect, isTrue);
     expect(on.copyWith(offsetMs: 40).summary, 'Sync +40 ms');
-    expect(_everything.summary, startsWith('Channels, Declip +'));
+    expect(_everything.summary, 'Align channels, Channels +11');
+    expect(on.copyWith(stereoAlign: true).hasEffect, isTrue);
+  });
+
+  test('stereo alignment is opt-in only (task #151)', () {
+    // No built-in preset ticks it (or switches the pass on at all).
+    for (final preset in ProcessingPreset.builtInPresets()) {
+      expect(preset.pipeline.audio.stereoAlign, isFalse, reason: preset.name);
+      expect(preset.pipeline.audio.enabled, isFalse, reason: preset.name);
+    }
+    // The schema's default is off, and switching the pass on leaves it off.
+    final schema = FilterSchema.fromJson(
+        jsonDecode(File('assets/filters/core/audio_restoration.json').readAsStringSync()));
+    expect(schema.parameters['stereoAlign']!.defaultValue, false);
+    const off = ProcessingPipeline();
+    expect(off.togglePass(PassType.audioRestoration, true).audio.stereoAlign, isFalse);
   });
 
   test('it is not a picture pass', () {

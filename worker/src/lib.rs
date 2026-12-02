@@ -24,6 +24,7 @@ pub mod progress_reporter;
 pub mod addons;
 pub mod audio_restoration;
 pub mod hum_tracking;
+pub mod stereo_align;
 pub mod avi_header;
 pub mod ai_runtime;
 pub mod animejanai;

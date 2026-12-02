@@ -1113,6 +1113,7 @@ class ParameterConverter {
       values: {
         'streamIndex': params.streamIndex,
         'channelFix': channelFixValues[params.channelFix],
+        'stereoAlign': params.stereoAlign,
         'offsetMs': params.offsetMs,
         'startWithPicture': params.startWithPicture,
         'driftCorrection': params.driftCorrection,
@@ -1148,6 +1149,7 @@ class ParameterConverter {
       enabled: params.enabled,
       streamIndex: _asInt(v['streamIndex']) ?? d.streamIndex,
       channelFix: pick(channelFixValues, v['channelFix'], d.channelFix),
+      stereoAlign: v['stereoAlign'] as bool? ?? d.stereoAlign,
       offsetMs: _asInt(v['offsetMs']) ?? d.offsetMs,
       startWithPicture: v['startWithPicture'] as bool? ?? d.startWithPicture,
       driftCorrection: v['driftCorrection'] as bool? ?? d.driftCorrection,

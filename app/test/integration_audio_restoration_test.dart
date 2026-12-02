@@ -210,6 +210,55 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 6)));
   });
 
+  group('stereo alignment (task #151)', () {
+    late String skewed;
+
+    setUpAll(() async {
+      // One pink-noise recording on both channels, the right 14.3 samples
+      // (0.298 ms) late: its mono sum is comb-filtered from 1.7 kHz up.
+      skewed = await AudioFixtures.skewedStereo('render_skew_14_3', lateSamples480k: 143);
+    });
+
+    test('moves the right channel into step and leaves the left untouched', () async {
+      final out = await _encode(AudioFixtures.job(skewed, {'stereoAlign': true}, label: 'stereo_align'));
+      final before = await AudioFixtures.decode(skewed);
+      final after = await AudioFixtures.decode(out);
+      expect(after[0].length, before[0].length, reason: 'the length is the picture\'s');
+      expect(await AudioFixtures.audioSeconds(out), closeTo(20, 0.001));
+      // The left channel, sample for sample.
+      var worst = 0.0;
+      for (var i = 0; i < before[0].length; i++) {
+        worst = math.max(worst, (after[0][i] - before[0][i]).abs());
+      }
+      expect(worst, 0.0, reason: 'the left channel changed by up to $worst');
+      // 2-12 s: the lag before and after.
+      Float32List mid(Float32List x) => Float32List.sublistView(x, 2 * _rate, 12 * _rate);
+      final was = AudioFixtures.subSampleLag(mid(before[0]), mid(before[1]), 30);
+      final now = AudioFixtures.subSampleLag(mid(after[0]), mid(after[1]), 30);
+      expect(was, closeTo(14.3, 0.2));
+      expect(now.abs(), lessThan(0.2), reason: 'the right channel is still $now samples late');
+      // The mono sum's top octave comes back.
+      final lossBefore = await AudioFixtures.monoSumLossDb(skewed);
+      final lossAfter = await AudioFixtures.monoSumLossDb(out);
+      expect(lossBefore, greaterThan(2), reason: 'the fixture is not comb-filtered ($lossBefore dB)');
+      expect(lossAfter, lessThan(0.3), reason: 'the mono sum still loses $lossAfter dB at 8-16 kHz');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
+    test('with Mix, the mixed channels keep the top octave', () async {
+      final mixed = await _encode(
+          AudioFixtures.job(skewed, {'channelFix': 'mix'}, label: 'stereo_align_mix_off'));
+      final fixed = await _encode(
+          AudioFixtures.job(skewed, {'channelFix': 'mix', 'stereoAlign': true}, label: 'stereo_align_mix'));
+      final left = await AudioFixtures.bandDb816(skewed, 'pan=mono|c0=c0');
+      final lossMixed = left - await AudioFixtures.bandDb816(mixed, 'pan=mono|c0=c0');
+      final lossFixed = left - await AudioFixtures.bandDb816(fixed, 'pan=mono|c0=c0');
+      expect(lossMixed, greaterThan(2), reason: 'mixing the skewed channels lost only $lossMixed dB');
+      expect(lossFixed, lessThan(0.3), reason: 'aligned, then mixed, still loses $lossFixed dB');
+      final both = await AudioFixtures.decode(fixed);
+      expect(both[0], both[1], reason: 'Mix makes the two channels one');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  });
+
   test('afftdn lowers the noise floor without moving the clicks', () async {
     final src = await AudioFixtures.source('clicks_noise',
         seconds: 8,

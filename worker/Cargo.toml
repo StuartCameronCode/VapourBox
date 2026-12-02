@@ -33,6 +33,10 @@ libloading = "0.8"
 # Tracking hum removal (hum_tracking.rs, ported from cathar): the same FFT
 # crate cathar uses, so the decision is cathar's to the bit.
 realfft = "3"
+# Stereo alignment (stereo_align.rs, GCC-PHAT ported from cathar): the complex
+# FFT cathar uses, so the lag is cathar's to the bit. Already in the tree
+# through realfft.
+rustfft = "6"
 
 # Platform-specific dependencies
 [target.'cfg(unix)'.dependencies]

@@ -50,6 +50,7 @@ mod progress_reporter;
 mod addons;
 mod audio_restoration;
 mod hum_tracking;
+mod stereo_align;
 mod avi_header;
 mod ai_runtime;
 mod animejanai;
@@ -473,7 +474,19 @@ fn run_audio_plan(args: &Args) -> ExitCode {
             "stream": plan.stream,
             "outRate": plan.out_rate,
             "outSamples": plan.out_samples,
-            "restore": plan.restore_args(&job.input_path, &p(if plan.hum_tracking.is_some() { "prehum.f32" } else { first })),
+            "restore": plan.restore_args(&job.input_path, &p(if plan.stereo_align.is_some() {
+                "prealign.f32"
+            } else if plan.hum_tracking.is_some() {
+                "prehum.f32"
+            } else {
+                first
+            })),
+            "stereoAlign": plan.stereo_align.as_ref().map(|a| serde_json::json!({
+                "rightAdvanceSamples": a.right_advance_samples,
+                "ms": a.right_advance_samples * 1000.0 / plan.source_rate.max(1) as f64,
+                "channelLayout": a.channel_layout,
+            })),
+            "afterAlign": plan.after_align_args(&p(if plan.hum_tracking.is_some() { "prehum.f32" } else { first })),
             "humTracking": plan.hum_tracking.as_ref().map(|h| serde_json::json!({
                 "baseHz": h.base_hz,
                 "harmonics": h.harmonics,

@@ -38,6 +38,15 @@
 //!    drift resample (the read point is in source time). Not an output
 //!    `-ss`: ffmpeg trims an output after the whole `-af` chain, whose own
 //!    trims and padding would move the cut.
+//!    1b. Stereo alignment (`stereo_align`, task #151, opt-in): the right
+//!    channel moved into step with the left by one lag per file, measured
+//!    with GCC-PHAT over two minutes from the window's middle and applied by
+//!    a windowed-sinc fractional delay in Rust. Before the channel fix,
+//!    because `Mix` sums the channels, which is exactly where a skew
+//!    comb-filters the top octave. The first run stops after step 1/1a and
+//!    writes raw float (`prealign.f32`); the stage pipes the aligned track
+//!    into a second run that carries on with step 2. Without it, every
+//!    argument is as it was.
 //! 2. channel fix (`pan`) — before anything measures or filters the channels.
 //! 3. `adeclip` — first of the repairs: it reconstructs peaks from the shape
 //!    of the clipped waveform, which any filter ahead of it would change.
@@ -81,6 +90,7 @@ use crate::models::{
     EncodingSettings, HumFrequency, HumMethod, LogLevel, ProgressInfo, VideoCodec, VideoJob,
 };
 use crate::hum_tracking;
+use crate::stereo_align::{self, SkewDecision};
 use crate::progress_reporter::ProgressReporter;
 
 /// The feature name the DeepFilterNet add-on refusal starts with.
@@ -215,13 +225,17 @@ pub enum DeadChannel {
 }
 
 /// What the automatic checks found, on a sample of the window.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Analysis {
     pub dead_channel: Option<DeadChannel>,
     /// 50 or 60 when a mains hum stands out of the spectrum.
     pub hum: Option<u32>,
     /// The noise floor in dBFS (for `afftdn`), when measured.
     pub noise_floor_db: Option<f64>,
+    /// Stereo alignment's verdict (`stereo_align::skew_decision`), when
+    /// asked for and the stream is stereo; `None` when it could not be
+    /// measured.
+    pub stereo_skew: Option<SkewDecision>,
 }
 
 
@@ -420,6 +434,19 @@ pub struct HumTrackingPlan {
     pub split: usize,
 }
 
+/// Stereo alignment (step 1b): what the stage between the first run's head
+/// and the rest is given.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StereoAlignPlan {
+    /// How far the right channel is advanced, in samples at the source rate
+    /// (negative: delayed).
+    pub right_advance_samples: f64,
+    /// The raw track's layout as the head writes it (two channels).
+    pub channel_layout: String,
+    /// `restore_filters[..split]` run before the stage.
+    pub split: usize,
+}
+
 /// Every decision about one job's audio, made up front.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioPlan {
@@ -442,6 +469,9 @@ pub struct AudioPlan {
     pub restore_filters: Vec<String>,
     /// Tracking hum removal (step 6), when chosen.
     pub hum_tracking: Option<HumTrackingPlan>,
+    /// Stereo alignment (step 1b), when chosen and measured. The first run
+    /// splits at [`StereoAlignPlan::split`], before any hum split.
+    pub stereo_align: Option<StereoAlignPlan>,
     /// DeepFilterNet's attenuation limit, when it runs.
     pub deep_filter: Option<u32>,
     /// The loudness target, when normalising.
@@ -491,6 +521,29 @@ impl AudioPlan {
             },
             other => other,
         };
+        // 1b. Stereo alignment, decided now that the channel fix is known.
+        let mut align_split = None;
+        let mut align_lag = 0.0;
+        if p.stereo_align {
+            match (source.channels, fix, &analysis.stereo_skew) {
+                (2, ChannelFix::LeftOnly | ChannelFix::RightOnly, _) => notes.push(
+                    "Stereo alignment: one channel is used for both, so there is nothing to align.".into(),
+                ),
+                (2, _, Some(d @ SkewDecision::Apply(lag))) => {
+                    notes.push(d.describe(rate));
+                    align_split = Some(f.len());
+                    align_lag = *lag;
+                }
+                (2, _, Some(d @ SkewDecision::Skip(_))) => notes.push(d.describe(rate)),
+                (2, _, None) => notes.push(
+                    "Stereo alignment: the delay between the channels could not be measured; the channels are left as they are."
+                        .into(),
+                ),
+                (n, _, _) => notes.push(format!(
+                    "Stereo alignment applies to stereo audio; this stream has {n} channel(s), so it is skipped."
+                )),
+            }
+        }
         if fix != ChannelFix::Off && source.channels != 2 {
             notes.push(format!(
                 "Channel fix applies to stereo audio; this stream has {} channel(s), so it is skipped.",
@@ -592,6 +645,7 @@ impl AudioPlan {
         let read_skip = crate::source_decode::sound_seek_fails(read_start, window.decoder_delay);
         if read_skip {
             hum_split = hum_split.map(|i| i + 2);
+            align_split = align_split.map(|i| i + 2);
             let n = (read_start * rate as f64).round() as u64;
             f.insert(1, format!("atrim=start_sample={n}"));
             f.insert(2, "asetpts=PTS-STARTPTS".to_string());
@@ -643,6 +697,12 @@ impl AudioPlan {
             }
         });
 
+        let stereo_align = align_split.map(|split| StereoAlignPlan {
+            right_advance_samples: align_lag,
+            channel_layout: source.channel_layout.clone().unwrap_or_else(|| default_layout(2)),
+            split,
+        });
+
         Self {
             stream: p.stream_index,
             source_rate: rate,
@@ -652,6 +712,7 @@ impl AudioPlan {
             decoder: source.codec.as_deref().and_then(render_decoder),
             restore_filters: f,
             hum_tracking,
+            stereo_align,
             deep_filter,
             loudness_target,
             finish_filters: finish,
@@ -683,10 +744,12 @@ impl AudioPlan {
         }
         args.extend(["-i".into(), source.to_string()]);
         args.extend(["-map".into(), format!("0:a:{}", self.stream)]);
-        match &self.hum_tracking {
-            // The first half, as raw float for the hum stage.
-            Some(h) => {
-                args.extend(["-af".into(), chain(&self.restore_filters[..h.split])]);
+        // The first stage's split, if any: alignment's comes first.
+        let split = self.stereo_align.as_ref().map(|a| a.split).or(self.hum_tracking.as_ref().map(|h| h.split));
+        match split {
+            // The head, as raw float for the stage.
+            Some(split) => {
+                args.extend(["-af".into(), chain(&self.restore_filters[..split])]);
                 args.extend(raw_output_args(output));
             }
             None => {
@@ -695,6 +758,27 @@ impl AudioPlan {
             }
         }
         args
+    }
+
+    /// With stereo alignment: the run after the stage, reading its raw float
+    /// from stdin, up to the hum stage's split (raw float again) or the end
+    /// of the first run (`output`, a WAV).
+    pub fn after_align_args(&self, output: &Path) -> Option<Vec<String>> {
+        let a = self.stereo_align.as_ref()?;
+        let mut args = quiet_args();
+        args.extend(raw_input_args(self.source_rate, &a.channel_layout));
+        args.extend(["-i".into(), "pipe:0".into()]);
+        match &self.hum_tracking {
+            Some(h) => {
+                args.extend(["-af".into(), chain(&self.restore_filters[a.split..h.split])]);
+                args.extend(raw_output_args(output));
+            }
+            None => {
+                args.extend(["-af".into(), chain(&self.restore_filters[a.split..])]);
+                args.extend(wav_output_args(output));
+            }
+        }
+        Some(args)
     }
 
     /// With tracking hum removal: the second half of the first run, reading
@@ -779,8 +863,8 @@ impl AudioPlan {
 /// The analysis decode: `ANALYSIS_SECONDS` from `start`, as 32-bit float at
 /// `rate`. An input seek, except where it fails (`source_decode` rule 9),
 /// where the seek goes after `-i` and the head is decoded and discarded.
-fn analysis_args(input: &str, stream: u32, start: f64, decoder_delay: u32, rate: u32) -> Vec<String> {
-    let seek = ["-ss".to_string(), format!("{start:.3}"), "-t".to_string(), format!("{ANALYSIS_SECONDS}")];
+fn analysis_args(input: &str, stream: u32, start: f64, decoder_delay: u32, rate: Option<u32>, secs: f64) -> Vec<String> {
+    let seek = ["-ss".to_string(), format!("{start:.3}"), "-t".to_string(), format!("{secs}")];
     let input = ["-i".to_string(), input.to_string()];
     let mut args: Vec<String> = ["-v", "error", "-nostdin"].iter().map(|s| s.to_string()).collect();
     if crate::source_decode::sound_seek_fails(start, decoder_delay) {
@@ -790,7 +874,11 @@ fn analysis_args(input: &str, stream: u32, start: f64, decoder_delay: u32, rate:
         args.extend(seek);
         args.extend(input);
     }
-    args.extend(["-map".into(), format!("0:a:{stream}"), "-ar".into(), rate.to_string(), "-f".into(), "f32le".into(), "-".into()]);
+    args.extend(["-map".into(), format!("0:a:{stream}")]);
+    if let Some(rate) = rate {
+        args.extend(["-ar".into(), rate.to_string()]);
+    }
+    args.extend(["-f".into(), "f32le".into(), "-".into()]);
     args
 }
 
@@ -1521,7 +1609,7 @@ impl AudioRestorer {
         let needs_analysis = p.channel_fix == ChannelFix::Auto
             || (p.hum_removal && p.hum_method == HumMethod::Notch && p.hum_frequency == HumFrequency::Auto)
             || p.denoise;
-        let analysis = if needs_analysis {
+        let mut analysis = if needs_analysis {
             self.analyse(&job.input_path, &p, &source, window).unwrap_or_else(|e| {
                 self.log(LogLevel::Warning, &format!("Audio analysis failed ({e}); automatic choices are off."));
                 Analysis::default()
@@ -1529,6 +1617,19 @@ impl AudioRestorer {
         } else {
             Analysis::default()
         };
+        // Not measured when one channel is used for both: the plan says so.
+        if p.stereo_align
+            && source.channels == 2
+            && !matches!(p.channel_fix, ChannelFix::LeftOnly | ChannelFix::RightOnly)
+        {
+            analysis.stereo_skew = match self.measure_skew(&job.input_path, &p, &source, window) {
+                Ok(d) => Some(d),
+                Err(e) => {
+                    self.log(LogLevel::Warning, &format!("Stereo alignment: could not measure ({e:#})."));
+                    None
+                }
+            };
+        }
 
         let drift = if p.drift_correction {
             match self.drift_factor(job, &source, p.drift_max_percent) {
@@ -1568,18 +1669,25 @@ impl AudioRestorer {
 
         self.log(LogLevel::Info, "Restoring audio...");
         let first = if plan.single_pass() { rendered.track.path.clone() } else { work.join("restore.wav") };
-        match &plan.hum_tracking {
-            Some(h) => {
-                let raw = work.join("prehum.f32");
-                self.run_ffmpeg(&ffmpeg, &plan.restore_args(&job.input_path, &raw), total, &on_cancel)
-                    .context("Audio restoration failed")?;
-                self.remove_hum(&ffmpeg, &plan, h, &raw, &first, &on_cancel)
-                    .context("Hum removal (tracking) failed")?;
-                let _ = std::fs::remove_file(&raw);
+        if plan.stereo_align.is_none() && plan.hum_tracking.is_none() {
+            self.run_ffmpeg(&ffmpeg, &plan.restore_args(&job.input_path, &first), total, &on_cancel)
+                .context("Audio restoration failed")?;
+        } else {
+            // Raw float to each Rust stage, a pipe into the run after it.
+            let prehum = work.join("prehum.f32");
+            let head = if plan.stereo_align.is_some() { work.join("prealign.f32") } else { prehum.clone() };
+            self.run_ffmpeg(&ffmpeg, &plan.restore_args(&job.input_path, &head), total, &on_cancel)
+                .context("Audio restoration failed")?;
+            if let Some(a) = &plan.stereo_align {
+                let out = if plan.hum_tracking.is_some() { prehum.clone() } else { first.clone() };
+                self.align_channels(&ffmpeg, &plan, a, &head, &out, &on_cancel)
+                    .context("Stereo alignment failed")?;
+                let _ = std::fs::remove_file(&head);
             }
-            None => {
-                self.run_ffmpeg(&ffmpeg, &plan.restore_args(&job.input_path, &first), total, &on_cancel)
-                    .context("Audio restoration failed")?;
+            if let Some(h) = &plan.hum_tracking {
+                self.remove_hum(&ffmpeg, &plan, h, &prehum, &first, &on_cancel)
+                    .context("Hum removal (tracking) failed")?;
+                let _ = std::fs::remove_file(&prehum);
             }
         }
 
@@ -1833,13 +1941,51 @@ impl AudioRestorer {
         Ok(parse_source_probe(&String::from_utf8_lossy(&out.stdout), stream))
     }
 
+    /// Step 1b's measurement: [`stereo_align::ANALYSIS_SECONDS`] from the
+    /// middle of the window, both channels at the source rate, before any
+    /// filter, one GCC-PHAT lag per block, then the verdict.
+    fn measure_skew(
+        &self,
+        input: &str,
+        p: &AudioRestorationParameters,
+        source: &SourceAudio,
+        window: OutputWindow,
+    ) -> Result<SkewDecision> {
+        let ffmpeg = self.deps.ffmpeg_path()?;
+        let secs = stereo_align::ANALYSIS_SECONDS;
+        let start = window.start + window.duration.map_or(0.0, |d| (d / 2.0 - secs / 2.0).max(0.0));
+        let out = Command::new(&ffmpeg)
+            .args(analysis_args(input, p.stream_index, start, window.decoder_delay, None, secs))
+            .envs(self.deps.build_environment())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .context("failed to run ffmpeg")?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            bail!("ffmpeg exited with {}: {}", out.status, err.lines().last().unwrap_or("").trim());
+        }
+        let samples: Vec<f32> = out.stdout.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let rate = source.sample_rate.max(1);
+        let lags = stereo_align::block_lags(&samples, rate);
+        self.log(
+            LogLevel::Debug,
+            &format!(
+                "Stereo alignment: block lags (samples) {:?} coherent Hz {:?}",
+                lags.iter().map(|b| b.lag).collect::<Vec<_>>(),
+                lags.iter().map(|b| b.coherent_hz.round()).collect::<Vec<_>>()
+            ),
+        );
+        Ok(stereo_align::skew_decision(&lags, rate))
+    }
+
     /// Decode a minute from the middle of the window at 8 kHz and measure it.
     fn analyse(&self, input: &str, p: &AudioRestorationParameters, source: &SourceAudio, window: OutputWindow) -> Result<Analysis> {
         let ffmpeg = self.deps.ffmpeg_path()?;
         let start = window.start + window.duration.map_or(0.0, |d| (d / 2.0 - ANALYSIS_SECONDS / 2.0).max(0.0));
         let rate = source.sample_rate.clamp(8000, ANALYSIS_MAX_RATE);
         let out = Command::new(&ffmpeg)
-            .args(analysis_args(input, p.stream_index, start, window.decoder_delay, rate))
+            .args(analysis_args(input, p.stream_index, start, window.decoder_delay, Some(rate), ANALYSIS_SECONDS))
             .envs(self.deps.build_environment())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -1985,7 +2131,6 @@ impl AudioRestorer {
         output: &Path,
         on_cancel: &F,
     ) -> Result<()> {
-        use std::io::Write;
         let ch = h.channels.max(1) as usize;
         let bytes = std::fs::metadata(raw).context("the raw track is missing")?.len() as usize;
         let frames = bytes / (4 * ch);
@@ -2019,9 +2164,68 @@ impl AudioRestorer {
         self.log(LogLevel::Info, &decision.describe());
 
         let args = plan.after_hum_args(output).context("no second half planned")?;
+        self.pipe_into_ffmpeg(ffmpeg, &args, on_cancel, |stdin| {
+            let mut file = std::fs::File::open(raw)?;
+            hum_tracking::cancel_blocks(
+                &mut file,
+                frames,
+                ch,
+                rate,
+                &decision,
+                hum_tracking::Blocks::for_rate(rate),
+                stdin,
+                |done| report(done, 1),
+                on_cancel,
+            )
+        })
+    }
+
+    /// Step 1b: advance the raw track's right channel by the plan's lag,
+    /// streamed into the run after the stage, which writes `output`.
+    fn align_channels<F: Fn() -> bool>(
+        &self,
+        ffmpeg: &Path,
+        plan: &AudioPlan,
+        a: &StereoAlignPlan,
+        raw: &Path,
+        output: &Path,
+        on_cancel: &F,
+    ) -> Result<()> {
+        let bytes = std::fs::metadata(raw).context("the raw track is missing")?.len() as usize;
+        let frames = bytes / 8;
+        self.log(LogLevel::Info, "Aligning the stereo channels...");
+        let args = plan.after_align_args(output).context("no run after the alignment planned")?;
+        let delay = stereo_align::FractionalDelay::new(a.right_advance_samples);
+        self.pipe_into_ffmpeg(ffmpeg, &args, on_cancel, |stdin| {
+            let mut file = std::fs::File::open(raw)?;
+            stereo_align::align_blocks(
+                &mut file,
+                frames,
+                &delay,
+                stereo_align::APPLY_BLOCK_FRAMES,
+                stdin,
+                |done| {
+                    let pct = if frames == 0 { 100 } else { (done * 100 / frames).min(100) as i32 };
+                    self.reporter.send_progress_phase(&ProgressInfo::new(pct, 100, 0.0, 0.0), "audio");
+                },
+                on_cancel,
+            )
+        })
+    }
+
+    /// Run ffmpeg with `args`, feeding its stdin from `feed`; its last stderr
+    /// lines are the error when it fails.
+    fn pipe_into_ffmpeg<F: Fn() -> bool>(
+        &self,
+        ffmpeg: &Path,
+        args: &[String],
+        on_cancel: &F,
+        feed: impl FnOnce(&mut std::io::BufWriter<std::process::ChildStdin>) -> Result<()>,
+    ) -> Result<()> {
+        use std::io::Write;
         self.log(LogLevel::Debug, &format!("audio ffmpeg: {:?}", args));
         let mut child = Command::new(ffmpeg)
-            .args(&args)
+            .args(args)
             .envs(self.deps.build_environment())
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -2036,18 +2240,7 @@ impl AudioRestorer {
         });
         let result = {
             let mut stdin = std::io::BufWriter::new(child.stdin.take().context("ffmpeg stdin")?);
-            let mut file = std::fs::File::open(raw)?;
-            let r = hum_tracking::cancel_blocks(
-                &mut file,
-                frames,
-                ch,
-                rate,
-                &decision,
-                hum_tracking::Blocks::for_rate(rate),
-                &mut stdin,
-                |done| report(done, 1),
-                on_cancel,
-            );
+            let r = feed(&mut stdin);
             let flushed = stdin.flush();
             r.and(flushed.map_err(anyhow::Error::from))
         };
@@ -2221,8 +2414,8 @@ mod tests {
             "asetpts", "asetrate", "adelay", "alimiter", "apad",
         ];
         let rank = |n: &str| order.iter().position(|o| *o == n).unwrap_or_else(|| panic!("unexpected filter {n}"));
-        // 10 toggles → 1024 combinations, each with and without a negative offset.
-        for mask in 0u32..1024 {
+        // 11 toggles → 2048 combinations, each with and without a negative offset.
+        for mask in 0u32..2048 {
             for (offset, delayed) in [(0, false), (250, false), (-250, false), (0, true), (-250, true)] {
                 let p = AudioRestorationParameters {
                     enabled: true,
@@ -2237,9 +2430,11 @@ mod tests {
                     deep_filter: mask & 64 != 0,
                     loudness_normalize: mask & 128 != 0,
                     limiter: mask & 256 != 0,
+                    stereo_align: mask & 1024 != 0,
                     offset_ms: offset,
                     ..Default::default()
                 };
+                let measured = Analysis { stereo_skew: Some(SkewDecision::Apply(14.3)), ..Default::default() };
                 let drift = if mask % 3 == 0 { Some(1.002) } else { None };
                 // A delayed AVI read from 0.2 s drops its head in the chain
                 // (step 1a), right after the padding and nowhere else.
@@ -2248,7 +2443,7 @@ mod tests {
                 } else {
                     window(1.0, 30.0)
                 };
-                let plan = AudioPlan::new(&p, &stereo48(), w, &Analysis::default(), drift);
+                let plan = AudioPlan::new(&p, &stereo48(), w, &measured, drift);
                 assert_eq!(plan.read_skip, delayed, "mask {mask} offset {offset}");
                 if delayed {
                     assert!(plan.restore_filters[1].starts_with("atrim=start_sample="), "{:?}", plan.restore_filters);
@@ -2293,6 +2488,29 @@ mod tests {
                             if mask & 16 != 0 { 3 } else { 0 }
                         );
                     }
+                }
+                // Alignment (step 1b) splits the first run right after step
+                // 1/1a, before the channel fix; one copy of the channel is
+                // used for both with LeftOnly, so there is nothing to align.
+                let aligning = mask & 1024 != 0 && mask & 1 == 0;
+                assert_eq!(plan.stereo_align.is_some(), aligning, "mask {mask}");
+                if let Some(a) = &plan.stereo_align {
+                    assert_eq!(a.split, 1 + skip, "mask {mask}: {:?}", plan.restore_filters);
+                    assert_eq!(a.right_advance_samples, 14.3);
+                    assert!(restore.windows(2).any(|w| w == ["-f", "f32le"]), "{restore:?}");
+                    assert!(restore.iter().any(|x| x.starts_with("aresample=first_pts=0")));
+                    assert!(!restore.iter().any(|x| x.contains("pan=")), "{restore:?}");
+                    let after = plan.after_align_args(Path::new("b.wav")).unwrap();
+                    assert_eq!(af_count(&after), 1, "{after:?}");
+                    assert!(after.windows(2).any(|w| w == ["-i", "pipe:0"]));
+                    assert!(after.windows(2).any(|w| w == ["-ch_layout", "stereo"]));
+                    if let Some(h) = &plan.hum_tracking {
+                        assert!(h.split >= a.split);
+                        assert!(after.windows(2).any(|w| w == ["-f", "f32le"]), "{after:?}");
+                        assert_eq!(after[after.iter().position(|x| x == "-af").unwrap() + 1], chain(&plan.restore_filters[a.split..h.split]));
+                    }
+                } else {
+                    assert!(plan.after_align_args(Path::new("b.wav")).is_none());
                 }
                 if !plan.single_pass() {
                     let finish = plan.finish_args(Path::new("a.wav"), Path::new("b.wav"), None);
@@ -2456,6 +2674,99 @@ mod tests {
         assert!(matches!(drift_decision(v * 1.006, v, 0.5), DriftDecision::Skip(why) if why.contains("0.60%")));
         assert!(matches!(drift_decision(v * 1.006, v, 1.0), DriftDecision::Apply(_)));
         assert!(matches!(drift_decision(0.0, v, 0.5), DriftDecision::Skip(_)));
+    }
+
+    fn skew(d: SkewDecision) -> Analysis {
+        Analysis { stereo_skew: Some(d), ..Default::default() }
+    }
+
+    #[test]
+    fn stereo_align_splits_the_first_run_before_the_channel_fix() {
+        let p = AudioRestorationParameters { stereo_align: true, hum_method: HumMethod::Tracking, ..everything() };
+        let plan = AudioPlan::new(&p, &stereo48(), window(0.0, 10.0), &skew(SkewDecision::Apply(14.3)), Some(1.001));
+        let without = AudioPlan::new(&everything_tracking(), &stereo48(), window(0.0, 10.0), &Analysis::default(), Some(1.001));
+        // The same filters; only the split and the note are new.
+        assert_eq!(plan.restore_filters, without.restore_filters);
+        assert_eq!(plan.hum_tracking, without.hum_tracking);
+        let a = plan.stereo_align.clone().unwrap();
+        assert_eq!((a.right_advance_samples, a.split, a.channel_layout.as_str()), (14.3, 1, "stereo"));
+        assert!(plan.notes.iter().any(|n| n.contains("0.298 ms (14.30 samples) late")), "{:?}", plan.notes);
+        let restore = plan.restore_args("in.mkv", Path::new("w/prealign.f32"));
+        assert_eq!(restore[restore.iter().position(|x| x == "-af").unwrap() + 1], "aresample=first_pts=0");
+        assert_eq!(&restore[restore.len() - 3..], ["-f", "f32le", "w/prealign.f32"]);
+        let h = plan.hum_tracking.clone().unwrap();
+        assert_eq!(
+            plan.after_align_args(Path::new("w/prehum.f32")).unwrap(),
+            vec![
+                "-hide_banner", "-nostdin", "-nostats", "-y", "-f", "f32le", "-ar", "48000", "-ch_layout", "stereo",
+                "-i", "pipe:0", "-af", &plan.restore_filters[1..h.split].join(","),
+                "-vn", "-sn", "-dn", "-map_metadata", "-1", "-c:a", "pcm_f32le", "-f", "f32le", "w/prehum.f32",
+            ]
+        );
+        assert!(plan.restore_filters[1].starts_with("pan="));
+        // The hum stage's run is unchanged by it.
+        assert_eq!(plan.after_hum_args(Path::new("b.wav")), without.after_hum_args(Path::new("b.wav")));
+        // Without tracking, the run after the stage writes the first run's WAV.
+        let p = AudioRestorationParameters { stereo_align: true, ..everything() };
+        let plan = AudioPlan::new(&p, &stereo48(), window(0.0, 10.0), &skew(SkewDecision::Apply(-2.5)), None);
+        let after = plan.after_align_args(Path::new("w/restore.wav")).unwrap();
+        assert_eq!(after[after.iter().position(|x| x == "-af").unwrap() + 1], plan.restore_filters[1..].join(","));
+        assert_eq!(&after[after.len() - 3..], ["-f", "wav", "w/restore.wav"]);
+        // A source layout ffprobe names is kept.
+        let src = SourceAudio { channel_layout: Some("downmix".into()), ..stereo48() };
+        let plan = AudioPlan::new(&p, &src, window(0.0, 10.0), &skew(SkewDecision::Apply(1.0)), None);
+        assert_eq!(plan.stereo_align.unwrap().channel_layout, "downmix");
+        // A delayed AVI's head (1a) stays before the split.
+        let delayed = OutputWindow { decoder_delay: 2, ..window(0.2, 10.0) };
+        let plan = AudioPlan::new(&p, &stereo48(), delayed, &skew(SkewDecision::Apply(1.0)), None);
+        assert_eq!(plan.stereo_align.unwrap().split, 3);
+        assert!(plan.restore_filters[1].starts_with("atrim=start_sample="));
+    }
+
+    fn everything_tracking() -> AudioRestorationParameters {
+        AudioRestorationParameters { hum_method: HumMethod::Tracking, ..everything() }
+    }
+
+    #[test]
+    fn stereo_align_that_cannot_act_changes_no_argument() {
+        let args = |plan: &AudioPlan| {
+            (
+                plan.restore_args("in.mkv", Path::new("a.wav")),
+                plan.after_hum_args(Path::new("b.wav")),
+                plan.finish_args(Path::new("a.wav"), Path::new("b.wav"), None),
+                plan.restore_filters.clone(),
+            )
+        };
+        let mono = SourceAudio { channels: 1, ..stereo48() };
+        let skip = SkewDecision::Skip("already aligned (0.010 samples)".into());
+        let cases: Vec<(ChannelFix, SourceAudio, Analysis, &str)> = vec![
+            (ChannelFix::Off, mono.clone(), skew(SkewDecision::Apply(3.0)), "this stream has 1 channel(s)"),
+            (ChannelFix::LeftOnly, stereo48(), skew(SkewDecision::Apply(3.0)), "one channel is used for both"),
+            (ChannelFix::RightOnly, stereo48(), skew(SkewDecision::Apply(3.0)), "one channel is used for both"),
+            (
+                ChannelFix::Auto,
+                stereo48(),
+                Analysis { dead_channel: Some(DeadChannel::Right), ..skew(SkewDecision::Apply(3.0)) },
+                "one channel is used for both",
+            ),
+            (ChannelFix::Mix, stereo48(), skew(skip), "already aligned (0.010 samples); the channels are left as they are"),
+            (ChannelFix::Off, stereo48(), Analysis::default(), "could not be measured"),
+        ];
+        for (fix, src, analysis, note) in cases {
+            for tracking in [false, true] {
+                let base = AudioRestorationParameters {
+                    channel_fix: fix,
+                    hum_method: if tracking { HumMethod::Tracking } else { HumMethod::Notch },
+                    ..everything()
+                };
+                let off = AudioPlan::new(&base, &src, window(0.0, 10.0), &analysis, None);
+                let on = AudioPlan::new(&AudioRestorationParameters { stereo_align: true, ..base }, &src, window(0.0, 10.0), &analysis, None);
+                assert!(on.stereo_align.is_none());
+                assert_eq!(args(&on), args(&off), "{fix:?}");
+                assert!(on.notes.iter().any(|n| n.starts_with("Stereo alignment") && n.contains(note)), "{fix:?}: {:?}", on.notes);
+                assert!(!off.notes.iter().any(|n| n.starts_with("Stereo alignment")));
+            }
+        }
     }
 
     #[test]
@@ -3159,11 +3470,11 @@ mod tests {
 
     #[test]
     fn the_analysis_seeks_after_the_input_only_where_the_seek_fails() {
-        let a = analysis_args("in.avi", 0, 0.0667, 2, 32_000).join(" ");
+        let a = analysis_args("in.avi", 0, 0.0667, 2, Some(32_000), ANALYSIS_SECONDS).join(" ");
         assert!(a.contains("-i in.avi -ss 0.067 -t 60"), "{a}");
-        let b = analysis_args("in.avi", 0, 0.0667, 0, 32_000).join(" ");
+        let b = analysis_args("in.avi", 0, 0.0667, 0, Some(32_000), ANALYSIS_SECONDS).join(" ");
         assert!(b.contains("-ss 0.067 -t 60 -i in.avi"), "{b}");
-        let c = analysis_args("in.avi", 0, 0.0, 2, 32_000).join(" ");
+        let c = analysis_args("in.avi", 0, 0.0, 2, Some(32_000), ANALYSIS_SECONDS).join(" ");
         assert!(c.contains("-ss 0.000 -t 60 -i in.avi"), "{c}");
     }
 

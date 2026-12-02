@@ -301,7 +301,8 @@ void main() {
   test('ported code is credited in NOTICES, About and the README', () {
     final about = File(p.join(root, 'app', 'lib', 'views', 'about_dialog.dart')).readAsStringSync();
     final readme = File(p.join(root, 'README.md')).readAsStringSync();
-    final header = File(p.join(root, 'worker', 'src', 'hum_tracking.rs')).readAsStringSync();
+    final header = File(p.join(root, 'worker', 'src', 'hum_tracking.rs')).readAsStringSync() +
+        File(p.join(root, 'worker', 'src', 'stereo_align.rs')).readAsStringSync();
     for (final (name, holder) in [('cathar', 'The cathar Authors')]) {
       expect(notices, contains('$name (ported code) — '), reason: name);
       expect(notices, contains('Copyright (c) $holder'), reason: name);

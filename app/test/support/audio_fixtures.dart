@@ -187,6 +187,70 @@ class AudioFixtures {
     return best;
   }
 
+  /// A stereo source carrying one mono recording (pink noise, [seconds]
+  /// long) with the right channel [lateSamples480k] samples at 480 kHz late:
+  /// made at 10x the rate and resampled to 48 kHz, so 143 is an exact 14.3
+  /// samples there. With [independent], the right channel is a different
+  /// noise instead (real stereo, nothing to align).
+  static Future<String> skewedStereo(String name,
+      {int lateSamples480k = 0, double seconds = 20, bool independent = false}) {
+    final right = independent
+        ? 'anoisesrc=color=pink:r=480000:d=$seconds:a=0.3:seed=11[y]'
+        : '[y0]adelay=delays=${lateSamples480k}S[y]';
+    return source(name,
+        seconds: seconds,
+        filterComplex: 'anoisesrc=color=pink:r=480000:d=$seconds:a=0.3:seed=7'
+            '${independent ? '[x]' : ',asplit[x][y0]'};$right;'
+            '[x][y]join=inputs=2:channel_layout=stereo,aresample=48000[a]');
+  }
+
+  /// Lag of [sig] against [ref] in samples (+ = [sig] late), to a fraction
+  /// of a sample: the cross-correlation's peak within ±[maxLag], refined by
+  /// a parabola through it and its neighbours.
+  static double subSampleLag(Float32List ref, Float32List sig, int maxLag) {
+    final n = math.min(ref.length, sig.length);
+    double score(int l) {
+      var s = 0.0;
+      for (var i = math.max(0, -l); i < n && i + l < n; i++) {
+        s += ref[i] * sig[i + l];
+      }
+      return s;
+    }
+
+    final scores = [for (var l = -maxLag; l <= maxLag; l++) score(l)];
+    var best = 1;
+    for (var i = 1; i < scores.length - 1; i++) {
+      if (scores[i] > scores[best]) best = i;
+    }
+    final (a, b, c) = (scores[best - 1], scores[best], scores[best + 1]);
+    final denom = a - 2 * b + c;
+    final delta = denom.abs() > 1e-12 ? 0.5 * (a - c) / denom : 0.0;
+    return best - maxLag + delta.clamp(-1.0, 1.0);
+  }
+
+  /// How much quieter the 8-16 kHz band of [path]'s mono sum ((L+R)/2) is
+  /// than its left channel's, in dB: a skew between two copies of one
+  /// recording comb-filters the sum.
+  static Future<double> monoSumLossDb(String path) async =>
+      await bandDb816(path, 'pan=mono|c0=c0') - await bandDb816(path, 'pan=mono|c0=0.5*c0+0.5*c1');
+
+  /// The 8-16 kHz level (dB) of [path]'s first audio stream through [pan],
+  /// leaving out its first and last second.
+  static Future<double> bandDb816(String path, String pan) async {
+      final r = await Process.run(
+        WorkerHarness.ffmpegPath,
+        ['-v', 'error', '-nostdin', '-i', path, '-map', '0:a:0',
+         '-af', '$pan,highpass=f=8000:poles=2,highpass=f=8000:poles=2,lowpass=f=16000:poles=2,lowpass=f=16000:poles=2',
+         '-f', 'f32le', '-'],
+        stdoutEncoding: null,
+        environment: WorkerHarness.ffmpegEnv,
+      );
+      if (r.exitCode != 0) throw StateError('band $path: ${r.stderr}');
+      final bytes = Uint8List.fromList(r.stdout as List<int>);
+      final x = bytes.buffer.asFloat32List(0, bytes.lengthInBytes ~/ 4);
+      return rmsDb(x, from: 48000, to: x.length - 48000);
+  }
+
   /// The output's duration in seconds, by its audio sample count.
   static Future<double> audioSeconds(String path, {int stream = 0}) async =>
       (await decode(path, stream: stream, mono: true)).first.length / 48000;
