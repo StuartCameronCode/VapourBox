@@ -1617,7 +1617,11 @@ impl AudioRestorer {
         } else {
             Analysis::default()
         };
-        if p.stereo_align && source.channels == 2 {
+        // Not measured when one channel is used for both: the plan says so.
+        if p.stereo_align
+            && source.channels == 2
+            && !matches!(p.channel_fix, ChannelFix::LeftOnly | ChannelFix::RightOnly)
+        {
             analysis.stereo_skew = match self.measure_skew(&job.input_path, &p, &source, window) {
                 Ok(d) => Some(d),
                 Err(e) => {
