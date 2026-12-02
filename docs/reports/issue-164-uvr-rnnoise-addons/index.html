@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UVR and RNNoise Denoisers</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f3f0; --surface-1: #fcfcfb; --border: #dddcd7;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+    --code-bg: #efeeea; --best: #e3f1e6; --bad: #f6e3e1; --warn: #9a6700; --bar: #3b6fb6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #121211; --surface-1: #1a1a19; --border: #34332f;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #96958c;
+      --code-bg: #242422; --best: #1d3324; --bad: #3a2321; --warn: #d9a400; --bar: #7aa7e6;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 44px 0 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  .sub { color: var(--text-secondary); margin: 0 0 20px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  .limit { border-left: 3px solid var(--warn); padding: 6px 12px; margin: 12px 0; color: var(--text-secondary); }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; margin: 14px 0 22px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 4px 10px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  tr.best td { background: var(--best); }
+  tr.bad td { background: var(--bad); }
+  figure { margin: 18px 0 26px; }
+  figcaption { color: var(--text-secondary); font-size: 13.5px; margin-top: 6px; }
+  svg text { fill: var(--text-secondary); font: 12px -apple-system, sans-serif; }
+  svg .bar { fill: var(--bar); }
+  svg .axis { stroke: var(--border); }
+</style>
+</head>
+<body>
+<main>
+<h1>Issue #164: UVR-DeNoise and RNNoise as Audio Restoration add-ons</h1>
+<p class="sub">2026-12-01 · task 153 · ffmpeg 9.0.2 <code>arnndn</code> (deps bundle, macOS arm64) ·
+UVR-DeNoise / UVR-DeNoise-Lite (ONNX, onnxruntime 1.31.1, CPU and Core ML) · deep-filter 0.5.6 ·
+Apple Silicon (M1 class, 8 GB) · synthetic noise on <code>small_clip.mp4</code> ·
+scripts in <code>scripts/</code> (<code>run.sh</code> reproduces every number, table and image)</p>
+
+<div class="card">
+<p><b>Question.</b> Task #147 left UVR-DeNoise and the RNNoise models unmeasured because their model files state
+no licence, which allows an optional add-on but not the deps bundle. Measured against the pass's own noise steps
+(<code>afftdn</code> and the DeepFilterNet add-on), would either be worth offering as an add-on?</p>
+<p><b>Outcome: UVR-DeNoise-Lite, on conditions; RNNoise's original model as the fallback; nothing ships
+here.</b></p>
+<ul>
+<li><b>UVR-DeNoise converts to ONNX and runs on the <code>ai-runtime</code> add-on exactly as UVR runs it</b>
+(126–143 dB SI-SDR against UVR's own PyTorch output), with its signal path in NumPy and one export change for
+Core ML. Against DeepFilterNet it removes as much noise from speech pauses at 9–10 dB better SI-SDR and leaves
+music nearly alone, where DeepFilterNet removes it. The Lite model is 0.5–1 dB behind and runs at 12–17× real time
+on an M1's CPU (19–32× with Core ML); the full model at 1.9× (6–9× with Core ML), which rules it out.</li>
+<li><b>But all of them are noise gates.</b> Where the programme is quiet but audible above the noise, UVR-DeNoise
+puts 59–71 % of it more than 10 dB down, the Lite model 48–61 %, RNNoise 29–34 %, DeepFilterNet 90–93 %;
+<code>afftdn</code> none. SI-SDR barely registers it. None of them gains SI-SDR over <code>afftdn</code> on speech;
+what they add is 20–26 dB of quiet in the pauses.</li>
+<li><b>RNNoise's <code>std.rnnn</code> is Xiph's own model, weight for weight, so it is BSD-3-Clause</b>; the other
+five are Gregor Richards' and state no licence. Through ffmpeg's <code>arnndn</code> (48 kHz, 10 ms delay,
+<code>mix</code> an exact dry/wet blend) it is a gentler speech gate than DeepFilterNet (+4.9 to +6.5 dB SI-SDR at
+less deviation) and costs nothing to run, but chops music and is behind UVR-DeNoise-Lite on every programme.</li>
+<li>Found on the way: <b>DeepFilterNet, the shipped add-on, grows with the input's length</b> (149 MB at 1 minute, 771 MB
+at 10: ~8 GB for a 2-hour capture). Task #156.</li>
+</ul>
+</div>
+
+<h2>1. What was measured, and where it comes from</h2>
+<p>Task #147's probe (<a href="../issue-164-audio-restoration-candidates/index.html">issue-164-audio-restoration-candidates</a>,
+§1 and its 2026-12-01 correction) left two denoisers unmeasured because their model files state no licence. The
+project's rule (CLAUDE.md, "Attribution") allows such a model as an optional download the user chooses, provided
+none of its code goes into VapourBox or the deps bundle and its credit says no licence is stated. This report
+measures both, against what the pass already has: <code>afftdn</code> at the measured noise floor (the worker's
+Noise reduction) and DeepFilterNet (the <code>deepfilternet</code> add-on, the pass's Speech enhancement).</p>
+
+<h3>RNNoise model files</h3>
+<p>ffmpeg's <code>arnndn</code> is already in every deps bundle; only a model file (the rnnoise-nu text format,
+~300 KB) is needed. The files people use come from two repositories, neither with a licence file:</p>
+<ul>
+<li><code>richardpl/arnndn-models</code> @ <code>0fda24c4</code>: <code>std.rnnn</code> ("originally bundled with
+Xiph RNNoise implementation", its README says) and <code>bd</code>, <code>cb</code>, <code>lq</code>,
+<code>mp</code>, <code>sh</code> ("created by Gregor Richards").</li>
+<li><code>GregorR/rnnoise-models</code> @ <code>3eee541a</code>: the same five, as git blobs with identical object
+ids (byte-identical files), with each model's training notes. Its README says the models are "not creative and
+thus not subject to copyright", which is a claim, not a licence.</li>
+</ul>
+<p><b><code>std.rnnn</code> is Xiph's own model, weight for weight.</b> Read against
+<code>src/rnn_data.c</code> of xiph/rnnoise v0.1 (<code>cdf196b1</code>), every one of its 87,503 values and every
+layer's shape and activation agree; the other five differ in nearly every value. xiph/rnnoise is BSD-3-Clause
+(copyright Mozilla, Jean-Marc Valin, the Xiph.Org Foundation and Mark Borgerding, from its
+<code>COPYING</code>), so of the six, <code>std</code> alone has a stated licence.</p>
+<!--T:origin--><div class=tablewrap><table><caption>Each arnndn model file against xiph/rnnoise v0.1's src/rnn_data.c (BSD-3-Clause), weight by weight (rnnoise_std_origin.py).</caption><tr><th>Model</th><th>Values</th><th>Values differing from Xiph's</th><th>Identical to Xiph's v0.1 model</th></tr><tr><td>bd</td><td>87503</td><td>87038</td><td>no</td></tr><tr><td>cb</td><td>87503</td><td>86940</td><td>no</td></tr><tr><td>lq</td><td>87503</td><td>86968</td><td>no</td></tr><tr><td>mp</td><td>87503</td><td>86952</td><td>no</td></tr><tr><td>sh</td><td>87503</td><td>86989</td><td>no</td></tr><tr class=best><td>std</td><td>87503</td><td>0</td><td>yes</td></tr></table></div><!--/T:origin-->
+
+<h3>UVR-DeNoise model files</h3>
+<p><code>UVR-DeNoise.pth</code> (127 MB) and <code>UVR-DeNoise-Lite.pth</code> (18 MB) from
+<code>TRvlvr/model_repo</code>, release <code>all_public_uvr_models</code> (no licence, empty README, empty
+release notes). Ultimate Vocal Remover's VR model table (Anjok07/ultimatevocalremovergui @ <code>a5f88453</code>,
+<code>models/VR_Models/model_data/model_data.json</code>, keyed by the MD5 of each file's last 10,240,000 bytes)
+describes them:</p>
+<ul>
+<li><b>UVR-DeNoise</b> (<code>44c55d8b…</code>): band parameters <code>4band_v3</code> (four STFT bands at 7.35,
+7.35, 14.7 and 44.1 kHz, 672 bins combined), <code>nout 48</code>, <code>nout_lstm 128</code>: 31.7 M parameters.</li>
+<li><b>UVR-DeNoise-Lite</b> (<code>51ea8c43…</code>): <code>1band_sr44100_hl1024</code> (one 2048-point STFT),
+<code>nout 16</code>: 4.4 M parameters.</li>
+</ul>
+<p>Both are UVR's VR-architecture v5.1 network (three cascaded U-Nets with ASPP and a bidirectional LSTM), they
+run at <b>44.1 kHz</b>, and their "primary stem" is the <b>noise</b>: the network outputs a mask of what to take
+away, and the clean result is <code>(1 − mask)</code> times the input's magnitude with its own phase. UVR's code
+(the network, the STFT bands, the windowing) is MIT, both in UVR and in python-audio-separator, whose copy
+(0.49.1) is used here as the PyTorch reference.</p>
+
+<h2>2. Fixtures and metrics</h2>
+<p>Task #147's programmes (14 s at 48 kHz stereo, RMS −23 dBFS; <code>fixtures.py</code> is run, not copied):
+<b>speech</b> (<code>small_clip.mp4</code> 5–19 s), <b>music</b> (40–54 s) and <b>tone</b> (a 1 kHz sine over
+the music at −35 dBFS). Two noises on each:</p>
+<ul>
+<li><b>hiss</b>: #147's pink hiss at −43 dBFS, 20 dB below the programme, stationary.</li>
+<li><b>room</b> (new, <code>fixtures_noise.py</code>): low-passed pink noise (fans, air conditioning, traffic) with a
+little broadband hiss, its level wandering ±6 dB over 2–6 s, −40 dBFS on average. Non-stationary: the case
+stationary estimators handle worst and the neural models were trained for.</li>
+</ul>
+<p>Metrics are #147's (<code>common.py</code>, imported): <b>SI-SDR</b> of the aligned output against the clean
+reference, as a gain over the noisy input (ΔSDR); ventura8's two figures, <b>noise removed</b> in the frames the
+reference marks quiet and <b>programme deviation</b> (mean |dB|, 300–3400 Hz) in its loud frames; <b>clean
+SDR</b>, the candidate run on the clean reference; <b>lag</b> and length. One figure is added, because the first
+listen showed the models doing something none of these sees: <b>quiet programme</b>, over 50 ms windows where the
+clean reference is below −30 dBFS but at least 3 dB above the added noise in the same window (programme that is quiet but audible; programme at or under the noise can't be told from it), the median of the output's level
+minus the reference's, and the share of those windows more than 10 dB below it ("gated").</p>
+<div class="limit"><b>Limits.</b> The speech programme is a film clip's dialogue with its own room tone and a
+music bed under parts of it; the metrics count all of that as programme, as a soundtrack restorer must, so a
+speech-only model is penalised for taking it out. That is the right test for a video soundtrack and the wrong one
+for a speech-enhancement benchmark. SI-SDR weighs samples by energy, so it barely registers programme lost in
+quiet passages; the quiet-programme figure exists for that. Two synthetic noises on one clip are not a population
+of tapes, and there is no real capture with sound in the repository. No listening test: every figure is a signal
+metric. Apple Silicon only.</div>
+
+<h3>Decision rule (stated before the results)</h3>
+<p>#147's rule for a replacement method, here an alternative to <code>afftdn</code> or to DeepFilterNet in the
+pass's noise steps: <b>(a)</b> beats the step it would sit beside by ≥ 1 dB SI-SDR on its target programme without
+more programme deviation (speech against DeepFilterNet at the pass's default attenuation, 100, which already
+covers speech; any programme against <code>afftdn</code>); <b>(b)</b> moves no sound, or by a constant that can be
+compensated; <b>(c)</b> deterministic; <b>(d)</b> bounded memory, natively or by chunking shown to be exact or
+within a stated tolerance; <b>(e)</b> ≥ 10× real time on the CPU. For an add-on, also <b>(f)</b> runs on every
+platform it would list and <b>(g)</b> its credit can be written truthfully.</p>
+
+<h2>3. RNNoise through ffmpeg's <code>arnndn</code></h2>
+<!--T:facts--><div class=tablewrap><table><caption>What the bundled ffmpeg's arnndn does (rnnoise_facts.py, model std, the speech + hiss fixture).</caption><tr><th>Question</th><th>Measured</th></tr><tr><td>Rate it runs at</td><td>48 kHz only: fed 44.1 or 32 kHz, ffmpeg inserts aresample before it (output 48000 Hz)</td></tr><tr><td>Delay</td><td>480 samples (10 ms; a click train: 480), constant</td></tr><tr><td>Length</td><td>+0 frames: the last 10 ms of input are never output</td></tr><tr><td>Channels</td><td>independent: a silent channel stays silent (peak 0), the other channel is identical to the stereo run's (yes); identical channels stay identical (yes)</td></tr><tr><td>mix 0 … 1</td><td>exactly mix × output + (1 − mix) × the input delayed by 480 samples (largest difference 0)</td></tr><tr><td>mix −1</td><td>exactly the removed part (delayed input − output; largest difference 0)</td></tr><tr><td>Deterministic</td><td>two runs byte-identical: yes; one filter thread against the default: yes</td></tr></table></div><!--/T:facts-->
+<p>So in the pass it would be one more <code>-af</code> filter: at 48 kHz (the pass's render already is), its
+10 ms delay trimmed as <code>afftdn</code>'s 25 ms is (<code>atrim=start_sample=480</code>, then the length padded
+back), and <code>mix</code> as a strength control that is an exact dry/wet blend. It needs no runtime, holds no
+state beyond a frame, and runs at about 110× real time in 22 MB at any length (§6).</p>
+
+<h2>4. UVR-DeNoise on the AI runtime</h2>
+<p><b>It converts, and the converted path gives UVR's own output.</b>
+<code>Scripts/models/make_audio_uvr_denoise.py</code> loads each checkpoint with
+<code>torch.load(weights_only=True)</code> (no pickled code is needed) into the network as audio-separator builds
+it, <code>strict=True</code>, and exports UVR's <code>predict_mask</code> for one 512-frame window to ONNX (opset
+17, static shapes, each LSTM a single ONNX <code>LSTM</code> node). One change was needed: ASPP's
+<code>AdaptiveAvgPool2d((1, None))</code> exports as an <code>AveragePool</code> that Core ML's ML Program refuses
+("Required param 'pad' is missing": the session fails to compile), so it is exported as the mean over the
+frequency axis, the same operation. Core ML then takes 315 of 326 nodes in 8 partitions (the LSTMs stay on the
+CPU).</p>
+<!--T:conversion--><div class=tablewrap><table><caption>The exported networks (make_audio_uvr_denoise.py): the ONNX graph against UVR's network on one window (opset 17, torch 2.15.0, onnxruntime 1.31.1).</caption><tr><th>Model</th><th>Parameters</th><th>ONNX MB</th><th>Input</th><th>LSTM nodes</th><th>max |Δ| uniform</th><th>max |Δ| spectrogram-like</th></tr><tr><td>UVR-DeNoise</td><td>31,687,254</td><td>126.8</td><td>1×2×673×512</td><td>5</td><td>8.2e-06</td><td>1.6e-05</td></tr><tr><td>UVR-DeNoise-Lite</td><td>4,398,270</td><td>17.7</td><td>1×2×1025×512</td><td>5</td><td>2.2e-06</td><td>1.2e-05</td></tr></table></div><!--/T:conversion-->
+<p>Everything around the network is NumPy (<code>scripts/uvr_numpy.py</code>, no librosa, no SciPy): a port of
+UVR's band split, librosa's STFT and inverse STFT, SciPy's <code>resample_poly</code> (the only resampler UVR uses
+on ARM, and only at integer ratios), the windowing over 512 frames stepping 384, the input scaled by the file's
+largest magnitude, the aggression exponent, and the band recombination. Against UVR's own run through
+audio-separator, on the same 44.1 kHz input:</p>
+<!--T:parity--><div class=tablewrap><table><caption>End to end: the NumPy path with the ONNX network against UVR's own run (audio-separator 0.49.1, PyTorch, CPU) on the same 44.1 kHz input (parity.py). Times are of the model path alone, 14 s of audio.</caption><tr><th>Fixture</th><th>Model</th><th>Provider</th><th>SI-SDR vs UVR's output</th><th>max |Δ|</th><th>ours s</th><th>UVR's (PyTorch CPU) s</th></tr><tr><td>speech_room</td><td>UVR-DeNoise-Lite</td><td>CPU</td><td>138.4 dB</td><td>1.6e-07</td><td>0.82</td><td>5.0</td></tr><tr><td>speech_room</td><td>UVR-DeNoise-Lite</td><td>CoreML</td><td>139.0 dB</td><td>8.9e-08</td><td>0.40</td><td>5.0</td></tr><tr><td>speech_room</td><td>UVR-DeNoise</td><td>CPU</td><td>136.4 dB</td><td>1.8e-07</td><td>6.48</td><td>17.9</td></tr><tr><td>speech_room</td><td>UVR-DeNoise</td><td>CoreML</td><td>126.3 dB</td><td>1.2e-06</td><td>1.67</td><td>17.9</td></tr><tr><td>music_hiss</td><td>UVR-DeNoise-Lite</td><td>CPU</td><td>138.7 dB</td><td>8.9e-08</td><td>0.85</td><td>5.1</td></tr><tr><td>music_hiss</td><td>UVR-DeNoise-Lite</td><td>CoreML</td><td>142.7 dB</td><td>4.5e-08</td><td>0.37</td><td>5.1</td></tr><tr><td>music_hiss</td><td>UVR-DeNoise</td><td>CPU</td><td>137.9 dB</td><td>1.2e-07</td><td>6.43</td><td>17.4</td></tr><tr><td>music_hiss</td><td>UVR-DeNoise</td><td>CoreML</td><td>137.0 dB</td><td>1.2e-07</td><td>1.69</td><td>17.4</td></tr></table></div><!--/T:parity-->
+<p>126–143 dB SI-SDR is float rounding: the ONNX path is UVR, sample for sample to 1e-6. It is also 2.8–6× faster
+than UVR's PyTorch run on the same CPU, and Core ML another 2–4×. In the pass, the worker would resample 48 → 44.1
+kHz before it and back after (ffmpeg's <code>aresample</code>); that round trip alone costs nothing measurable
+(SI-SDR change +0.01 to +0.09 dB, the "round trip only" rows below). UVR's output ends 120–950 samples (3–22 ms) short
+of its input (its inverse STFT); the probe pads with silence, an add-on should feed it a little more input than it
+keeps (as the chunked path does).</p>
+
+<h2>5. Quality</h2>
+<!--T:hiss--><div class=tablewrap><table><caption>Pink hiss, −43 dBFS (20 dB below the programme; task #147's fixture). ΔSDR = SI-SDR gain over the noisy input (positive is better). Noise removed / programme deviation: ventura8's two figures on the speech programme. Quiet programme: 50 ms windows where the clean speech is below −30 dBFS but at least 3 dB above the added noise (29 % of the fixture). Clean SDR = the candidate run on the clean reference. Lag in samples.</caption><tr><th>Candidate</th><th>ΔSDR speech</th><th>ΔSDR music</th><th>ΔSDR tone</th><th>noise removed (speech pauses) dB</th><th>programme dev (speech) dB</th><th>quiet programme, median level change dB</th><th>quiet windows gated (&gt;10 dB down)</th><th>clean SDR speech</th><th>clean SDR music</th><th>lag</th></tr><tr class=best><td>afftdn nr=12 (worker default)</td><td>+0.78</td><td>−2.73</td><td>−0.98</td><td>1.8</td><td>2.03</td><td>+0.0</td><td>0 %</td><td>29.8</td><td>18.7</td><td>0</td></tr><tr><td>afftdn nr=24</td><td>+0.83</td><td>−3.42</td><td>−1.56</td><td>2.0</td><td>2.25</td><td>+0.0</td><td>0 %</td><td>29.6</td><td>17.7</td><td>0</td></tr><tr><td>DeepFilterNet -a 100 (pass default)</td><td>−12.61</td><td>−33.49</td><td>−43.00</td><td>25.6</td><td>11.98</td><td>−33.7</td><td>92 %</td><td>5.4</td><td>−16.1</td><td>0</td></tr><tr><td>DeepFilterNet -a 30</td><td>−12.18</td><td>−25.13</td><td>−10.39</td><td>21.3</td><td>7.89</td><td>−26.1</td><td>92 %</td><td>5.9</td><td>−5.7</td><td>0</td></tr><tr><td>DeepFilterNet -a 24</td><td>−11.75</td><td>−20.77</td><td>−6.07</td><td>18.1</td><td>6.58</td><td>−21.7</td><td>92 %</td><td>6.4</td><td>−0.9</td><td>0</td></tr><tr><td>DeepFilterNet -a 18</td><td>−10.88</td><td>−15.41</td><td>−3.38</td><td>13.9</td><td>5.15</td><td>−16.4</td><td>89 %</td><td>7.4</td><td>4.8</td><td>0</td></tr><tr><td>DeepFilterNet -a 12</td><td>−9.08</td><td>−9.24</td><td>−2.18</td><td>9.1</td><td>3.71</td><td>−10.9</td><td>72 %</td><td>9.4</td><td>11.6</td><td>0</td></tr><tr><td>DeepFilterNet -a 6</td><td>−5.20</td><td>−3.24</td><td>−1.75</td><td>4.3</td><td>2.52</td><td>−5.2</td><td>0 %</td><td>14.1</td><td>19.9</td><td>0</td></tr><tr><td>arnndn std</td><td>−6.11</td><td>−17.77</td><td>−8.23</td><td>18.2</td><td>3.52</td><td>−5.6</td><td>34 %</td><td>12.4</td><td>2.3</td><td>480</td></tr><tr><td>arnndn bd</td><td>−11.78</td><td>−17.89</td><td>−20.76</td><td>11.8</td><td>4.76</td><td>−16.0</td><td>76 %</td><td>5.3</td><td>0.7</td><td>480</td></tr><tr><td>arnndn cb</td><td>−10.73</td><td>−16.47</td><td>−17.85</td><td>11.1</td><td>4.65</td><td>−14.4</td><td>71 %</td><td>8.6</td><td>5.5</td><td>480</td></tr><tr><td>arnndn lq</td><td>−14.60</td><td>−22.89</td><td>−18.35</td><td>17.1</td><td>7.98</td><td>−15.8</td><td>85 %</td><td>6.2</td><td>−2.6</td><td>480</td></tr><tr><td>arnndn mp</td><td>−16.26</td><td>−18.71</td><td>−17.90</td><td>10.9</td><td>7.56</td><td>−17.4</td><td>86 %</td><td>5.4</td><td>2.7</td><td>480</td></tr><tr><td>arnndn sh</td><td>−15.85</td><td>−17.46</td><td>−20.65</td><td>15.7</td><td>7.04</td><td>−18.6</td><td>92 %</td><td>4.6</td><td>2.3</td><td>480</td></tr><tr><td>arnndn std mix=0.75</td><td>−3.84</td><td>−13.35</td><td>−5.81</td><td>9.7</td><td>2.85</td><td>−3.9</td><td>0 %</td><td>15.1</td><td>6.7</td><td>480</td></tr><tr><td>arnndn std mix=0.5</td><td>−1.45</td><td>−8.57</td><td>−2.99</td><td>5.1</td><td>2.39</td><td>−2.2</td><td>0 %</td><td>18.8</td><td>11.8</td><td>480</td></tr><tr><td>arnndn std mix=0.25</td><td>+0.20</td><td>−3.24</td><td>−0.50</td><td>2.2</td><td>2.13</td><td>−0.5</td><td>0 %</td><td>24.7</td><td>18.9</td><td>480</td></tr><tr class=best><td>UVR-DeNoise</td><td>−3.22</td><td>−1.42</td><td>+2.21</td><td>24.3</td><td>9.43</td><td>−28.6</td><td>71 %</td><td>19.4</td><td>21.4</td><td>0</td></tr><tr><td>UVR-DeNoise aggression 10</td><td>−3.19</td><td>−1.42</td><td>+2.16</td><td>24.0</td><td>9.30</td><td>−28.1</td><td>71 %</td><td>19.4</td><td>21.4</td><td>0</td></tr><tr><td>UVR-DeNoise-Lite</td><td>−3.77</td><td>−2.43</td><td>+0.53</td><td>20.0</td><td>4.20</td><td>−14.8</td><td>61 %</td><td>17.6</td><td>18.7</td><td>0</td></tr><tr><td>44.1 kHz round trip only</td><td>+0.09</td><td>+0.09</td><td>+0.08</td><td>0.1</td><td>2.07</td><td>+0.4</td><td>0 %</td><td>96.1</td><td>93.8</td><td>0</td></tr></table></div><!--/T:hiss-->
+<!--T:room--><div class=tablewrap><table><caption>Room noise (low-passed pink plus a little hiss, level wandering ±6 dB, −40 dBFS mean). Columns as above.</caption><tr><th>Candidate</th><th>ΔSDR speech</th><th>ΔSDR music</th><th>ΔSDR tone</th><th>noise removed (speech pauses) dB</th><th>programme dev (speech) dB</th><th>quiet programme, median level change dB</th><th>quiet windows gated (&gt;10 dB down)</th><th>lag</th></tr><tr class=best><td>afftdn nr=12 (worker default)</td><td>+0.03</td><td>−1.68</td><td>−0.23</td><td>0.8</td><td>2.27</td><td>+0.2</td><td>0 %</td><td>0</td></tr><tr><td>afftdn nr=24</td><td>+0.03</td><td>−2.15</td><td>−0.59</td><td>0.8</td><td>2.34</td><td>+0.2</td><td>0 %</td><td>0</td></tr><tr><td>DeepFilterNet -a 100 (pass default)</td><td>−10.03</td><td>−30.58</td><td>−41.16</td><td>28.8</td><td>11.86</td><td>−38.4</td><td>90 %</td><td>0</td></tr><tr><td>DeepFilterNet -a 30</td><td>−9.60</td><td>−22.12</td><td>−9.13</td><td>22.6</td><td>7.73</td><td>−26.7</td><td>90 %</td><td>0</td></tr><tr><td>DeepFilterNet -a 24</td><td>−9.16</td><td>−17.74</td><td>−5.12</td><td>18.8</td><td>6.42</td><td>−21.8</td><td>88 %</td><td>0</td></tr><tr><td>DeepFilterNet -a 18</td><td>−8.29</td><td>−12.45</td><td>−2.66</td><td>14.2</td><td>5.02</td><td>−16.5</td><td>88 %</td><td>0</td></tr><tr><td>DeepFilterNet -a 12</td><td>−6.51</td><td>−6.65</td><td>−1.52</td><td>9.2</td><td>3.70</td><td>−10.8</td><td>74 %</td><td>0</td></tr><tr><td>DeepFilterNet -a 6</td><td>−2.95</td><td>−1.89</td><td>−1.06</td><td>4.3</td><td>2.66</td><td>−4.9</td><td>0 %</td><td>0</td></tr><tr><td>arnndn std</td><td>−5.12</td><td>−15.15</td><td>−5.34</td><td>23.4</td><td>4.22</td><td>−5.4</td><td>29 %</td><td>480</td></tr><tr><td>arnndn bd</td><td>−9.89</td><td>−15.31</td><td>−17.90</td><td>9.8</td><td>5.25</td><td>−17.1</td><td>86 %</td><td>480</td></tr><tr><td>arnndn cb</td><td>−8.00</td><td>−13.25</td><td>−15.03</td><td>5.9</td><td>4.82</td><td>−11.9</td><td>64 %</td><td>480</td></tr><tr><td>arnndn lq</td><td>−11.34</td><td>−21.85</td><td>−16.87</td><td>19.1</td><td>7.44</td><td>−17.7</td><td>86 %</td><td>480</td></tr><tr><td>arnndn mp</td><td>−11.96</td><td>−14.54</td><td>−15.00</td><td>9.0</td><td>6.88</td><td>−10.9</td><td>62 %</td><td>480</td></tr><tr><td>arnndn sh</td><td>−12.64</td><td>−14.91</td><td>−18.57</td><td>14.1</td><td>6.70</td><td>−19.6</td><td>86 %</td><td>480</td></tr><tr><td>arnndn std mix=0.75</td><td>−2.78</td><td>−10.65</td><td>−3.00</td><td>10.4</td><td>3.37</td><td>−3.8</td><td>2 %</td><td>480</td></tr><tr><td>arnndn std mix=0.5</td><td>−0.54</td><td>−6.05</td><td>−0.64</td><td>5.3</td><td>2.80</td><td>−2.0</td><td>0 %</td><td>480</td></tr><tr><td>arnndn std mix=0.25</td><td>+0.63</td><td>−1.73</td><td>+0.64</td><td>2.2</td><td>2.44</td><td>−0.6</td><td>0 %</td><td>480</td></tr><tr class=best><td>UVR-DeNoise</td><td>+0.07</td><td>+0.53</td><td>+3.53</td><td>26.3</td><td>3.69</td><td>−18.3</td><td>59 %</td><td>0</td></tr><tr><td>UVR-DeNoise aggression 10</td><td>+0.09</td><td>+0.52</td><td>+3.46</td><td>26.0</td><td>3.60</td><td>−18.0</td><td>57 %</td><td>0</td></tr><tr><td>UVR-DeNoise-Lite</td><td>−0.99</td><td>−0.13</td><td>+2.58</td><td>21.9</td><td>4.26</td><td>−9.9</td><td>48 %</td><td>0</td></tr><tr><td>44.1 kHz round trip only</td><td>+0.01</td><td>+0.01</td><td>+0.00</td><td>0.0</td><td>2.36</td><td>+0.5</td><td>0 %</td><td>0</td></tr></table></div><!--/T:room-->
+<figure><a href="img/3-tradeoff.png"><img src="img/3-tradeoff.png" width="100%" alt="Noise removed against SI-SDR change, per candidate"></a>
+<figcaption>Figure 1. Left and middle: noise removed in the speech's pauses against the SI-SDR change, each
+family's strength sweep joined (DeepFilterNet's attenuation limit 6 … 100 dB, RNNoise's <code>mix</code>
+0.25 … 1). Up and right is better. Right: music with hiss, SI-SDR change against the damage done to the
+clean music. UVR (blue) sits far above the two speech models at the same noise removal, and is the only
+neural model that leaves music nearly alone.</figcaption></figure>
+<figure><a href="img/2-music-hiss-spectrograms.png"><img src="img/2-music-hiss-spectrograms.png" width="100%" alt="Music with hiss through each denoiser"></a>
+<figcaption>Figure 2. Music with pink hiss, 0–8 kHz. DeepFilterNet removes the music with the hiss; RNNoise
+chops it; UVR-DeNoise leaves the music and the hiss under it as they were (the hiss above the music's 5.5 kHz
+top too). <code>afftdn</code> takes a little hiss off and some music with it.</figcaption></figure>
+<ul>
+<li><b>RNNoise (every model) loses SI-SDR on every programme</b>: the original model −6.1 / −5.1 dB on speech
+(hiss / room), −17.8 / −15.2 on music; Gregor Richards' five are worse still (−8 to −16 on speech). It is a speech
+gate, like DeepFilterNet: it chops music. At equal noise removal it is the gentler of the two on speech (Figure
+1): the original model removes 18–23 dB in the pauses at −6.1 / −5.1 dB, where DeepFilterNet removing 18–19 dB
+(<code>-a 24</code>) is at −11.8 / −9.2. Its <code>mix</code> trades removal for damage linearly; at 0.25 it
+removes 2 dB, about what <code>afftdn</code> removes, and ties it.</li>
+<li><b>UVR-DeNoise removes as much noise from the pauses as DeepFilterNet</b> (24–26 dB against 26–29) <b>at
+9–10 dB better SI-SDR</b> (−3.2 / +0.1 against −12.6 / −10.0) and a third of the programme deviation on room noise
+(3.7 against 11.9 dB), and it leaves music nearly as it was (−1.4 / +0.5 dB; the clean music comes back at 21 dB
+SI-SDR, DeepFilterNet's at −16). The Lite model is 0.5–1 dB behind it on speech and music and takes less of
+the quiet programme (next point). Aggression 10 is within 0.1 dB of the default 5.</li>
+<li><b>Against <code>afftdn</code>, neither model gains SI-SDR on speech</b> (UVR −3.2 against +0.8 with hiss,
++0.1 against +0.03 with room noise) but they remove 20–26 dB in the pauses where <code>afftdn</code> removes 1–2.
+On music UVR-DeNoise is 1.3–2.2 dB ahead of <code>afftdn</code>, not by removing hiss (it removes none under music:
+Figure 2) but by leaving the music alone where <code>afftdn</code> costs it 1.7–2.7 dB.</li>
+<li><b>Every neural model gates quiet programme, and SI-SDR barely sees it.</b> In the 50 ms windows where the
+clean speech is quiet (below −30 dBFS) but at least 3 dB above the noise (21–29 % of the fixture), UVR-DeNoise
+puts 59–71 % more than 10 dB down (median −18 to −29 dB), the Lite model 48–61 % (median −10 to −15), the original
+RNNoise model 29–34 % (−5.4 to −5.6), DeepFilterNet 90–93 % (−34 to −38). <code>afftdn</code> gates none. That is
+dialogue tails, room tone and quiet music under the noise floor's level going silent (Figure 3): a noise gate's
+behaviour, not a denoiser's. On a soundtrack it would be heard as pumping between lines.</li>
+</ul>
+<figure><a href="img/4-quiet-programme-levels.png"><img src="img/4-quiet-programme-levels.png" width="100%" alt="50 ms levels over the speech's quiet stretch"></a>
+<figcaption>Figure 3. Speech with room noise, 2–10 s, level per 50 ms. From 3 to 7 s the programme is below the
+noise (grey): every model removes it with the noise, and nothing could tell them apart. From 7.3 to 9 s it is
+quiet but 5–15 dB above the noise: <code>afftdn</code> and RNNoise keep it, UVR-DeNoise cuts it by 15–25 dB, the
+Lite model in places, DeepFilterNet entirely.</figcaption></figure>
+<figure><a href="img/1-speech-room-spectrograms.png"><img src="img/1-speech-room-spectrograms.png" width="100%" alt="Speech with room noise through each denoiser"></a>
+<figcaption>Figure 4. Speech with room noise, 0–8 kHz. The same stretch as Figure 3: the models clear the
+pauses where <code>afftdn</code> leaves the noise, and take the quiet stretch at 3–9 s with it.</figcaption></figure>
+
+<h2>6. Cost: speed, memory, chunking, determinism</h2>
+<!--T:speed--><div class=tablewrap><table><caption>Speed and peak memory on the speech + room fixture tiled to 1 and 10 minutes (48 kHz stereo float WAV; one process per run, timed whole: decode, resampling, model, write; M1-class Apple Silicon). ×RT = minutes of audio per minute of wall time. Session = seconds to create the ONNX Runtime session (Core ML compiles there and on the first run).</caption><tr><th>Run</th><th>1 min ×RT</th><th>1 min MB</th><th>10 min ×RT</th><th>10 min MB</th><th>session s</th></tr><tr><td>afftdn (worker)</td><td>274.2</td><td>21</td><td>313.9</td><td>21</td><td>–</td></tr><tr><td>arnndn std</td><td>109.6</td><td>22</td><td>116.7</td><td>22</td><td>–</td></tr><tr><td>DeepFilterNet -a 100</td><td>12.3</td><td>149</td><td>12.8</td><td>771</td><td>–</td></tr><tr><td>UVR-DeNoise-Lite, CPU</td><td>16.6</td><td>1290</td><td>14.4</td><td>2852</td><td>0.1</td></tr><tr><td>UVR-DeNoise-Lite, Core ML</td><td>18.7</td><td>1252</td><td>32.2</td><td>2856</td><td>1.1</td></tr><tr><td>UVR-DeNoise-Lite, CPU, 60 s chunks</td><td>11.6</td><td>1358</td><td>15.5</td><td>2245</td><td>0.2</td></tr><tr><td>UVR-DeNoise, CPU</td><td>2.0</td><td>2054</td><td>1.9</td><td>2840</td><td>0.1</td></tr><tr><td>UVR-DeNoise, Core ML</td><td>6.0</td><td>1505</td><td>not measured*</td><td>not measured*</td><td>2.7</td></tr><tr><td>UVR-DeNoise, Core ML, 60 s chunks</td><td>7.0</td><td>1410</td><td>8.9</td><td>2134</td><td>1.4</td></tr></table></div><p class=limit>* UVR-DeNoise, Core ML: whole-file at 10 minutes swapped on the 8 GB test machine (the run spent 6 minutes with 26 s of CPU time and was stopped); the 60 s chunks row is the one that matters.</p><!--/T:speed-->
+<ul>
+<li><b>RNNoise</b> runs at ~110× real time in 22 MB at any length, like any ffmpeg filter.</li>
+<li><b>UVR-DeNoise-Lite</b> runs at 12–17× real time on the CPU and 19–32× with Core ML, timed whole (decode,
+two resamplings, the model, writing). An earlier run of the same command, with the machine under more memory
+pressure (a first run of <code>cost.py</code>, its rows not kept in <code>data/</code>), measured 9.9× at 1 minute and 9.6× at 10 on the CPU: it is close to rule (e)'s 10× on an M1, and x86
+and Windows were not measured.</li>
+<li><b>UVR-DeNoise</b> runs at 1.9× real time on the CPU and 6–9× with Core ML: a 2-hour capture would take an
+hour on the CPU. It fails (e) everywhere.</li>
+<li><b>Memory.</b> The probe's driver holds whole signals, so its memory grows with the length for every UVR row
+(1.3–2.9 GB here) and is not what an add-on would use: an add-on would stream the file through the 60 s pieces
+below, holding one piece's spectrogram. <b>DeepFilterNet, the shipped add-on, also grows with the length</b>:
+149 MB at 1 minute, 771 MB at 10, about 69 MB a minute, which would be ~8 GB for a 2-hour capture. A 30-minute run
+thrashed on this 8 GB machine (14 minutes of wall time for 1.7 of CPU when stopped). That is a finding about the
+pass as it ships, outside this probe's question, and is task #156.</li>
+</ul>
+<!--T:determinism--><div class=tablewrap><table><caption>Two runs on the same 14 s input: byte-identical output? And Core ML against CPU for the same model.</caption><tr><th>Run</th><th>Identical</th><th>Between them</th></tr><tr><td>afftdn (worker)</td><td>yes</td><td></td></tr><tr><td>arnndn std</td><td>yes</td><td></td></tr><tr><td>DeepFilterNet -a 100</td><td>yes</td><td></td></tr><tr><td>UVR-DeNoise-Lite, CPU</td><td>yes</td><td></td></tr><tr><td>UVR-DeNoise-Lite, Core ML</td><td>yes</td><td></td></tr><tr><td>UVR-DeNoise, CPU</td><td>yes</td><td></td></tr><tr><td>UVR-DeNoise, Core ML</td><td>yes</td><td></td></tr><tr><td>UVR-DeNoise-Lite: Core ML vs CPU</td><td>no</td><td>SI-SDR 139.8 dB, max |Δ| 1.5e-07</td></tr><tr><td>UVR-DeNoise: Core ML vs CPU</td><td>no</td><td>SI-SDR 125.5 dB, max |Δ| 1.3e-06</td></tr></table></div><!--/T:determinism-->
+<!--T:chunking--><div class=tablewrap><table><caption>3 minutes, whole against pieces with 2 s linear cross-fades, each piece scaled by its own largest magnitude (Core ML).</caption><tr><th>Model</th><th>Chunk s</th><th>SI-SDR chunked vs whole</th><th>max |Δ| near seams</th><th>max |Δ| elsewhere</th><th>SI-SDR vs clean, whole</th><th>SI-SDR vs clean, chunked</th></tr><tr><td>UVR-DeNoise-Lite</td><td>30</td><td>27.3</td><td>7.00e-02</td><td>1.66e-01</td><td>15.45</td><td>15.92</td></tr><tr><td>UVR-DeNoise-Lite</td><td>60</td><td>28.8</td><td>7.79e-02</td><td>2.25e-01</td><td>15.45</td><td>15.83</td></tr><tr><td>UVR-DeNoise</td><td>30</td><td>34.4</td><td>2.49e-02</td><td>1.22e-01</td><td>16.99</td><td>16.93</td></tr><tr><td>UVR-DeNoise</td><td>60</td><td>32.8</td><td>3.70e-02</td><td>3.10e-01</td><td>16.99</td><td>17.01</td></tr></table></div><!--/T:chunking-->
+<p>Chunked UVR is not identical to whole-file UVR (SI-SDR 27–34 dB between them, differences everywhere, not
+only at the seams): UVR scales the network's input by the whole file's largest magnitude, and each piece is scaled
+by its own. Against the clean reference the chunked output is as good or slightly better (within 0.4 dB). So
+chunking is within tolerance, not exact; an add-on could also scale every piece by a largest magnitude measured in
+a first pass.</p>
+
+<h2>7. Licences and attribution</h2>
+<ul>
+<li><b>RNNoise <code>std.rnnn</code></b>: BSD-3-Clause, as xiph/rnnoise v0.1's weights (§1). Its <code>COPYING</code>
+names Mozilla, Jean-Marc Valin, the Xiph.Org Foundation and Mark Borgerding. The other five: no licence stated; Gregor Richards' README says they are "not subject to
+copyright", which an add-on's credit would quote, not rely on. ffmpeg's <code>arnndn</code> is already in the
+bundle (FFmpeg's LGPL).</li>
+<li><b>UVR-DeNoise / -Lite</b>: the weights state no licence (TRvlvr/model_repo); per CLAUDE.md they may only be a
+user-chosen add-on whose credit says so, never in the bundle. The conversion and the NumPy path port MIT code (UVR
+by Anjok07 and contributors; python-audio-separator): an add-on would credit UVR's MIT copyright line read from
+its <code>LICENSE</code> at the time, and the ONNX files we would host must sit beside a statement that the
+weights' licence is not stated.</li>
+</ul>
+
+<h2>8. Decisions</h2>
+<div class="tablewrap"><table><caption>Each candidate against the rule (a)–(g)</caption>
+<tr><th>Candidate</th><th>Decision</th><th>Reason</th></tr>
+<tr class=best><td>UVR-DeNoise-Lite</td><td>Adopt as an add-on beside DeepFilterNet (task #155), on conditions</td>
+<td>(a) against DeepFilterNet on speech: +8.8 / +9.0 dB SI-SDR, a third of its programme deviation, and music kept
+(−2.4 / −0.1 dB against −33.5 / −30.6); against <code>afftdn</code> it gains no SI-SDR on speech but removes 20–22 dB
+in pauses instead of 1–2; (b) no delay, length kept (pad its short tail); (c) deterministic, Core ML within
+1.5e-7 of the CPU; (d) chunked within 0.4 dB of whole-file against the clean reference; (e) 12–17× real time
+on an M1's CPU, 19–32× with Core ML, but 9.6–9.9× in one run, and x86 / Windows unmeasured; (f) on
+<code>ai-runtime</code>, every platform, unmeasured off macOS; (g) "no licence stated". Conditions: the
+follow-up measures CPU speed on x86 and Windows first, and gives it a strength (a dry/wet mix) because it gates
+half the quiet programme above the noise</td></tr>
+<tr><td>UVR-DeNoise</td><td>Not adopted</td><td>Fails (e): 1.9× real time on the CPU, 6–9× with Core ML (a 2-hour
+capture: an hour on the CPU). Its quality is at most a decibel ahead of the Lite model's, and it gates more of the
+quiet programme (59–71 % of windows, against 48–61 %)</td></tr>
+<tr><td>RNNoise <code>std</code> (Xiph's model, BSD-3)</td><td>Not adopted while UVR-DeNoise-Lite is; the
+fallback if it isn't</td><td>Passes the rule against DeepFilterNet on speech (+6.5 / +4.9 dB, deviation 3.5 against
+12.0, gates 29–34 % of the quiet programme against 90–93 %), is the cheapest by far (110×, 22 MB, a 300 KB file,
+no runtime, a licence). But it is a speech gate (music −17.8 / −15.2 dB) and UVR-DeNoise-Lite beats it on every
+SI-SDR column. If the Lite model's follow-up finds it below 10× on x86, this is the light alternative to
+DeepFilterNet</td></tr>
+<tr><td>RNNoise <code>bd</code>, <code>cb</code>, <code>lq</code>, <code>mp</code>, <code>sh</code></td><td>Not
+adopted</td><td>Worse than the original model on every column (−8 to −16 dB on speech) and no licence stated</td></tr>
+<tr><td>DeepFilterNet (shipped)</td><td>No change here; a memory follow-up</td><td>Its memory grows ~69 MB per
+minute of input (§6); a 2-hour capture is not covered by any test</td></tr>
+</table></div>
+<h2>9. Not tested</h2>
+<ul>
+<li>Real tape captures (none with sound in the repository), and real room noise: both noises are synthetic.</li>
+<li>Listening tests. Every figure here is a signal metric.</li>
+<li>x86, Windows (DirectML) and Linux runs of the ONNX models; Intel Macs, which run every <code>ai-runtime</code>
+model on the CPU (task #94).</li>
+<li>UVR's options beyond its defaults other than aggression 10: TTA, post-processing, high-end processing, other
+window sizes. UVR on x86 resamples its output bands with libsamplerate's <code>sinc_fastest</code> instead of the
+polyphase filter used here (UVR's <code>spec_utils.wav_resolution</code>); the NumPy path follows the ARM choice.</li>
+<li>The other RNNoise generation (xiph/rnnoise 0.2's larger models), which ffmpeg's <code>arnndn</code> cannot
+read.</li>
+</ul>
+
+<h2>10. Reproduce</h2>
+<pre>WORK=/scratch/dir PYTHON=/venv/bin/python ./scripts/run.sh</pre>
+<p>Needs a Python with NumPy, Matplotlib, torch, onnx, onnxruntime 1.31.1 and audio-separator 0.49.1 (the exact
+versions are in <code>data/environment.txt</code>), the deps bundle's ffmpeg (<code>FFMPEG</code>), and, for
+DeepFilterNet's rows, the add-on (<code>DEEP_FILTER</code>). <code>fetch_models.py</code> downloads the ten model
+files, each checked by SHA-256, into <code>$WORK/models</code>: the only step that uses the network. The ONNX
+files are made by <code>Scripts/models/make_audio_uvr_denoise.py</code> into <code>$WORK/onnx</code>; nothing is
+hosted. <code>data/*.json</code> hold every figure; <code>render.py</code> writes the tables above from them.
+The scripts import task #147's helpers and fixtures from
+<code>../issue-164-audio-restoration-candidates/scripts/</code>.</p>
+</main>
+</body>
+</html>

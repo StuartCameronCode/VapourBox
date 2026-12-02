@@ -1,0 +1,108 @@
+{
+ "models": {
+  "bd": {
+   "identical_to_xiph_v0_1": false,
+   "same_layer_shapes_as_xiph": false,
+   "trailing_values": 0,
+   "values": 87503,
+   "values_differing_from_xiph": 87038
+  },
+  "cb": {
+   "identical_to_xiph_v0_1": false,
+   "same_layer_shapes_as_xiph": false,
+   "trailing_values": 0,
+   "values": 87503,
+   "values_differing_from_xiph": 86940
+  },
+  "lq": {
+   "identical_to_xiph_v0_1": false,
+   "same_layer_shapes_as_xiph": false,
+   "trailing_values": 0,
+   "values": 87503,
+   "values_differing_from_xiph": 86968
+  },
+  "mp": {
+   "identical_to_xiph_v0_1": false,
+   "same_layer_shapes_as_xiph": false,
+   "trailing_values": 0,
+   "values": 87503,
+   "values_differing_from_xiph": 86952
+  },
+  "sh": {
+   "identical_to_xiph_v0_1": false,
+   "same_layer_shapes_as_xiph": false,
+   "trailing_values": 0,
+   "values": 87503,
+   "values_differing_from_xiph": 86989
+  },
+  "std": {
+   "identical_to_xiph_v0_1": true,
+   "same_layer_shapes_as_xiph": true,
+   "trailing_values": 0,
+   "values": 87503,
+   "values_differing_from_xiph": 0
+  }
+ },
+ "xiph_layers": [
+  {
+   "count": 1032,
+   "head": [
+    42,
+    24,
+    0
+   ],
+   "kind": "DenseLayer",
+   "name": "input_dense"
+  },
+  {
+   "count": 3528,
+   "head": [
+    24,
+    24,
+    2
+   ],
+   "kind": "GRULayer",
+   "name": "vad_gru"
+  },
+  {
+   "count": 20016,
+   "head": [
+    90,
+    48,
+    2
+   ],
+   "kind": "GRULayer",
+   "name": "noise_gru"
+  },
+  {
+   "count": 60768,
+   "head": [
+    114,
+    96,
+    2
+   ],
+   "kind": "GRULayer",
+   "name": "denoise_gru"
+  },
+  {
+   "count": 2134,
+   "head": [
+    96,
+    22,
+    1
+   ],
+   "kind": "DenseLayer",
+   "name": "denoise_output"
+  },
+  {
+   "count": 25,
+   "head": [
+    24,
+    1,
+    1
+   ],
+   "kind": "DenseLayer",
+   "name": "vad_output"
+  }
+ ]
+}

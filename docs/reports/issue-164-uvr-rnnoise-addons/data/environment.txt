@@ -1,0 +1,13 @@
+audio-separator==0.49.1
+audioread==3.1.0
+librosa==1.0.1
+matplotlib==3.11.2
+numpy==2.5.5
+onnx==1.23.2
+onnxruntime==1.31.1
+resampy==0.4.3
+scipy==1.18.1
+soundfile==0.14.0
+soxr==1.2.0
+torch==2.15.0
+python 3.14.7

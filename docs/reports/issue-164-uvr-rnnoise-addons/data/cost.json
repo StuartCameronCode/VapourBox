@@ -1,0 +1,276 @@
+{
+ "chunking": [
+  {
+   "chunk_secs": 30,
+   "max_abs_diff_elsewhere": 0.16609042882919312,
+   "max_abs_diff_near_seams": 0.07001598179340363,
+   "op": "UVR-DeNoise-Lite",
+   "sdr_chunked_vs_whole": 27.3,
+   "sdr_vs_reference_chunked": 15.92,
+   "sdr_vs_reference_whole": 15.45
+  },
+  {
+   "chunk_secs": 60,
+   "max_abs_diff_elsewhere": 0.22519858181476593,
+   "max_abs_diff_near_seams": 0.07791601121425629,
+   "op": "UVR-DeNoise-Lite",
+   "sdr_chunked_vs_whole": 28.8,
+   "sdr_vs_reference_chunked": 15.83,
+   "sdr_vs_reference_whole": 15.45
+  },
+  {
+   "chunk_secs": 30,
+   "max_abs_diff_elsewhere": 0.12194029986858368,
+   "max_abs_diff_near_seams": 0.02486901730298996,
+   "op": "UVR-DeNoise",
+   "sdr_chunked_vs_whole": 34.4,
+   "sdr_vs_reference_chunked": 16.93,
+   "sdr_vs_reference_whole": 16.99
+  },
+  {
+   "chunk_secs": 60,
+   "max_abs_diff_elsewhere": 0.31028124690055847,
+   "max_abs_diff_near_seams": 0.03698344528675079,
+   "op": "UVR-DeNoise",
+   "sdr_chunked_vs_whole": 32.8,
+   "sdr_vs_reference_chunked": 17.01,
+   "sdr_vs_reference_whole": 16.99
+  }
+ ],
+ "determinism": [
+  {
+   "identical": true,
+   "op": "afftdn (worker)"
+  },
+  {
+   "identical": true,
+   "op": "arnndn std"
+  },
+  {
+   "identical": true,
+   "op": "DeepFilterNet -a 100"
+  },
+  {
+   "identical": true,
+   "op": "UVR-DeNoise-Lite, CPU"
+  },
+  {
+   "identical": true,
+   "op": "UVR-DeNoise-Lite, Core ML"
+  },
+  {
+   "identical": true,
+   "op": "UVR-DeNoise, CPU"
+  },
+  {
+   "identical": true,
+   "op": "UVR-DeNoise, Core ML"
+  },
+  {
+   "identical": false,
+   "max_abs_diff": 1.4901161193847656e-07,
+   "op": "UVR-DeNoise-Lite: Core ML vs CPU",
+   "sdr_between": 139.8
+  },
+  {
+   "identical": false,
+   "max_abs_diff": 1.339241862297058e-06,
+   "op": "UVR-DeNoise: Core ML vs CPU",
+   "sdr_between": 125.5
+  }
+ ],
+ "speed": [
+  {
+   "op": "afftdn (worker)",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 21,
+     "realtime_x": 274.25,
+     "secs": 0.22
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 21,
+     "realtime_x": 313.88,
+     "secs": 1.91
+    }
+   ]
+  },
+  {
+   "op": "arnndn std",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 22,
+     "realtime_x": 109.62,
+     "secs": 0.55
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 22,
+     "realtime_x": 116.67,
+     "secs": 5.14
+    }
+   ]
+  },
+  {
+   "op": "DeepFilterNet -a 100",
+   "runs": [
+    {
+     "minutes": 1,
+     "peak_rss_mb": 149,
+     "realtime_x": 12.28,
+     "secs": 4.88
+    },
+    {
+     "minutes": 10,
+     "peak_rss_mb": 771,
+     "realtime_x": 12.79,
+     "secs": 46.92
+    }
+   ]
+  },
+  {
+   "op": "UVR-DeNoise-Lite, CPU",
+   "runs": [
+    {
+     "frames": 2880000,
+     "minutes": 1,
+     "model_secs": 2.91,
+     "peak_rss_mb": 1290,
+     "provider": "CPUExecutionProvider",
+     "realtime_x": 16.56,
+     "secs": 3.62,
+     "session_secs": 0.06
+    },
+    {
+     "frames": 28800000,
+     "minutes": 10,
+     "model_secs": 36.87,
+     "peak_rss_mb": 2852,
+     "provider": "CPUExecutionProvider",
+     "realtime_x": 14.45,
+     "secs": 41.54,
+     "session_secs": 0.03
+    }
+   ]
+  },
+  {
+   "op": "UVR-DeNoise-Lite, Core ML",
+   "runs": [
+    {
+     "frames": 2880000,
+     "minutes": 1,
+     "model_secs": 1.52,
+     "peak_rss_mb": 1252,
+     "provider": "CoreMLExecutionProvider",
+     "realtime_x": 18.71,
+     "secs": 3.21,
+     "session_secs": 1.05
+    },
+    {
+     "frames": 28800000,
+     "minutes": 10,
+     "model_secs": 13.36,
+     "peak_rss_mb": 2856,
+     "provider": "CoreMLExecutionProvider",
+     "realtime_x": 32.17,
+     "secs": 18.65,
+     "session_secs": 0.78
+    }
+   ]
+  },
+  {
+   "op": "UVR-DeNoise-Lite, CPU, 60 s chunks",
+   "runs": [
+    {
+     "frames": 2880000,
+     "minutes": 1,
+     "model_secs": 3.25,
+     "peak_rss_mb": 1358,
+     "provider": "CPUExecutionProvider",
+     "realtime_x": 11.63,
+     "secs": 5.16,
+     "session_secs": 0.19
+    },
+    {
+     "frames": 28800000,
+     "minutes": 10,
+     "model_secs": 35.62,
+     "peak_rss_mb": 2245,
+     "provider": "CPUExecutionProvider",
+     "realtime_x": 15.54,
+     "secs": 38.62,
+     "session_secs": 0.03
+    }
+   ]
+  },
+  {
+   "op": "UVR-DeNoise, CPU",
+   "runs": [
+    {
+     "frames": 2880000,
+     "minutes": 1,
+     "model_secs": 29.92,
+     "peak_rss_mb": 2054,
+     "provider": "CPUExecutionProvider",
+     "realtime_x": 1.96,
+     "secs": 30.6,
+     "session_secs": 0.12
+    },
+    {
+     "frames": 28800000,
+     "minutes": 10,
+     "model_secs": 311.2,
+     "peak_rss_mb": 2840,
+     "provider": "CPUExecutionProvider",
+     "realtime_x": 1.9,
+     "secs": 315.81,
+     "session_secs": 0.08
+    }
+   ]
+  },
+  {
+   "not_measured_at_10": "whole-file at 10 minutes swapped on the 8 GB test machine (the run spent 6 minutes with 26 s of CPU time and was stopped); the 60 s chunks row is the one that matters",
+   "op": "UVR-DeNoise, Core ML",
+   "runs": [
+    {
+     "frames": 2880000,
+     "minutes": 1,
+     "model_secs": 6.24,
+     "peak_rss_mb": 1505,
+     "provider": "CoreMLExecutionProvider",
+     "realtime_x": 6.04,
+     "secs": 9.93,
+     "session_secs": 2.69
+    }
+   ]
+  },
+  {
+   "op": "UVR-DeNoise, Core ML, 60 s chunks",
+   "runs": [
+    {
+     "frames": 2880000,
+     "minutes": 1,
+     "model_secs": 6.49,
+     "peak_rss_mb": 1410,
+     "provider": "CoreMLExecutionProvider",
+     "realtime_x": 7.0,
+     "secs": 8.57,
+     "session_secs": 1.36
+    },
+    {
+     "frames": 28800000,
+     "minutes": 10,
+     "model_secs": 63.17,
+     "peak_rss_mb": 2134,
+     "provider": "CoreMLExecutionProvider",
+     "realtime_x": 8.92,
+     "secs": 67.26,
+     "session_secs": 1.36
+    }
+   ]
+  }
+ ]
+}

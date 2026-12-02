@@ -1,0 +1,239 @@
+{
+ "conversion": {
+  "models": {
+   "UVR-DeNoise": {
+    "input_shape": [
+     1,
+     2,
+     673,
+     512
+    ],
+    "lstm_nodes": 5,
+    "onnx": "uvr-denoise.onnx",
+    "onnx_bytes": 126790818,
+    "onnx_sha256": "b55dfa061e3097110609a0e8b2023c0432ae201cc8ec05ab39c3a897bcc582a1",
+    "ops": [
+     "BatchNormalization",
+     "Cast",
+     "Concat",
+     "Constant",
+     "ConstantOfShape",
+     "Conv",
+     "Expand",
+     "Gather",
+     "Gemm",
+     "LSTM",
+     "LeakyRelu",
+     "Pad",
+     "ReduceMean",
+     "Relu",
+     "Reshape",
+     "Resize",
+     "Shape",
+     "Sigmoid",
+     "Slice",
+     "Transpose",
+     "Unsqueeze"
+    ],
+    "output_shape": [
+     1,
+     2,
+     673,
+     384
+    ],
+    "parameters": 31687254,
+    "parity": [
+     {
+      "input": "uniform",
+      "mask_range": [
+       1.050858944133537e-12,
+       1.0
+      ],
+      "max_abs_diff": 8.225440979003906e-06,
+      "mean_abs_diff": 2.7815557857024942e-08
+     },
+     {
+      "input": "spectrogram-like",
+      "mask_range": [
+       1.1611227604402252e-11,
+       1.0
+      ],
+      "max_abs_diff": 1.627206802368164e-05,
+      "mean_abs_diff": 1.0782548542920267e-07
+     }
+    ],
+    "source_sha256": "5addf43ece5bddd18da9f575a02d7ffdb32342414e6ad7ac8d1dd7a04138a628",
+    "tensors_loaded": 689,
+    "uvr_hash": "44c55d8b5d2e3edea98c2b2bf93071c7"
+   },
+   "UVR-DeNoise-Lite": {
+    "input_shape": [
+     1,
+     2,
+     1025,
+     512
+    ],
+    "lstm_nodes": 5,
+    "onnx": "uvr-denoise-lite.onnx",
+    "onnx_bytes": 17681621,
+    "onnx_sha256": "8817e505644061f13297e4491906db34a71ac4ba855a28f9205077db3fb50f1a",
+    "ops": [
+     "BatchNormalization",
+     "Cast",
+     "Concat",
+     "Constant",
+     "ConstantOfShape",
+     "Conv",
+     "Expand",
+     "Gather",
+     "Gemm",
+     "LSTM",
+     "LeakyRelu",
+     "Pad",
+     "ReduceMean",
+     "Relu",
+     "Reshape",
+     "Resize",
+     "Shape",
+     "Sigmoid",
+     "Slice",
+     "Transpose",
+     "Unsqueeze"
+    ],
+    "output_shape": [
+     1,
+     2,
+     1025,
+     384
+    ],
+    "parameters": 4398270,
+    "parity": [
+     {
+      "input": "uniform",
+      "mask_range": [
+       0.0,
+       0.2530595362186432
+      ],
+      "max_abs_diff": 2.175569534301758e-06,
+      "mean_abs_diff": 1.2732492393752182e-08
+     },
+     {
+      "input": "spectrogram-like",
+      "mask_range": [
+       2.376435365766122e-13,
+       0.9999059438705444
+      ],
+      "max_abs_diff": 1.2069940567016602e-05,
+      "mean_abs_diff": 1.3487695582625747e-07
+     }
+    ],
+    "source_sha256": "0023492fe98c406817b5253965de19ede65d1c147db015a3a428f07602e99571",
+    "tensors_loaded": 689,
+    "uvr_hash": "51ea8c43a6928ed3c10ef5cb2707d57b"
+   }
+  },
+  "onnx": "1.23.2",
+  "onnxruntime": "1.31.1",
+  "opset": 17,
+  "torch": "2.15.0",
+  "window": 512
+ },
+ "end_to_end": [
+  {
+   "audio_secs": 14.0,
+   "fixture": "speech_room",
+   "frames_ours": 616448,
+   "frames_uvr": 616448,
+   "max_abs_diff": 1.564621925354004e-07,
+   "model": "UVR-DeNoise-Lite",
+   "provider": "CPUExecutionProvider",
+   "sdr_vs_uvr": 138.4,
+   "secs_ours": 0.82,
+   "secs_uvr_pytorch_cpu": 4.95
+  },
+  {
+   "audio_secs": 14.0,
+   "fixture": "speech_room",
+   "frames_ours": 616448,
+   "frames_uvr": 616448,
+   "max_abs_diff": 8.940696716308594e-08,
+   "model": "UVR-DeNoise-Lite",
+   "provider": "CoreMLExecutionProvider",
+   "sdr_vs_uvr": 139.0,
+   "secs_ours": 0.4,
+   "secs_uvr_pytorch_cpu": 4.95
+  },
+  {
+   "audio_secs": 14.0,
+   "fixture": "speech_room",
+   "frames_ours": 617280,
+   "frames_uvr": 617280,
+   "max_abs_diff": 1.7881393432617188e-07,
+   "model": "UVR-DeNoise",
+   "provider": "CPUExecutionProvider",
+   "sdr_vs_uvr": 136.4,
+   "secs_ours": 6.48,
+   "secs_uvr_pytorch_cpu": 17.92
+  },
+  {
+   "audio_secs": 14.0,
+   "fixture": "speech_room",
+   "frames_ours": 617280,
+   "frames_uvr": 617280,
+   "max_abs_diff": 1.1771917343139648e-06,
+   "model": "UVR-DeNoise",
+   "provider": "CoreMLExecutionProvider",
+   "sdr_vs_uvr": 126.3,
+   "secs_ours": 1.67,
+   "secs_uvr_pytorch_cpu": 17.92
+  },
+  {
+   "audio_secs": 14.0,
+   "fixture": "music_hiss",
+   "frames_ours": 616448,
+   "frames_uvr": 616448,
+   "max_abs_diff": 8.940696716308594e-08,
+   "model": "UVR-DeNoise-Lite",
+   "provider": "CPUExecutionProvider",
+   "sdr_vs_uvr": 138.7,
+   "secs_ours": 0.85,
+   "secs_uvr_pytorch_cpu": 5.09
+  },
+  {
+   "audio_secs": 14.0,
+   "fixture": "music_hiss",
+   "frames_ours": 616448,
+   "frames_uvr": 616448,
+   "max_abs_diff": 4.470348358154297e-08,
+   "model": "UVR-DeNoise-Lite",
+   "provider": "CoreMLExecutionProvider",
+   "sdr_vs_uvr": 142.7,
+   "secs_ours": 0.37,
+   "secs_uvr_pytorch_cpu": 5.09
+  },
+  {
+   "audio_secs": 14.0,
+   "fixture": "music_hiss",
+   "frames_ours": 617280,
+   "frames_uvr": 617280,
+   "max_abs_diff": 1.1920928955078125e-07,
+   "model": "UVR-DeNoise",
+   "provider": "CPUExecutionProvider",
+   "sdr_vs_uvr": 137.9,
+   "secs_ours": 6.43,
+   "secs_uvr_pytorch_cpu": 17.37
+  },
+  {
+   "audio_secs": 14.0,
+   "fixture": "music_hiss",
+   "frames_ours": 617280,
+   "frames_uvr": 617280,
+   "max_abs_diff": 1.1920928955078125e-07,
+   "model": "UVR-DeNoise",
+   "provider": "CoreMLExecutionProvider",
+   "sdr_vs_uvr": 137.0,
+   "secs_ours": 1.69,
+   "secs_uvr_pytorch_cpu": 17.37
+  }
+ ]
+}

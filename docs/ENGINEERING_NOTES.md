@@ -7281,7 +7281,8 @@ worker's own ffmpeg steps; nothing ships with it:
   out of an add-on: a model with no stated licence may be a separate download
   the user chooses, if none of its code goes into VapourBox or the bundle
   (correction 2026-12-01; the first version said neither could be offered).
-  Neither was measured. The AI Hybrid VHS
+  Neither was measured here (both are since: "UVR-DeNoise and RNNoise as
+  Audio Restoration add-ons", below). The AI Hybrid VHS
   Audio Restorer is a PyTorch/CUDA application, not a step; its two-sided
   benchmark method (noise removed in quiet frames, programme deviation in
   loud ones, never combined) is reused. pyaudiorestoration's tools are
@@ -7389,3 +7390,51 @@ Synthetic damage on `small_clip.mp4`, no real capture (none available), 48 kHz
 only, Apple Silicon only.
 
 Report: [docs/reports/issue-164-zero-run-inpaint](reports/issue-164-zero-run-inpaint/index.html).
+
+### UVR-DeNoise and RNNoise as Audio Restoration add-ons (issue #164, task #153, 2026-12-01)
+
+Task #147 left both unmeasured because their model files state no licence,
+which allows a user-chosen add-on but not the deps bundle. Measured against
+the pass's own `afftdn` (measured floor) and DeepFilterNet (the add-on, `-a
+100`) on #147's programmes with pink hiss and a new non-stationary "room"
+noise; nothing ships with it:
+
+- **UVR-DeNoise converts to ONNX and runs on `ai-runtime` exactly as UVR
+  runs it.** `Scripts/models/make_audio_uvr_denoise.py` (weights-only load,
+  strict, one window of UVR's `predict_mask`, static shapes, single LSTM
+  nodes) plus a NumPy port of UVR's band split / STFT / `resample_poly` /
+  recombination give UVR's own PyTorch output to 126-143 dB SI-SDR. Core ML
+  refuses the ASPP `AdaptiveAvgPool2d((1, None))` export ("Required param
+  'pad' is missing"): export it as a mean over frequency. Both models are
+  44.1 kHz and output the *noise* mask; the result is `1 - mask`.
+- **Against DeepFilterNet, UVR-DeNoise removes as much from speech pauses
+  (24-26 dB) at 9-10 dB better SI-SDR and leaves music nearly alone**
+  (DeepFilterNet removes the music). The Lite model is 0.5-1 dB behind at
+  12-17x real time on an M1's CPU (19-32x Core ML; one run 9.6-9.9x); the
+  full model runs at 1.9x (6-9x Core ML), which rules it out. Neither gains
+  SI-SDR over `afftdn` on speech; they add 20-26 dB of quiet in pauses.
+- **Every neural denoiser here is a noise gate, and SI-SDR barely sees it.**
+  Of the 50 ms windows where the programme is quiet but at least 3 dB above
+  the noise, UVR-DeNoise puts 59-71 % more than 10 dB down, Lite 48-61 %,
+  RNNoise 29-34 %, DeepFilterNet 90-93 %, `afftdn` none. Measure that
+  (`quiet_programme` in the report's `quality.py`) whenever a denoiser is
+  judged: energy-weighted metrics miss pumping between lines.
+- **RNNoise's `std.rnnn` (richardpl/arnndn-models) is xiph/rnnoise v0.1's
+  model weight for weight, so BSD-3-Clause**; the other five (Gregor
+  Richards') state no licence. ffmpeg's `arnndn`: 48 kHz only (ffmpeg
+  resamples around it), 480-sample constant delay with the length kept,
+  channels independent, `mix` an exact dry/wet blend with the delayed input
+  (`-1` = the removed part), deterministic, ~110x real time in 22 MB. A
+  gentler speech gate than DeepFilterNet (+4.9 to +6.5 dB SI-SDR) that still
+  chops music, and behind UVR-DeNoise-Lite everywhere.
+- **DeepFilterNet's memory grows with the input** (149 MB at 1 minute, 771 MB
+  at 10: ~8 GB for 2 hours; a 30-minute run thrashed on an 8 GB Mac). Not
+  this probe's question; task #156.
+
+Decisions: UVR-DeNoise-Lite adopted as an add-on beside DeepFilterNet, on
+conditions (CPU speed on x86/Windows first, a dry/wet strength because it
+gates quiet programme; task #155); UVR-DeNoise not (speed); RNNoise `std` the fallback
+if Lite fails on x86 speed. Synthetic noise on one clip, no listening test,
+Apple Silicon only.
+
+Report: [docs/reports/issue-164-uvr-rnnoise-addons](reports/issue-164-uvr-rnnoise-addons/index.html).
