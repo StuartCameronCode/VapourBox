@@ -121,6 +121,11 @@ void main() {
     expect(plan['notes'], contains(contains('Hum removal (tracking)')));
   });
 
+  // Each plan measures the skew (two minutes' worth of GCC blocks) in the
+  // debug worker: ~1 s a plan on an M1, past the default 30 s for the eight
+  // plans below on the macOS x64 runner (PR #302's first CI run).
+  const stereoTimeout = Timeout(Duration(minutes: 3));
+
   group('stereo alignment (task #151)', () {
     late String skewed;
     late String aligned;
@@ -149,7 +154,7 @@ void main() {
       expect(after.join(' '), endsWith('-f f32le prehum.f32'));
       expect(plan['afterHum'], isNotNull);
       expect(plan['notes'], contains(contains('right channel is 0.298 ms')));
-    });
+    }, timeout: stereoTimeout);
 
     test('no stage when it cannot or need not act', () async {
       Future<void> expectSkipped(String source, Map<String, dynamic> audio, String note) async {
@@ -167,7 +172,7 @@ void main() {
       await expectSkipped(realStereo, {}, 'alike over too narrow a band');
       await expectSkipped(skewed, {'channelFix': 'leftOnly'}, 'one channel is used for both');
       await expectSkipped(twoStreams, {}, '1 channel(s)');
-    });
+    }, timeout: stereoTimeout);
   });
 
   test('fixed notches plan no stage', () async {
