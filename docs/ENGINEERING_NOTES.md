@@ -7463,3 +7463,33 @@ the source on Linux and Windows (task #148's signal races the picture input
 ending, and Windows' worker has no console for Ctrl+Break), so the partial is
 now cut at its picture's end by a stream-copy remux (`partial_output.rs`).
 
+### Stereo alignment: one delay per file, trusted by agreement (task #151, 2026-12-02)
+
+Issue #164's probe found cathar's GCC-PHAT lag estimate removes a 0.3 ms skew
+between the channels of a mono recording carried on two (VHS linear audio, a
+mono transfer to stereo), which otherwise comb-filters the mix's top octave.
+cathar measures one 2^17-sample window, reports no confidence and shifts by
+linear interpolation (about −12 dB at 20 kHz at 48 kHz). Built as Audio
+Restoration's opt-in "Align the stereo channels" (`stereoAlign`),
+`worker/src/stereo_align.rs`, between the first run's resample and `pan`:
+
+- **Measured by blocks.** Two minutes from the window's middle, cut into
+  2^16-frame blocks, each a GCC lag (cathar's structure, bit for bit in the
+  tests as `Weight::Phat`), peak refined on the band-limited correlation
+  (cathar's parabola: 14.18 for 14.3). Applied only if ≥ 8 blocks are
+  coherent over ≥ 500 Hz and ≥ 60% lie within 0.25 samples of their median.
+  Speech, music and noise at 0.05–2.5 ms, 44.1/48 kHz, early or late: within
+  0.001 sample.
+- **Weighted by coherence, not PHAT (a correction).** First built with PHAT;
+  on band-limited sound with independent hiss its equal weights gave the
+  hiss-only bins the vote, and blocks agreed 20–33% at a 4 kHz band. With
+  γ²/(1−γ²) weights every accepted tape-like case is within 0.012 sample.
+- **Applied by a 128-tap Kaiser sinc** (flat to 0.0003 dB at 20 kHz): mono
+  sum's 8–16 kHz loss 1.0–4.4 dB → 0.00, the left channel untouched.
+- **Opt-in only.** A spaced microphone pair under 3 ms apart is "aligned"
+  like a skewed mono recording, and nothing in the sound tells them apart. A
+  bit-perfect synthetic tone reads as coherent everywhere and gets a wrong
+  delay; any hiss (−90 dBFS) makes it refused. No real skewed tape was
+  available; no listening test.
+
+Report: [docs/reports/task-151-stereo-align](reports/task-151-stereo-align/index.html).
