@@ -615,8 +615,9 @@ class _AboutDialogState extends State<AboutDialog> {
                       _ComponentTile(
                         name: 'cathar (ported code)',
                         license: 'MIT OR Apache-2.0',
-                        copyright: 'The cathar Authors; its adaptive de-hum '
-                            'ported into the worker for tracking hum removal',
+                        copyright: 'The cathar Authors; its adaptive de-hum and '
+                            'GCC-PHAT lag estimate ported into the worker for '
+                            'tracking hum removal and stereo alignment',
                         url: 'https://github.com/vbasky/cathar',
                       ),
                       _ComponentTile(

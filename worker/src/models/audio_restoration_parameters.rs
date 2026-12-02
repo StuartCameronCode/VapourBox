@@ -69,6 +69,14 @@ pub struct AudioRestorationParameters {
     #[serde(default)]
     pub channel_fix: ChannelFix,
 
+    /// Move the right channel into step with the left when the two carry one
+    /// mono recording a fraction of a millisecond apart (VHS linear audio,
+    /// a mono transfer to stereo): measured once per file, applied before
+    /// the channel fix (`stereo_align`, task #151). Opt-in only: real stereo
+    /// from spaced microphones has a delay that belongs to the sound.
+    #[serde(default)]
+    pub stereo_align: bool,
+
     /// Move the sound against the picture, in milliseconds. Positive delays
     /// the sound (it plays later), negative advances it.
     #[serde(default)]
@@ -172,6 +180,7 @@ impl Default for AudioRestorationParameters {
             enabled: false,
             stream_index: 0,
             channel_fix: ChannelFix::Off,
+            stereo_align: false,
             offset_ms: 0,
             start_with_picture: false,
             drift_correction: false,
@@ -203,6 +212,7 @@ impl AudioRestorationParameters {
     pub fn has_effect(&self) -> bool {
         self.enabled
             && (self.channel_fix != ChannelFix::Off
+                || self.stereo_align
                 || self.offset_ms != 0
                 || self.start_with_picture
                 || self.drift_correction
@@ -242,7 +252,7 @@ mod tests {
 
     #[test]
     fn json_names_match_the_app() {
-        let json = r#"{"enabled":true,"streamIndex":1,"channelFix":"leftOnly","offsetMs":-120,
+        let json = r#"{"enabled":true,"streamIndex":1,"channelFix":"leftOnly","stereoAlign":true,"offsetMs":-120,
             "startWithPicture":true,"driftCorrection":true,"driftMaxPercent":0.3,"declip":true,"declick":true,
             "declickThreshold":3,"humRemoval":true,"humFrequency":"60","humMethod":"tracking","rumbleFilter":true,
             "rumbleCutoffHz":60,"denoise":true,"denoiseStrength":18,"deepFilter":true,
@@ -262,6 +272,8 @@ mod tests {
         assert_eq!(back["channelFix"], "leftOnly");
         assert_eq!(back["humFrequency"], "60");
         assert_eq!(back["humMethod"], "tracking");
+        assert!(p.stereo_align);
+        assert_eq!(back["stereoAlign"], true);
         for m in ["notch", "tracking"] {
             let v: HumMethod = serde_json::from_str(&format!("\"{m}\"")).unwrap();
             assert_eq!(serde_json::to_value(v).unwrap(), m);
@@ -283,6 +295,9 @@ mod tests {
         let on = AudioRestorationParameters { enabled: true, ..Default::default() };
         assert!(!on.has_effect());
         assert!(AudioRestorationParameters { enabled: true, offset_ms: 10, ..Default::default() }.has_effect());
+        // Saved before alignment existed: off. Alone, it is a step.
+        assert!(!p.stereo_align);
+        assert!(AudioRestorationParameters { enabled: true, stereo_align: true, ..Default::default() }.has_effect());
         assert!(!AudioRestorationParameters { enabled: false, denoise: true, ..Default::default() }.has_effect());
     }
 }

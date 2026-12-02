@@ -16,6 +16,7 @@
       "description": "FFmpeg's audio filters, and DeepFilterNet for speech",
       "function": "custom",
       "parameters": [
+        "stereoAlign",
         "channelFix",
         "offsetMs",
         "startWithPicture",
@@ -42,6 +43,11 @@
     }
   ],
   "implementation": [
+    {
+      "function": "coherence-weighted GCC (cathar's GCC-PHAT) + windowed-sinc delay, in the worker",
+      "role": "align the right channel with the left: one delay per file, measured, applied before the channel fix",
+      "activeWhen": { "stereoAlign": true }
+    },
     {
       "function": "pan",
       "role": "channel fix: copy the live channel over a dead one, or mix the two",
@@ -108,6 +114,16 @@
           "rightOnly": "Right channel only",
           "mix": "Mix both channels"
         }
+      }
+    },
+    "stereoAlign": {
+      "type": "boolean",
+      "default": false,
+      "sinceAppVersion": "1.9.0",
+      "ui": {
+        "label": "Align the stereo channels (mono sound on a stereo tape)",
+        "description": "For a mono recording carried on two channels (VHS linear audio, a mono film transferred to stereo) whose channels are slightly out of step, which dulls the sound when the two are mixed. Measures the delay between them and moves the right channel into step with the left. Not for real stereo recorded with spaced microphones, where the delay is part of the sound. Does nothing when the channels don't agree on one delay, and when one channel is used for both.",
+        "widget": "checkbox"
       }
     },
     "offsetMs": {
@@ -353,7 +369,7 @@
     "sections": [
       {
         "title": "Channels and Sync",
-        "parameters": ["channelFix", "offsetMs", "startWithPicture", "driftCorrection", "driftMaxPercent"],
+        "parameters": ["channelFix", "stereoAlign", "offsetMs", "startWithPicture", "driftCorrection", "driftMaxPercent"],
         "expanded": true
       },
       {
