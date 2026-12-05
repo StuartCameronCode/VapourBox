@@ -1,0 +1,157 @@
+{
+ "label": "macos-x64",
+ "machine": {
+  "machine": "x86_64",
+  "system": "Darwin",
+  "release": "24.6.0",
+  "logical_cpus": 4,
+  "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+  "physical_cpus": 4
+ },
+ "runs": [
+  {
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 0,
+   "seconds": 8.193994249,
+   "step_seconds": 8.025014409999997,
+   "ffmpeg_seconds": 0.16897983900000213,
+   "x_realtime": 7.322436186396206,
+   "peak_rss_mb": 1097.390625,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 1,
+   "seconds": 7.564260043999994,
+   "step_seconds": 7.387299088999995,
+   "ffmpeg_seconds": 0.17696095499999842,
+   "x_realtime": 7.932038249741596,
+   "peak_rss_mb": 1088.48046875,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 2,
+   "seconds": 8.287912467000012,
+   "step_seconds": 8.11428281900001,
+   "ffmpeg_seconds": 0.17362964800000213,
+   "x_realtime": 7.239458698303348,
+   "peak_rss_mb": 1086.640625,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 0,
+   "seconds": 8.311218957999984,
+   "step_seconds": 8.124801852000019,
+   "ffmpeg_seconds": 0.18641710599996486,
+   "x_realtime": 7.219157659448601,
+   "peak_rss_mb": 1088.20703125,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 1,
+   "seconds": 7.77161479199998,
+   "step_seconds": 7.595880188999985,
+   "ffmpeg_seconds": 0.1757346029999951,
+   "x_realtime": 7.720403237402269,
+   "peak_rss_mb": 1089.14453125,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 2,
+   "seconds": 7.023060474000033,
+   "step_seconds": 6.849172768000017,
+   "ffmpeg_seconds": 0.17388770600001635,
+   "x_realtime": 8.543283974575628,
+   "peak_rss_mb": 1089.03125,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 0,
+   "seconds": 71.53054461599999,
+   "step_seconds": 68.954751114,
+   "ffmpeg_seconds": 2.575793501999982,
+   "x_realtime": 8.388025048893473,
+   "peak_rss_mb": 1534.5546875,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 1,
+   "seconds": 63.33095302700005,
+   "step_seconds": 61.98252400300001,
+   "ffmpeg_seconds": 1.3484290240000405,
+   "x_realtime": 9.474040280811824,
+   "peak_rss_mb": 1534.41796875,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 2,
+   "seconds": 67.72704227999998,
+   "step_seconds": 66.65642708000001,
+   "ffmpeg_seconds": 1.0706151999999634,
+   "x_realtime": 8.859090546423905,
+   "peak_rss_mb": 1535.2421875,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 0,
+   "seconds": 128.334167229,
+   "step_seconds": 126.46368174099996,
+   "ffmpeg_seconds": 1.8704854880000426,
+   "x_realtime": 4.675294295784517,
+   "peak_rss_mb": 3626.4453125,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 1,
+   "seconds": 84.12290222600006,
+   "step_seconds": 82.90621831900006,
+   "ffmpeg_seconds": 1.2166839070000037,
+   "x_realtime": 7.132421541853992,
+   "peak_rss_mb": 3625.09375,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 2,
+   "seconds": 73.97759137799994,
+   "step_seconds": 70.85604456500005,
+   "ffmpeg_seconds": 3.1215468129998953,
+   "x_realtime": 8.110564142784904,
+   "peak_rss_mb": 3625.70703125,
+   "provider_used": "CPUExecutionProvider"
+  }
+ ]
+}

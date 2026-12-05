@@ -3,12 +3,13 @@
 all_public_uvr_models) to ONNX, network only.
 
 Written for task #153's probe (docs/reports/issue-164-uvr-rnnoise-addons);
-since task #155 it is also the reproducer of the hosted add-on file:
-`--hosted` writes only the Lite model, as audio-uvr-denoise-lite.onnx, the
-file app/assets/addons/audio-uvr-denoise.json pins (hosted on the
-addon-models-v1 release; its SHA-256 is in that manifest and in
-docs/reports/issue-164-uvr-denoise-addon). The checkpoint is pinned below by
-URL and SHA-256. ONNX opset 17 (IR version 8 with onnx 1.23.2), loadable by
+task #155 added `--hosted`, which writes only the Lite model, as
+audio-uvr-denoise-lite.onnx, the file a UVR-DeNoise-Lite add-on would host.
+That add-on is not built: its speed gate failed on the Intel Mac runner
+(docs/reports/issue-164-uvr-denoise-addon). Nothing is hosted. The export is
+not byte-identical across PyTorch builds (macOS arm64 8817e505..., the
+Linux CI wheel 4934cd99...; same graph): a hosted file's hash would have to
+be the uploaded file's. The checkpoint is pinned below by URL and SHA-256. ONNX opset 17 (IR version 8 with onnx 1.23.2), loadable by
 ONNX Runtime 1.23.2, the oldest the ai-runtime add-on installs (Intel Macs).
 
 What the models are: Ultimate Vocal Remover's VR-architecture v5.1 networks

@@ -1,0 +1,157 @@
+{
+ "label": "macos-x64",
+ "machine": {
+  "machine": "x86_64",
+  "system": "Darwin",
+  "release": "24.6.0",
+  "logical_cpus": 4,
+  "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+  "physical_cpus": 4
+ },
+ "runs": [
+  {
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 0,
+   "seconds": 29.28286505099993,
+   "step_seconds": 28.903572564,
+   "ffmpeg_seconds": 0.3792924869999297,
+   "x_realtime": 2.048979834982068,
+   "peak_rss_mb": 1099.61328125,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 1,
+   "seconds": 12.80195623599991,
+   "step_seconds": 12.502962981999985,
+   "ffmpeg_seconds": 0.2989932539999245,
+   "x_realtime": 4.686783714451094,
+   "peak_rss_mb": 1087.703125,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 2,
+   "seconds": 9.29222704599988,
+   "step_seconds": 9.047798280999928,
+   "ffmpeg_seconds": 0.24442876499995236,
+   "x_realtime": 6.4570096816380325,
+   "peak_rss_mb": 1089.32421875,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 0,
+   "seconds": 11.757348165000053,
+   "step_seconds": 11.475572492000083,
+   "ffmpeg_seconds": 0.2817756729999701,
+   "x_realtime": 5.103191566497234,
+   "peak_rss_mb": 1089.12890625,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 1,
+   "seconds": 9.896917668000128,
+   "step_seconds": 9.645146651999994,
+   "ffmpeg_seconds": 0.2517710160001343,
+   "x_realtime": 6.062493597779339,
+   "peak_rss_mb": 1088.44140625,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 2,
+   "seconds": 8.641430964000165,
+   "step_seconds": 8.317706348000002,
+   "ffmpeg_seconds": 0.3237246160001632,
+   "x_realtime": 6.943294490224762,
+   "peak_rss_mb": 1088.77734375,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 0,
+   "seconds": 75.59870589899992,
+   "step_seconds": 73.44047430900002,
+   "ffmpeg_seconds": 2.1582315899999003,
+   "x_realtime": 7.936643793897764,
+   "peak_rss_mb": 1536.25,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 1,
+   "seconds": 77.8664250280001,
+   "step_seconds": 76.092047181,
+   "ffmpeg_seconds": 1.7743778470000962,
+   "x_realtime": 7.705503364052545,
+   "peak_rss_mb": 1536.0078125,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 2,
+   "seconds": 83.01201059800019,
+   "step_seconds": 81.17851552399998,
+   "ffmpeg_seconds": 1.8334950740002114,
+   "x_realtime": 7.227869746531044,
+   "peak_rss_mb": 1534.76953125,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 0,
+   "seconds": 88.61048763700023,
+   "step_seconds": 87.47019942300017,
+   "ffmpeg_seconds": 1.1402882140000656,
+   "x_realtime": 6.771207517308185,
+   "peak_rss_mb": 3624.0234375,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 1,
+   "seconds": 59.65096170099969,
+   "step_seconds": 58.53860133699982,
+   "ffmpeg_seconds": 1.1123603639998692,
+   "x_realtime": 10.058513440361594,
+   "peak_rss_mb": 3624.69140625,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 2,
+   "seconds": 58.40375896200021,
+   "step_seconds": 57.19559523699991,
+   "ffmpeg_seconds": 1.2081637250003041,
+   "x_realtime": 10.273311352962464,
+   "peak_rss_mb": 3624.37890625,
+   "provider_used": "CPUExecutionProvider"
+  }
+ ]
+}

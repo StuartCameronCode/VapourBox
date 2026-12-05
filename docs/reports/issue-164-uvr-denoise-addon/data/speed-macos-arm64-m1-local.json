@@ -1,0 +1,85 @@
+{
+ "label": "macos-arm64-m1",
+ "machine": {
+  "machine": "arm64",
+  "system": "Darwin",
+  "release": "27.2.0",
+  "logical_cpus": 8,
+  "cpu": "Apple M1",
+  "physical_cpus": 8
+ },
+ "runs": [
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 0,
+   "seconds": 58.5328862509341,
+   "step_seconds": 57.071690833952744,
+   "ffmpeg_seconds": 1.4611954169813544,
+   "x_realtime": 10.250647771370149,
+   "peak_rss_mb": 1177.90625,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 1,
+   "seconds": 53.144125500984956,
+   "step_seconds": 51.91245937498752,
+   "ffmpeg_seconds": 1.2316661259974353,
+   "x_realtime": 11.290053121466451,
+   "peak_rss_mb": 1121.6875,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 2,
+   "seconds": 91.50967245805077,
+   "step_seconds": 90.16835004201857,
+   "ffmpeg_seconds": 1.3413224160321988,
+   "x_realtime": 6.55668394261872,
+   "peak_rss_mb": 974.953125,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "auto",
+   "repeat": 0,
+   "seconds": 26.299582957988605,
+   "step_seconds": 24.12947962497128,
+   "ffmpeg_seconds": 2.170103333017323,
+   "x_realtime": 22.81404997784376,
+   "peak_rss_mb": 1122.875,
+   "provider_used": "CoreMLExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "auto",
+   "repeat": 1,
+   "seconds": 29.008268416044302,
+   "step_seconds": 26.660458000027575,
+   "ffmpeg_seconds": 2.3478104160167277,
+   "x_realtime": 20.683757864986646,
+   "peak_rss_mb": 1112.546875,
+   "provider_used": "CoreMLExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "auto",
+   "repeat": 2,
+   "seconds": 28.421652249991894,
+   "step_seconds": 26.246968999970704,
+   "ffmpeg_seconds": 2.1746832500211895,
+   "x_realtime": 21.11066572493762,
+   "peak_rss_mb": 1136.59375,
+   "provider_used": "CoreMLExecutionProvider"
+  }
+ ]
+}

@@ -1,0 +1,1 @@
+process 6.96 s, network 6.35 s (91%), stft 0.055 s, istft 0.108 s per minute of stereo

@@ -7550,3 +7550,30 @@ Five synthetic 10-minute programmes, one 8 GB M1; 60/120-minute one-run figures
 extrapolated, not run.
 
 Report: [docs/reports/task-156-deepfilternet-chunking](reports/task-156-deepfilternet-chunking/index.html).
+
+### UVR-DeNoise-Lite add-on: stopped at the x86 speed gate (issue #164, task #155, 2026-12-05)
+
+Task #153 adopted UVR-DeNoise-Lite on conditions, the first being its CPU
+speed on x86, which it had timed only on an M1 (12–17× real time). Task #155
+measured the step as the worker would run it — the deps bundle's Python and
+FFmpeg, the `ai-runtime` add-on's pinned wheels per platform, 48 → 44.1 kHz,
+the network over 60 s pieces with 2 s cross-fades scaled by the whole input's
+largest magnitude (as UVR scales; 38.7 dB from one piece, where #153's
+per-piece scaling gave 27–29), 44.1 → 48 kHz — on the hosted runners, against
+a rule stated before measuring: median ≥ 10× on the CPU at 10 minutes on every
+x86 runner.
+
+- Linux 13.6× (EPYC 7763) and 19.0× (Xeon 6975P-C); Windows 10.3× (Xeon
+  8573C, 2 cores; DirectML fell back to the CPU without a GPU); **Intel Mac
+  8.9× and 7.7×** (i7-8700B VM, 4 cores). Fail.
+- The network is ~90 % of the step's time, so speeding up the NumPy side
+  (the inverse STFT is already vectorised) cannot close the gap.
+- The hosted Apple Silicon VM gives 5.5× on the CPU and 12–13.5× with Core
+  ML; a local M1 10.2× / 21.1×.
+- Not built: the step (`scripts/audio_uvr_denoise.py`), the probe workflow
+  (`.github/workflows/probe-uvr-speed.yml`) and
+  `make_audio_uvr_denoise.py --hosted` are kept for a decision to build
+  anyway, to leave Intel Macs out, or to take RNNoise instead (#153's
+  fallback). The ONNX export is not byte-identical across PyTorch builds.
+
+Report: [docs/reports/issue-164-uvr-denoise-addon](reports/issue-164-uvr-denoise-addon/index.html).

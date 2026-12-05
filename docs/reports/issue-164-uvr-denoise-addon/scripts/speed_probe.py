@@ -9,7 +9,7 @@ on one machine. Standard library only; run it with the deps bundle's Python.
 Each run is timed whole, as a user waits for it, in fresh processes:
   1. ffmpeg: the 48 kHz stereo fixture -> aresample=44100 -> raw f32le
      (what AudioPlan's step 9a writes);
-  2. the deps Python running worker/templates/audio_uvr_denoise.py on it
+  2. the deps Python running audio_uvr_denoise.py (beside this script) on it
      (session creation included);
   3. ffmpeg: raw f32le at 44.1 kHz -> aresample=48000 -> WAV.
 x real time = programme seconds / those three runs' wall-clock seconds.
@@ -34,8 +34,7 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
-STEP = os.path.join(REPO, "worker", "templates", "audio_uvr_denoise.py")
+STEP = os.path.join(HERE, "audio_uvr_denoise.py")
 
 
 def cpu_info():

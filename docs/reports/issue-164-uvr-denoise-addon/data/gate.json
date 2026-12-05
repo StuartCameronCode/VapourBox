@@ -1,0 +1,943 @@
+{
+ "verdict": {
+  "rule": "median x real time >= 10.0, CPU provider, chunked, 10 min, every x86 runner",
+  "passes": false,
+  "gating_rows": [
+   {
+    "file": "speed-linux-x64-run47492387822.json",
+    "platform": "linux-x64",
+    "cpu": "Intel(R) Xeon(R) 6975P-C",
+    "logical_cpus": 4,
+    "physical_cpus": null,
+    "minutes": 10.0,
+    "shape": "chunked",
+    "provider": "cpu",
+    "provider_used": "CPUExecutionProvider",
+    "x_realtime": [
+     19.06,
+     18.91,
+     19.0
+    ],
+    "median": 19.0,
+    "step_share": 0.978,
+    "peak_rss_mb": 1478
+   },
+   {
+    "file": "speed-linux-x64-run47492664353.json",
+    "platform": "linux-x64",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "logical_cpus": 4,
+    "physical_cpus": null,
+    "minutes": 10.0,
+    "shape": "chunked",
+    "provider": "cpu",
+    "provider_used": "CPUExecutionProvider",
+    "x_realtime": [
+     13.59,
+     13.51,
+     13.65
+    ],
+    "median": 13.59,
+    "step_share": 0.983,
+    "peak_rss_mb": 1486
+   },
+   {
+    "file": "speed-macos-x64-run47492387822.json",
+    "platform": "macos-x64",
+    "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+    "logical_cpus": 4,
+    "physical_cpus": 4,
+    "minutes": 10.0,
+    "shape": "chunked",
+    "provider": "cpu",
+    "provider_used": "CPUExecutionProvider",
+    "x_realtime": [
+     8.39,
+     9.47,
+     8.86
+    ],
+    "median": 8.86,
+    "step_share": 0.979,
+    "peak_rss_mb": 1535
+   },
+   {
+    "file": "speed-macos-x64-run47492664353.json",
+    "platform": "macos-x64",
+    "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+    "logical_cpus": 4,
+    "physical_cpus": 4,
+    "minutes": 10.0,
+    "shape": "chunked",
+    "provider": "cpu",
+    "provider_used": "CPUExecutionProvider",
+    "x_realtime": [
+     7.94,
+     7.71,
+     7.23
+    ],
+    "median": 7.71,
+    "step_share": 0.977,
+    "peak_rss_mb": 1536
+   },
+   {
+    "file": "speed-windows-x64-run47492664353.json",
+    "platform": "windows-x64",
+    "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "logical_cpus": 4,
+    "physical_cpus": 2,
+    "minutes": 10.0,
+    "shape": "chunked",
+    "provider": "cpu",
+    "provider_used": "CPUExecutionProvider",
+    "x_realtime": [
+     9.99,
+     10.26,
+     10.29
+    ],
+    "median": 10.26,
+    "step_share": 0.976,
+    "peak_rss_mb": 1435
+   }
+  ],
+  "failures": [
+   {
+    "file": "speed-macos-x64-run47492387822.json",
+    "platform": "macos-x64",
+    "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+    "logical_cpus": 4,
+    "physical_cpus": 4,
+    "minutes": 10.0,
+    "shape": "chunked",
+    "provider": "cpu",
+    "provider_used": "CPUExecutionProvider",
+    "x_realtime": [
+     8.39,
+     9.47,
+     8.86
+    ],
+    "median": 8.86,
+    "step_share": 0.979,
+    "peak_rss_mb": 1535
+   },
+   {
+    "file": "speed-macos-x64-run47492664353.json",
+    "platform": "macos-x64",
+    "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+    "logical_cpus": 4,
+    "physical_cpus": 4,
+    "minutes": 10.0,
+    "shape": "chunked",
+    "provider": "cpu",
+    "provider_used": "CPUExecutionProvider",
+    "x_realtime": [
+     7.94,
+     7.71,
+     7.23
+    ],
+    "median": 7.71,
+    "step_share": 0.977,
+    "peak_rss_mb": 1536
+   }
+  ]
+ },
+ "rows": [
+  {
+   "file": "speed-linux-x64-run47492387822.json",
+   "platform": "linux-x64",
+   "cpu": "Intel(R) Xeon(R) 6975P-C",
+   "logical_cpus": 4,
+   "physical_cpus": null,
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    16.8,
+    10.84,
+    10.98
+   ],
+   "median": 10.98,
+   "step_share": 0.984,
+   "peak_rss_mb": 1030
+  },
+  {
+   "file": "speed-linux-x64-run47492387822.json",
+   "platform": "linux-x64",
+   "cpu": "Intel(R) Xeon(R) 6975P-C",
+   "logical_cpus": 4,
+   "physical_cpus": null,
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    17.82,
+    17.92,
+    17.82
+   ],
+   "median": 17.82,
+   "step_share": 0.975,
+   "peak_rss_mb": 1029
+  },
+  {
+   "file": "speed-linux-x64-run47492387822.json",
+   "platform": "linux-x64",
+   "cpu": "Intel(R) Xeon(R) 6975P-C",
+   "logical_cpus": 4,
+   "physical_cpus": null,
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    19.06,
+    18.91,
+    19.0
+   ],
+   "median": 19.0,
+   "step_share": 0.978,
+   "peak_rss_mb": 1478
+  },
+  {
+   "file": "speed-linux-x64-run47492387822.json",
+   "platform": "linux-x64",
+   "cpu": "Intel(R) Xeon(R) 6975P-C",
+   "logical_cpus": 4,
+   "physical_cpus": null,
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    19.84,
+    12.66,
+    11.91
+   ],
+   "median": 12.66,
+   "step_share": 0.985,
+   "peak_rss_mb": 3508
+  },
+  {
+   "file": "speed-linux-x64-run47492664353.json",
+   "platform": "linux-x64",
+   "cpu": "AMD EPYC 7763 64-Core Processor",
+   "logical_cpus": 4,
+   "physical_cpus": null,
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    12.15,
+    12.94,
+    13.01
+   ],
+   "median": 12.94,
+   "step_share": 0.979,
+   "peak_rss_mb": 1038
+  },
+  {
+   "file": "speed-linux-x64-run47492664353.json",
+   "platform": "linux-x64",
+   "cpu": "AMD EPYC 7763 64-Core Processor",
+   "logical_cpus": 4,
+   "physical_cpus": null,
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    13.1,
+    12.88,
+    11.98
+   ],
+   "median": 12.88,
+   "step_share": 0.979,
+   "peak_rss_mb": 1035
+  },
+  {
+   "file": "speed-linux-x64-run47492664353.json",
+   "platform": "linux-x64",
+   "cpu": "AMD EPYC 7763 64-Core Processor",
+   "logical_cpus": 4,
+   "physical_cpus": null,
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    13.59,
+    13.51,
+    13.65
+   ],
+   "median": 13.59,
+   "step_share": 0.983,
+   "peak_rss_mb": 1486
+  },
+  {
+   "file": "speed-linux-x64-run47492664353.json",
+   "platform": "linux-x64",
+   "cpu": "AMD EPYC 7763 64-Core Processor",
+   "logical_cpus": 4,
+   "physical_cpus": null,
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    14.56,
+    14.59,
+    14.63
+   ],
+   "median": 14.59,
+   "step_share": 0.982,
+   "peak_rss_mb": 3517
+  },
+  {
+   "file": "speed-macos-arm64-m1-local.json",
+   "platform": "macos-arm64-m1",
+   "cpu": "Apple M1",
+   "logical_cpus": 8,
+   "physical_cpus": 8,
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "auto",
+   "provider_used": "CoreMLExecutionProvider",
+   "x_realtime": [
+    22.81,
+    20.68,
+    21.11
+   ],
+   "median": 21.11,
+   "step_share": 0.919,
+   "peak_rss_mb": 1137
+  },
+  {
+   "file": "speed-macos-arm64-m1-local.json",
+   "platform": "macos-arm64-m1",
+   "cpu": "Apple M1",
+   "logical_cpus": 8,
+   "physical_cpus": 8,
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    10.25,
+    11.29,
+    6.56
+   ],
+   "median": 10.25,
+   "step_share": 0.977,
+   "peak_rss_mb": 1178
+  },
+  {
+   "file": "speed-macos-arm64-run47492387822.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "auto",
+   "provider_used": "CoreMLExecutionProvider",
+   "x_realtime": [
+    8.18,
+    8.12,
+    8.79
+   ],
+   "median": 8.18,
+   "step_share": 0.97,
+   "peak_rss_mb": 1403
+  },
+  {
+   "file": "speed-macos-arm64-run47492387822.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    5.33,
+    5.52,
+    5.81
+   ],
+   "median": 5.52,
+   "step_share": 0.978,
+   "peak_rss_mb": 1110
+  },
+  {
+   "file": "speed-macos-arm64-run47492387822.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "auto",
+   "provider_used": "CoreMLExecutionProvider",
+   "x_realtime": [
+    8.48,
+    11.44,
+    13.52
+   ],
+   "median": 11.44,
+   "step_share": 0.967,
+   "peak_rss_mb": 1418
+  },
+  {
+   "file": "speed-macos-arm64-run47492387822.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    6.0,
+    6.12,
+    5.14
+   ],
+   "median": 6.0,
+   "step_share": 0.982,
+   "peak_rss_mb": 1102
+  },
+  {
+   "file": "speed-macos-arm64-run47492387822.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "auto",
+   "provider_used": "CoreMLExecutionProvider",
+   "x_realtime": [
+    11.3,
+    13.49,
+    15.17
+   ],
+   "median": 13.49,
+   "step_share": 0.969,
+   "peak_rss_mb": 1940
+  },
+  {
+   "file": "speed-macos-arm64-run47492387822.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    4.75,
+    5.33,
+    5.62
+   ],
+   "median": 5.33,
+   "step_share": 0.986,
+   "peak_rss_mb": 1660
+  },
+  {
+   "file": "speed-macos-arm64-run47492387822.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "auto",
+   "provider_used": "CoreMLExecutionProvider",
+   "x_realtime": [
+    13.4,
+    14.93,
+    12.96
+   ],
+   "median": 13.4,
+   "step_share": 0.965,
+   "peak_rss_mb": 3517
+  },
+  {
+   "file": "speed-macos-arm64-run47492387822.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    5.29,
+    6.02,
+    5.55
+   ],
+   "median": 5.55,
+   "step_share": 0.986,
+   "peak_rss_mb": 3523
+  },
+  {
+   "file": "speed-macos-arm64-run47492664353.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "auto",
+   "provider_used": "CoreMLExecutionProvider",
+   "x_realtime": [
+    9.3,
+    9.71,
+    11.88
+   ],
+   "median": 9.71,
+   "step_share": 0.964,
+   "peak_rss_mb": 1411
+  },
+  {
+   "file": "speed-macos-arm64-run47492664353.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    4.65,
+    5.39,
+    6.28
+   ],
+   "median": 5.39,
+   "step_share": 0.983,
+   "peak_rss_mb": 1102
+  },
+  {
+   "file": "speed-macos-arm64-run47492664353.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "auto",
+   "provider_used": "CoreMLExecutionProvider",
+   "x_realtime": [
+    13.7,
+    11.64,
+    13.77
+   ],
+   "median": 13.7,
+   "step_share": 0.963,
+   "peak_rss_mb": 1412
+  },
+  {
+   "file": "speed-macos-arm64-run47492664353.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    4.54,
+    4.52,
+    4.22
+   ],
+   "median": 4.52,
+   "step_share": 0.981,
+   "peak_rss_mb": 1102
+  },
+  {
+   "file": "speed-macos-arm64-run47492664353.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "auto",
+   "provider_used": "CoreMLExecutionProvider",
+   "x_realtime": [
+    11.25,
+    14.17,
+    12.23
+   ],
+   "median": 12.23,
+   "step_share": 0.969,
+   "peak_rss_mb": 1936
+  },
+  {
+   "file": "speed-macos-arm64-run47492664353.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    5.63,
+    6.64,
+    5.77
+   ],
+   "median": 5.77,
+   "step_share": 0.987,
+   "peak_rss_mb": 1642
+  },
+  {
+   "file": "speed-macos-arm64-run47492664353.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "auto",
+   "provider_used": "CoreMLExecutionProvider",
+   "x_realtime": [
+    11.94,
+    14.93,
+    16.85
+   ],
+   "median": 14.93,
+   "step_share": 0.965,
+   "peak_rss_mb": 3469
+  },
+  {
+   "file": "speed-macos-arm64-run47492664353.json",
+   "platform": "macos-arm64",
+   "cpu": "Apple M1 (Virtual)",
+   "logical_cpus": 3,
+   "physical_cpus": 3,
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    5.69,
+    5.82,
+    5.85
+   ],
+   "median": 5.82,
+   "step_share": 0.986,
+   "peak_rss_mb": 3544
+  },
+  {
+   "file": "speed-macos-x64-run47492387822.json",
+   "platform": "macos-x64",
+   "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+   "logical_cpus": 4,
+   "physical_cpus": 4,
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    7.32,
+    7.93,
+    7.24
+   ],
+   "median": 7.32,
+   "step_share": 0.979,
+   "peak_rss_mb": 1097
+  },
+  {
+   "file": "speed-macos-x64-run47492387822.json",
+   "platform": "macos-x64",
+   "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+   "logical_cpus": 4,
+   "physical_cpus": 4,
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    7.22,
+    7.72,
+    8.54
+   ],
+   "median": 7.72,
+   "step_share": 0.977,
+   "peak_rss_mb": 1089
+  },
+  {
+   "file": "speed-macos-x64-run47492387822.json",
+   "platform": "macos-x64",
+   "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+   "logical_cpus": 4,
+   "physical_cpus": 4,
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    8.39,
+    9.47,
+    8.86
+   ],
+   "median": 8.86,
+   "step_share": 0.979,
+   "peak_rss_mb": 1535
+  },
+  {
+   "file": "speed-macos-x64-run47492387822.json",
+   "platform": "macos-x64",
+   "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+   "logical_cpus": 4,
+   "physical_cpus": 4,
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    4.68,
+    7.13,
+    8.11
+   ],
+   "median": 7.13,
+   "step_share": 0.985,
+   "peak_rss_mb": 3626
+  },
+  {
+   "file": "speed-macos-x64-run47492664353.json",
+   "platform": "macos-x64",
+   "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+   "logical_cpus": 4,
+   "physical_cpus": 4,
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    2.05,
+    4.69,
+    6.46
+   ],
+   "median": 4.69,
+   "step_share": 0.977,
+   "peak_rss_mb": 1100
+  },
+  {
+   "file": "speed-macos-x64-run47492664353.json",
+   "platform": "macos-x64",
+   "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+   "logical_cpus": 4,
+   "physical_cpus": 4,
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    5.1,
+    6.06,
+    6.94
+   ],
+   "median": 6.06,
+   "step_share": 0.975,
+   "peak_rss_mb": 1089
+  },
+  {
+   "file": "speed-macos-x64-run47492664353.json",
+   "platform": "macos-x64",
+   "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+   "logical_cpus": 4,
+   "physical_cpus": 4,
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    7.94,
+    7.71,
+    7.23
+   ],
+   "median": 7.71,
+   "step_share": 0.977,
+   "peak_rss_mb": 1536
+  },
+  {
+   "file": "speed-macos-x64-run47492664353.json",
+   "platform": "macos-x64",
+   "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+   "logical_cpus": 4,
+   "physical_cpus": 4,
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    6.77,
+    10.06,
+    10.27
+   ],
+   "median": 10.06,
+   "step_share": 0.981,
+   "peak_rss_mb": 3625
+  },
+  {
+   "file": "speed-windows-x64-run47492664353.json",
+   "platform": "windows-x64",
+   "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+   "logical_cpus": 4,
+   "physical_cpus": 2,
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "auto",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    9.29,
+    9.53,
+    9.54
+   ],
+   "median": 9.53,
+   "step_share": 0.971,
+   "peak_rss_mb": 732
+  },
+  {
+   "file": "speed-windows-x64-run47492664353.json",
+   "platform": "windows-x64",
+   "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+   "logical_cpus": 4,
+   "physical_cpus": 2,
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    8.5,
+    9.77,
+    9.27
+   ],
+   "median": 9.27,
+   "step_share": 0.972,
+   "peak_rss_mb": 1017
+  },
+  {
+   "file": "speed-windows-x64-run47492664353.json",
+   "platform": "windows-x64",
+   "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+   "logical_cpus": 4,
+   "physical_cpus": 2,
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "auto",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    9.28,
+    9.42,
+    9.64
+   ],
+   "median": 9.42,
+   "step_share": 0.971,
+   "peak_rss_mb": 732
+  },
+  {
+   "file": "speed-windows-x64-run47492664353.json",
+   "platform": "windows-x64",
+   "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+   "logical_cpus": 4,
+   "physical_cpus": 2,
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    9.48,
+    9.08,
+    9.18
+   ],
+   "median": 9.18,
+   "step_share": 0.972,
+   "peak_rss_mb": 1016
+  },
+  {
+   "file": "speed-windows-x64-run47492664353.json",
+   "platform": "windows-x64",
+   "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+   "logical_cpus": 4,
+   "physical_cpus": 2,
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "auto",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    8.36,
+    10.25,
+    10.07
+   ],
+   "median": 10.07,
+   "step_share": 0.968,
+   "peak_rss_mb": 1153
+  },
+  {
+   "file": "speed-windows-x64-run47492664353.json",
+   "platform": "windows-x64",
+   "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+   "logical_cpus": 4,
+   "physical_cpus": 2,
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    9.99,
+    10.26,
+    10.29
+   ],
+   "median": 10.26,
+   "step_share": 0.976,
+   "peak_rss_mb": 1435
+  },
+  {
+   "file": "speed-windows-x64-run47492664353.json",
+   "platform": "windows-x64",
+   "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+   "logical_cpus": 4,
+   "physical_cpus": 2,
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "auto",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    10.89,
+    10.54,
+    10.84
+   ],
+   "median": 10.84,
+   "step_share": 0.976,
+   "peak_rss_mb": 3546
+  },
+  {
+   "file": "speed-windows-x64-run47492664353.json",
+   "platform": "windows-x64",
+   "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+   "logical_cpus": 4,
+   "physical_cpus": 2,
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "x_realtime": [
+    10.88,
+    10.97,
+    9.83
+   ],
+   "median": 10.88,
+   "step_share": 0.976,
+   "peak_rss_mb": 3492
+  }
+ ]
+}

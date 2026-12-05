@@ -1,7 +1,11 @@
-"""Soundtrack noise removal with UVR-DeNoise-Lite (Audio Restoration, task #155).
+"""Soundtrack noise removal with UVR-DeNoise-Lite: the step task #155 would
+have shipped (worker/templates/audio_uvr_denoise.py), as measured by its
+speed gate. Not wired into the worker: the gate failed on the Intel Mac
+runner (see ../index.html), so nothing runs it but speed_probe.py,
+profile_step.py and parity_step.py.
 
-A standalone program, not a VapourSynth script: the worker runs it with the
-deps bundle's Python between two ffmpeg runs (AudioPlan's step 9a):
+A standalone program, not a VapourSynth script: the worker would run it with
+the deps bundle's Python between two ffmpeg runs (AudioPlan's step 9a):
 
     python audio_uvr_denoise.py --model <audio-uvr-denoise-lite.onnx>
         --ai-runtime <addons>/ai-runtime --in in.f32 --out out.f32
@@ -49,8 +53,10 @@ import argparse
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import ai_runtime  # noqa: E402  (beside this file in the templates directory)
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _HERE)
+sys.path.insert(0, os.path.join(_HERE, "..", "..", "..", "..", "worker", "templates"))
+import ai_runtime  # noqa: E402  (the worker's own, from worker/templates)
 
 
 def _setup_from_argv():
