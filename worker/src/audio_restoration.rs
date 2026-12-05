@@ -27,10 +27,13 @@
 //! same reason (ffmpeg honours only the last `-af`).
 //!
 //! The order, and why:
-//! 1. `aresample=first_pts=0` — pads the start when the audio stream begins
-//!    after the video does (common in captures). Mapping the source's stream
-//!    straight into the output kept that gap through its timestamps; a WAV has
-//!    none, so it must be made of samples.
+//! 1. `aresample=first_pts=0:min_hard_comp=0.01` ([`RENDER_RESAMPLE`]) —
+//!    pads the start when the audio stream begins after the video does
+//!    (common in captures), and pads every later timestamp gap over 10 ms
+//!    with silence where it is (an overlap is trimmed), so a lost packet does
+//!    not pull the sound after it early (task #154). Mapping the source's
+//!    stream straight into the output kept those gaps through its
+//!    timestamps; a WAV has none, so they must be made of samples.
 //!    1a. On a delayed AVI read from near its start (`source_decode` rule 9),
 //!    where an input `-ss` fails and loses ~1.3 s of sound, the read starts
 //!    at 0 and `atrim=start_sample` + `asetpts` drop the head here: after
@@ -485,6 +488,18 @@ pub struct AudioPlan {
     pub notes: Vec<String>,
 }
 
+/// Step 1 of every render: the stream put on the container's timeline in
+/// samples. `first_pts=0` pads a stream that starts after the window's start;
+/// `min_hard_comp` is the drift between the timestamps and the sample count
+/// past which swresample inserts silence (a gap) or drops samples (an
+/// overlap). Its default, 0.1 s, spliced out every smaller gap, so each lost
+/// AAC or MP2 packet made the rest of the sound 21-24 ms early until the
+/// losses passed 100 ms (task #154). 10 ms is below every compressed codec's
+/// packet (AAC 21.3 ms, MP2/MP3 24 ms, AC-3 32 ms, Opus 20 ms) and 10x
+/// Matroska's 1 ms timestamp rounding; a source without gaps renders
+/// byte-identical. See docs/reports/task-154-render-packet-gaps.
+pub const RENDER_RESAMPLE: &str = "aresample=first_pts=0:min_hard_comp=0.01";
+
 impl AudioPlan {
     /// Decide everything. `drift` is the factor to apply, already
     /// vetted by [`drift_decision`].
@@ -499,8 +514,9 @@ impl AudioPlan {
         let mut notes = Vec::new();
         let mut f: Vec<String> = Vec::new();
 
-        // 1. A stream that starts late is padded from the window's start.
-        f.push("aresample=first_pts=0".to_string());
+        // 1. A stream that starts late is padded from the window's start,
+        //    and every gap in it where it is.
+        f.push(RENDER_RESAMPLE.to_string());
 
         // 2. Channels.
         let fix = match p.channel_fix {
@@ -2445,6 +2461,16 @@ mod tests {
                 };
                 let plan = AudioPlan::new(&p, &stereo48(), w, &measured, drift);
                 assert_eq!(plan.read_skip, delayed, "mask {mask} offset {offset}");
+                // Step 1 pads every gap (task #154), in the first run whatever
+                // splits it, and only step 1 compensates timestamps.
+                assert_eq!(plan.restore_filters[0], RENDER_RESAMPLE, "mask {mask}");
+                assert!(
+                    plan.restore_filters[1..].iter().all(|f| !f.contains("first_pts") && !f.contains("min_hard_comp")),
+                    "{:?}",
+                    plan.restore_filters
+                );
+                let first = plan.restore_args("in.mkv", Path::new("a.wav"));
+                assert!(first[first.iter().position(|x| x == "-af").unwrap() + 1].starts_with(RENDER_RESAMPLE));
                 if delayed {
                     assert!(plan.restore_filters[1].starts_with("atrim=start_sample="), "{:?}", plan.restore_filters);
                     assert_eq!(plan.restore_filters[2], "asetpts=PTS-STARTPTS");
@@ -2498,7 +2524,7 @@ mod tests {
                     assert_eq!(a.split, 1 + skip, "mask {mask}: {:?}", plan.restore_filters);
                     assert_eq!(a.right_advance_samples, 14.3);
                     assert!(restore.windows(2).any(|w| w == ["-f", "f32le"]), "{restore:?}");
-                    assert!(restore.iter().any(|x| x.starts_with("aresample=first_pts=0")));
+                    assert!(restore.iter().any(|x| x.starts_with(RENDER_RESAMPLE)));
                     assert!(!restore.iter().any(|x| x.contains("pan=")), "{restore:?}");
                     let after = plan.after_align_args(Path::new("b.wav")).unwrap();
                     assert_eq!(af_count(&after), 1, "{after:?}");
@@ -2535,7 +2561,7 @@ mod tests {
         assert_eq!(
             plan.restore_filters,
             vec![
-                "aresample=first_pts=0",
+                RENDER_RESAMPLE,
                 "pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1",
                 "adeclip",
                 "adeclick=t=2",
@@ -2692,7 +2718,7 @@ mod tests {
         assert_eq!((a.right_advance_samples, a.split, a.channel_layout.as_str()), (14.3, 1, "stereo"));
         assert!(plan.notes.iter().any(|n| n.contains("0.298 ms (14.30 samples) late")), "{:?}", plan.notes);
         let restore = plan.restore_args("in.mkv", Path::new("w/prealign.f32"));
-        assert_eq!(restore[restore.iter().position(|x| x == "-af").unwrap() + 1], "aresample=first_pts=0");
+        assert_eq!(restore[restore.iter().position(|x| x == "-af").unwrap() + 1], RENDER_RESAMPLE);
         assert_eq!(&restore[restore.len() - 3..], ["-f", "f32le", "w/prealign.f32"]);
         let h = plan.hum_tracking.clone().unwrap();
         assert_eq!(
@@ -3453,7 +3479,7 @@ mod tests {
         assert!(plan.read_skip);
         assert_eq!(
             plan.restore_filters[..3],
-            ["aresample=first_pts=0", "atrim=start_sample=2135", "asetpts=PTS-STARTPTS"]
+            [RENDER_RESAMPLE, "atrim=start_sample=2135", "asetpts=PTS-STARTPTS"]
         );
         let args = plan.restore_args("in.avi", Path::new("a.wav"));
         assert!(!args.contains(&"-ss".to_string()), "{args:?}");

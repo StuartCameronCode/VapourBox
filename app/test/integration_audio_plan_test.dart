@@ -65,7 +65,7 @@ void main() {
         .replaceAll(RegExp(r'afftdn=nr=20:nf=-\d+'), 'afftdn=nr=20:nf=<measured>');
     expect(af(plan['restore'] as List), contains('afftdn=nr=20:nf=-30'));
     expect(chain.split(','), [
-      'aresample=first_pts=0',
+      'aresample=first_pts=0:min_hard_comp=0.01',
       'pan=stereo|c0=c0|c1=c0',
       'adeclip',
       'adeclick=t=4',
@@ -100,7 +100,7 @@ void main() {
     final restore = (plan['restore'] as List).cast<String>();
     // The first half: up to rumble, written as raw float for the stage.
     expect(af(restore).split(','), [
-      'aresample=first_pts=0',
+      'aresample=first_pts=0:min_hard_comp=0.01',
       'pan=stereo|c0=c0|c1=c0',
       'highpass=f=40:poles=2',
     ]);
@@ -144,7 +144,7 @@ void main() {
       expect((align['rightAdvanceSamples'] as num).toDouble(), closeTo(14.3, 0.2));
       expect((align['ms'] as num).toDouble(), closeTo(0.298, 0.005));
       final restore = (plan['restore'] as List).cast<String>();
-      expect(af(restore), 'aresample=first_pts=0');
+      expect(af(restore), 'aresample=first_pts=0:min_hard_comp=0.01');
       expect(restore.join(' '), endsWith('-f f32le prealign.f32'));
       // The run after the stage starts with the channel fix and hands on to
       // the hum stage.
@@ -260,7 +260,7 @@ void main() {
     expect(restore, isNot(contains('-ss')));
     // An input -t counts from the file's start: the in-point plus the window.
     expect(double.parse(restore[restore.indexOf('-t') + 1]), closeTo(2 * 1001 / 30000 + 2.002 + 1, 1e-5));
-    expect(af(restore), startsWith('aresample=first_pts=0,atrim=start_sample=2135,asetpts=PTS-STARTPTS,'));
+    expect(af(restore), startsWith('aresample=first_pts=0:min_hard_comp=0.01,atrim=start_sample=2135,asetpts=PTS-STARTPTS,'));
 
     final far = await AudioFixtures.plan(at(20));
     expect(far['readSkip'], isFalse);

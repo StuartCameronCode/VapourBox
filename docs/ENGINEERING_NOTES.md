@@ -7368,7 +7368,8 @@ measurement (`GATE.md` in the report).
   much early, until the drift passes 100 ms and is zero-padded back. It
   never produces a short zero run. A plain encode copies the sound with its
   timestamps and keeps sync; the render and transcription don't. Filed as
-  task #154.
+  task #154, and fixed there (`min_hard_comp=0.01`, see "Lost audio packets
+  were spliced out of the render" below).
 - **Never `inpaint_auto` itself:**
   - it fills any interior run of 2+ zeros (66 samples of clean 16-bit speech
     rewritten);
@@ -7493,3 +7494,27 @@ Restoration's opt-in "Align the stereo channels" (`stereoAlign`),
   available; no listening test.
 
 Report: [docs/reports/task-151-stereo-align](reports/task-151-stereo-align/index.html).
+
+### Lost audio packets were spliced out of the render (task #154, 2026-12-05)
+
+Audio Restoration's step 1, `aresample=first_pts=0`, only padded a timestamp
+gap once it passed `min_hard_comp`'s 0.1 s default; a smaller one was
+spliced out, so after each lost AAC/MP2 packet the restored track (and
+transcription) ran 21–24 ms early, up to ~100 ms before a correction. Step 1
+is now `aresample=first_pts=0:min_hard_comp=0.01`
+(`audio_restoration::RENDER_RESAMPLE`):
+
+- **Lost packets padded exactly**: AAC/MP4, MP2/TS, PCM/NUT, 1 and 3
+  packets, every later click at its sample (Matroska within its 0.33 ms
+  timestamp rounding). AVI can't: a copy that dropped packets stores no gap.
+- **Nothing else changes**: all 28 renders of the committed fixtures
+  (continuous TS/PS copies included) byte-identical; intact synthetic
+  sources identical down to 0.1 ms.
+- **Why 10 ms**: below every compressed packet (AAC 21.3, MP2/MP3 24, AC-3
+  32, Opus 20 ms), and Matroska jitter up to 5 ms leaves the render alone
+  (15 ms makes it pad-then-drop). 5 ms would also pad the ≤ half-packet gap
+  task #58's join leaves in `conf_reset_offgrid.mpg` (8 ms), which needs a
+  check against the picture first.
+- Convert into AVI / PCM-in-MOV losing gaps is the encoder's, task #160.
+
+Report: [docs/reports/task-154-render-packet-gaps](reports/task-154-render-packet-gaps/index.html).

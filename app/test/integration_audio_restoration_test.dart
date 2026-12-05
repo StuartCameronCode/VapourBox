@@ -120,6 +120,70 @@ void main() {
     });
   });
 
+  group('packet gaps (task #154)', () {
+    // A source that lost audio packets keeps the gap in its timestamps. The
+    // render's step 1 must turn every gap into silence at its place: with
+    // min_hard_comp at its 0.1 s default it spliced out any gap under 100 ms,
+    // so the sound after it played early by the gap.
+    for (final (name, ext, codec, first) in [
+      // AAC: 1024-sample packets, 21.3 ms; packet 150 starts ~3.16 s.
+      ('aac_mp4', 'mp4', ['-c:a', 'aac', '-b:a', '128k'], 150),
+      // MP2: 1152-sample packets, 24 ms; packet 135 starts ~3.24 s.
+      ('mp2_ts', 'ts', ['-c:a', 'mp2', '-b:a', '192k'], 135),
+    ]) {
+      /// The 8 s click track with a picture, intact or with [drop] packets
+      /// from [first] dropped (no click falls in 3.08–3.49 s).
+      Future<String> fixture(int drop) async {
+        final intact = p.join(AudioFixtures.dir.path, 'gap_$name.$ext');
+        if (!File(intact).existsSync()) {
+          await AudioFixtures.ffmpeg([
+            '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=25:d=8',
+            '-f', 'lavfi', '-i', '$_clickExpr:s=$_rate:d=8',
+            '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'ultrafast',
+            '-pix_fmt', 'yuv420p', ...codec, '-t', '8', intact,
+          ]);
+        }
+        if (drop == 0) return intact;
+        final dropped = p.join(AudioFixtures.dir.path, 'gap_${name}_drop$drop.$ext');
+        if (!File(dropped).existsSync()) {
+          await AudioFixtures.ffmpeg(['-i', intact, '-map', '0', '-c', 'copy',
+              '-bsf:a', 'noise=drop=between(n\\,$first\\,${first + drop - 1})', dropped]);
+        }
+        return dropped;
+      }
+
+      // A step that keeps timing, so the track is rendered (with none on,
+      // the sound is copied, timestamps and all).
+      Future<String> restore(String source, String label) =>
+          _encode(AudioFixtures.job(source, {'limiter': true}, label: label, extra: {'totalFrames': 200}));
+
+      for (final drop in [1, 3]) {
+        test('$name with $drop packet(s) lost keeps every later click in place', () async {
+          final intact = await fixture(0), dropped = await fixture(drop);
+          // The fixture really lost the packets: a plain decode splices them.
+          final lost = (await AudioFixtures.decode(intact, mono: true)).first.length -
+              (await AudioFixtures.decode(dropped, mono: true)).first.length;
+          final packet = codec[1] == 'aac' ? 1024 : 1152;
+          expect(lost, drop * packet, reason: 'samples lost from the source');
+          final reference = await restore(intact, 'gap_${name}_intact');
+          final out = await restore(dropped, 'gap_${name}_drop$drop');
+          expect((await WorkerHarness.firstStream(out, selector: 'a:0', entries: ['codec_name']))!['codec_name'],
+              'flac', reason: 'the restored track, not a copy');
+          final want = AudioFixtures.onsets((await AudioFixtures.decode(reference, mono: true)).first, _rate);
+          final got = AudioFixtures.onsets((await AudioFixtures.decode(out, mono: true)).first, _rate);
+          expect(want.where((t) => t > 3.3).length, greaterThan(4), reason: 'clicks after the gap');
+          // Spliced, every click after ~3.2 s was 21-72 ms early.
+          _expectOnsets(want, got, (t) => t, 8.0);
+          // The intact render's length: the picture's, plus the TS's 10 ms
+          // late picture, which the output keeps by delaying it.
+          expect(await AudioFixtures.audioSeconds(out),
+              closeTo(await AudioFixtures.audioSeconds(reference), 0.0005),
+              reason: 'the gap is filled, not added to the length');
+        }, timeout: const Timeout(Duration(minutes: 10)));
+      }
+    }
+  });
+
   test('drift correction scales the track to the picture', () async {
     // 20 s of picture, 20.08 s of audio (0.4% fast clock): clicks at
     // audio-time t belong at picture-time t / 1.004.

@@ -80,10 +80,11 @@ Future<String> _codec(String path, int stream) async =>
 
 /// Audio stream [stream] of [path] as mono float at 48 kHz, sample 0 at the
 /// container's start (a stream that starts later is padded with silence).
+/// The `-af` is the render's step 1 (`audio_restoration::RENDER_RESAMPLE`).
 Future<Float32List> _sound(String path, [int stream = 0]) async {
   final r = await Process.run(
     WorkerHarness.ffmpegPath,
-    ['-v', 'error', '-nostdin', '-i', path, '-map', '0:a:$stream', '-af', 'aresample=first_pts=0',
+    ['-v', 'error', '-nostdin', '-i', path, '-map', '0:a:$stream', '-af', 'aresample=first_pts=0:min_hard_comp=0.01',
      '-ac', '1', '-ar', '$_rate', '-f', 'f32le', '-'],
     stdoutEncoding: null,
     environment: WorkerHarness.ffmpegEnv,
