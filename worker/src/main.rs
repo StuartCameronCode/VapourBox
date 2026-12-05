@@ -470,7 +470,8 @@ fn run_audio_plan(args: &Args) -> ExitCode {
         let p = |s: &str| std::path::PathBuf::from(s);
         let first = plan.first_output_name();
         // What the measuring and finishing runs read.
-        let track = if plan.deep_filter_chunks.is_some() { "dfn.f32" } else { first };
+        let after_uvr = if plan.uvr_denoise.is_some() { plan.uvr_output_name() } else { first };
+        let track = if plan.deep_filter_chunks.is_some() { "dfn.f32" } else { after_uvr };
         Ok(serde_json::json!({
             "active": true,
             "sourceStreams": source.streams,
@@ -497,7 +498,23 @@ fn run_audio_plan(args: &Args) -> ExitCode {
                 "channelLayout": h.channel_layout,
             })),
             "afterHum": plan.after_hum_args(&p(first)),
-            "deepFilter": plan.deep_filter_args(&p(if plan.deep_filter_chunks.is_some() { "chunk0000.wav" } else { first }), &p("dfn")),
+            "uvrDenoise": plan.uvr_denoise.as_ref().map(|u| serde_json::json!({
+                "attenuationDb": u.attenuation_db,
+                "mix": u.mix,
+                "rate": u.rate,
+                "channels": u.channels,
+                "channelLayout": u.channel_layout,
+            })),
+            "uvrIn": plan.uvr_in_args(&p(first), &p("uvr_in.f32")),
+            "uvrStep": plan.uvr_step_args(
+                &p(audio_restoration::UVR_SCRIPT),
+                &p(audio_restoration::UVR_MODEL_FILE),
+                &p("ai-runtime"),
+                &p("uvr_in.f32"),
+                &p("uvr_out.f32"),
+            ),
+            "uvrOut": plan.uvr_out_args(&p("uvr_out.f32"), &p(plan.uvr_output_name())),
+            "deepFilter": plan.deep_filter_args(&p(if plan.deep_filter_chunks.is_some() { "chunk0000.wav" } else { after_uvr }), &p("dfn")),
             "deepFilterChunks": plan.deep_filter_chunks.as_ref().map(|c| serde_json::json!({
                 "count": c.geometry.count(),
                 "coreSamples": c.geometry.core,

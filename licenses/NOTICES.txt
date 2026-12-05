@@ -99,6 +99,44 @@ DeepFilterNet — MIT OR Apache-2.0 (at your option)
   Rust libraries it is built from (among them Sonos' tract), each under the
   licence stated in its own crate.
 
+UVR-DeNoise-Lite model — No licence stated
+  Published by TRvlvr/model_repo (Ultimate Vocal Remover's model repository)
+  https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models
+  The network behind Audio Restoration's soundtrack noise removal: the
+  UVR-DeNoise-Lite.pth checkpoint (SHA-256 0023492fe98c406817b5253965de19ed
+  e65d1c147db015a3a428f07602e99571), converted to ONNX by
+  Scripts/models/make_audio_uvr_denoise.py. The weights state no licence;
+  that is said here and wherever the add-on is offered, and none is assumed.
+  NOT distributed with VapourBox: an optional add-on (audio-uvr-denoise),
+  downloaded from VapourBox's addon-models-v1 release only when the user asks
+  (Settings → Add-ons); using it appropriately is the user's responsibility.
+
+Ultimate Vocal Remover (ported code) — MIT
+  Copyright (c) 2022 Anjok07, Aufr33
+  https://github.com/Anjok07/ultimatevocalremovergui
+  Not linked: the VR architecture's signal path around the network
+  (lib_v5's STFT, low-pass pre-filter, aggression and mask, at the copy in
+  python-audio-separator 0.49.1) is ported to NumPy as
+  worker/templates/audio_uvr_denoise.py, which runs the UVR-DeNoise-Lite
+  add-on; the network graph converted by Scripts/models/make_audio_uvr_denoise.py
+  is UVR's lib_v5 code. The MIT notice is kept in that file's header.
+  (UVR's README states the code is MIT; the LICENSE file quoted is the last
+  one in its repository, at commit ca61edf1.)
+
+vocal-remover (ported code) — MIT
+  Copyright (c) 2019 tsurumeso
+  https://github.com/tsurumeso/vocal-remover
+  The original VR architecture code that Ultimate Vocal Remover's lib_v5 is
+  built on; ported with it into worker/templates/audio_uvr_denoise.py for the
+  UVR-DeNoise-Lite add-on.
+
+python-audio-separator (ported code) — MIT
+  Copyright (c) 2023 karaokenerds
+  https://github.com/nomadkaraoke/python-audio-separator
+  The copy of UVR's lib_v5 that was ported (audio-separator 0.49.1,
+  audio_separator/separator/uvr_lib_v5) into worker/templates/audio_uvr_denoise.py
+  for the UVR-DeNoise-Lite add-on.
+
 cathar (ported code) — MIT OR Apache-2.0 (used under MIT)
   Copyright (c) The cathar Authors
   https://github.com/vbasky/cathar

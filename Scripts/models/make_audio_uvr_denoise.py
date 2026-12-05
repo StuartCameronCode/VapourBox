@@ -4,12 +4,13 @@ all_public_uvr_models) to ONNX, network only.
 
 Written for task #153's probe (docs/reports/issue-164-uvr-rnnoise-addons);
 task #155 added `--hosted`, which writes only the Lite model, as
-audio-uvr-denoise-lite.onnx, the file a UVR-DeNoise-Lite add-on would host.
-That add-on is not built: its speed gate failed on the Intel Mac runner
-(docs/reports/issue-164-uvr-denoise-addon). Nothing is hosted. The export is
-not byte-identical across PyTorch builds (macOS arm64 8817e505..., the
-Linux CI wheel 4934cd99...; same graph): a hosted file's hash would have to
-be the uploaded file's. The checkpoint is pinned below by URL and SHA-256. ONNX opset 17 (IR version 8 with onnx 1.23.2), loadable by
+audio-uvr-denoise-lite.onnx: the file the `audio-uvr-denoise` add-on
+(app/assets/addons/audio-uvr-denoise.json) downloads from addon-models-v1.
+The export is not byte-identical across PyTorch builds (same graph; macOS
+arm64 torch 2.15.0 gives 8817e505..., the Linux CI wheel 4934cd99...), so
+the manifest's hash is the uploaded file's: the one made on macOS arm64
+(docs/reports/issue-164-uvr-denoise-addon). The checkpoint is pinned below by
+URL and SHA-256. ONNX opset 17 (IR version 8 with onnx 1.23.2), loadable by
 ONNX Runtime 1.23.2, the oldest the ai-runtime add-on installs (Intel Macs).
 
 What the models are: Ultimate Vocal Remover's VR-architecture v5.1 networks
@@ -44,10 +45,11 @@ axis (the same operation), because Core ML refuses the AveragePool it
 otherwise becomes. The parity check compares the export with the network as
 UVR builds it, unmodified. Everything around
 the network (band split, STFT, windowing, aggression, inverse STFT) is NumPy
-code: docs/reports/issue-164-uvr-rnnoise-addons/scripts/uvr_numpy.py.
+code: worker/templates/audio_uvr_denoise.py (the Lite model's path, which
+the add-on runs), ported from docs/reports/issue-164-uvr-rnnoise-addons/scripts/uvr_numpy.py.
 
 Licence: the weights state none (the repository has no licence file and an
-empty README); per CLAUDE.md "Attribution" they could only ever be a
+empty README); per CLAUDE.md "Attribution" they are offered only as a
 user-chosen add-on, credited as "no licence stated". The network code is MIT.
 
 Usage (a venv with torch, onnx, onnxruntime and audio-separator==0.49.1):

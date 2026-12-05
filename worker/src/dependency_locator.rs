@@ -665,6 +665,24 @@ impl DependencyLocator {
         }
     }
 
+    /// The deps bundle's Python interpreter, run directly (audio
+    /// restoration's UVR-DeNoise-Lite step): `python/bin/python3` on macOS
+    /// and Linux, the embeddable `vapoursynth/python.exe` on Windows, whose
+    /// `._pth` file makes it ignore PYTHONPATH (the step's `ai_runtime.setup`
+    /// puts the add-on on `sys.path` itself). Not `python3.12`, the same
+    /// binary: the app's deps install marks only dot-less names executable
+    /// (`DependencyManager._isExecutable`), so that copy cannot be run.
+    pub fn python_executable(&self) -> Result<PathBuf> {
+        #[cfg(target_os = "windows")]
+        let path = self.platform_dir().join("vapoursynth").join("python.exe");
+        #[cfg(not(target_os = "windows"))]
+        let path = self.platform_dir().join("python").join("bin").join("python3");
+        if !path.exists() {
+            bail!("The bundled Python was not found at {}", path.display());
+        }
+        Ok(path)
+    }
+
     /// Get the Python path (site-packages and custom packages).
     pub fn python_path(&self) -> String {
         let platform_dir = self.platform_dir();
