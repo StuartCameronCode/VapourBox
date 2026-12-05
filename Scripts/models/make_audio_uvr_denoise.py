@@ -2,8 +2,14 @@
 """Convert UVR-DeNoise and UVR-DeNoise-Lite (TRvlvr/model_repo, release
 all_public_uvr_models) to ONNX, network only.
 
-A probe artefact of task #153 (docs/reports/issue-164-uvr-rnnoise-addons):
-it converts and checks; no manifest uses its output, and nothing is hosted.
+Written for task #153's probe (docs/reports/issue-164-uvr-rnnoise-addons);
+since task #155 it is also the reproducer of the hosted add-on file:
+`--hosted` writes only the Lite model, as audio-uvr-denoise-lite.onnx, the
+file app/assets/addons/audio-uvr-denoise.json pins (hosted on the
+addon-models-v1 release; its SHA-256 is in that manifest and in
+docs/reports/issue-164-uvr-denoise-addon). The checkpoint is pinned below by
+URL and SHA-256. ONNX opset 17 (IR version 8 with onnx 1.23.2), loadable by
+ONNX Runtime 1.23.2, the oldest the ai-runtime add-on installs (Intel Macs).
 
 What the models are: Ultimate Vocal Remover's VR-architecture v5.1 networks
 (CascadedNet: three cascaded U-Nets with ASPP and a bidirectional LSTM,
@@ -45,11 +51,14 @@ user-chosen add-on, credited as "no licence stated". The network code is MIT.
 
 Usage (a venv with torch, onnx, onnxruntime and audio-separator==0.49.1):
 
-    python Scripts/models/make_audio_uvr_denoise.py <dir with the .pth files> <out dir>
+    python Scripts/models/make_audio_uvr_denoise.py <dir with the .pth files> <out dir> [--hosted]
 
 Writes uvr-denoise.onnx, uvr-denoise-lite.onnx and conversion.json (hashes,
 opset, and PyTorch-vs-ONNX Runtime agreement on random and spectrogram-like
-input).
+input); with --hosted, only audio-uvr-denoise-lite.onnx and conversion.json.
+The checkpoints: TRvlvr/model_repo's release all_public_uvr_models
+(https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/<file>),
+each checked against the SHA-256 below.
 """
 import hashlib
 import json
@@ -75,6 +84,7 @@ MODELS = {
         "out": "uvr-denoise-lite.onnx",
     },
 }
+HOSTED_OUT = "audio-uvr-denoise-lite.onnx"
 WINDOW = 512
 OPSET = 17
 # audio-separator's VRSeparator picks nn_arch_size as the nearest of these to
@@ -163,12 +173,18 @@ def main():
     import onnxruntime as ort
     import torch
 
-    src, out = sys.argv[1], sys.argv[2]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    hosted = "--hosted" in sys.argv[1:]
+    src, out = args[0], args[1]
     os.makedirs(out, exist_ok=True)
     report = {"opset": OPSET, "window": WINDOW, "torch": torch.__version__, "onnx": onnx.__version__,
               "onnxruntime": ort.__version__, "models": {}}
     rng = np.random.default_rng(153)
     for name, spec in MODELS.items():
+        if hosted:
+            if name != "UVR-DeNoise-Lite":
+                continue
+            spec = dict(spec, out=HOSTED_OUT)
         path = os.path.join(src, spec["file"])
         assert sha256(path) == spec["sha256"], f"{path}: unexpected SHA-256"
         assert uvr_hash(path) == spec["uvr_hash"], f"{path}: not the file UVR's table describes"
