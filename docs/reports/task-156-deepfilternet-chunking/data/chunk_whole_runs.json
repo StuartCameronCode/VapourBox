@@ -1,0 +1,22 @@
+{
+ "speech_48k_stereo": {
+  "repeatable": true,
+  "peak_footprint_mb": 755.6
+ },
+ "music_48k_stereo": {
+  "repeatable": true,
+  "peak_footprint_mb": 755.9
+ },
+ "steps_48k_stereo": {
+  "repeatable": true,
+  "peak_footprint_mb": 755.8
+ },
+ "speech_44k1_stereo": {
+  "repeatable": true,
+  "peak_footprint_mb": 1178.3
+ },
+ "speech_48k_mono": {
+  "repeatable": true,
+  "peak_footprint_mb": 278.0
+ }
+}

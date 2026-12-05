@@ -1,0 +1,37 @@
+{
+ "machine": {
+  "cpu": "Apple M1",
+  "memory_gb": 8.0,
+  "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "cores": 8
+ },
+ "runs": [
+  {
+   "minutes": 10.0,
+   "job_wall_s": 67.0,
+   "worker_peak_footprint_mb": 552.4,
+   "decode_ok": true,
+   "output_samples": 28800000,
+   "expected_samples": 28800000,
+   "chunk_log_line": "Speech enhancement: DeepFilterNet runs in 2 pieces of 300 s, overlapped and cross-faded (it would otherwise hold the whole track in memory)."
+  },
+  {
+   "minutes": 30.0,
+   "job_wall_s": 201.5,
+   "worker_peak_footprint_mb": 718.8,
+   "decode_ok": true,
+   "output_samples": 86400000,
+   "expected_samples": 86400000,
+   "chunk_log_line": "Speech enhancement: DeepFilterNet runs in 6 pieces of 300 s, overlapped and cross-faded (it would otherwise hold the whole track in memory)."
+  },
+  {
+   "minutes": 120.0,
+   "job_wall_s": 816.0,
+   "worker_peak_footprint_mb": 718.8,
+   "decode_ok": true,
+   "output_samples": 345600000,
+   "expected_samples": 345600000,
+   "chunk_log_line": "Speech enhancement: DeepFilterNet runs in 24 pieces of 300 s, overlapped and cross-faded (it would otherwise hold the whole track in memory)."
+  }
+ ]
+}

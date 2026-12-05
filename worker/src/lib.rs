@@ -23,6 +23,7 @@ pub mod source_model;
 pub mod progress_reporter;
 pub mod addons;
 pub mod audio_restoration;
+pub mod chunked_helper;
 pub mod hum_tracking;
 pub mod stereo_align;
 pub mod avi_header;

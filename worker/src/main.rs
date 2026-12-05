@@ -49,6 +49,7 @@ mod source_model;
 mod progress_reporter;
 mod addons;
 mod audio_restoration;
+mod chunked_helper;
 mod hum_tracking;
 mod stereo_align;
 mod avi_header;
@@ -467,7 +468,9 @@ fn run_audio_plan(args: &Args) -> ExitCode {
             return Ok(serde_json::json!({ "active": false }));
         };
         let p = |s: &str| std::path::PathBuf::from(s);
-        let first = if plan.single_pass() { "restored.wav" } else { "restore.wav" };
+        let first = plan.first_output_name();
+        // What the measuring and finishing runs read.
+        let track = if plan.deep_filter_chunks.is_some() { "dfn.f32" } else { first };
         Ok(serde_json::json!({
             "active": true,
             "sourceStreams": source.streams,
@@ -494,9 +497,19 @@ fn run_audio_plan(args: &Args) -> ExitCode {
                 "channelLayout": h.channel_layout,
             })),
             "afterHum": plan.after_hum_args(&p(first)),
-            "deepFilter": plan.deep_filter_args(&p(first), &p("dfn")),
-            "measure": plan.measure_args(&p(first)),
-            "finish": (!plan.single_pass()).then(|| plan.finish_args(&p(first), &p("restored.wav"), None)),
+            "deepFilter": plan.deep_filter_args(&p(if plan.deep_filter_chunks.is_some() { "chunk0000.wav" } else { first }), &p("dfn")),
+            "deepFilterChunks": plan.deep_filter_chunks.as_ref().map(|c| serde_json::json!({
+                "count": c.geometry.count(),
+                "coreSamples": c.geometry.core,
+                "warmupSamples": c.geometry.warmup,
+                "halfFadeSamples": c.geometry.half_fade,
+                "totalSamples": c.geometry.total,
+                "rate": c.rate,
+                "channels": c.channels,
+                "channelLayout": c.channel_layout,
+            })),
+            "measure": plan.measure_args(&p(track)),
+            "finish": (!plan.single_pass()).then(|| plan.finish_args(&p(track), &p("restored.wav"), None)),
             "notes": plan.notes,
             "readStart": plan.read_start,
             "readSkip": plan.read_skip,

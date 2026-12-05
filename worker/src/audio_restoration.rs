@@ -71,7 +71,8 @@
 //!    so resampling restores the original pitch as well as the length. Then
 //!    a silent lead (`adelay`) where a positive offset reaches before the
 //!    start; a negative one just reads later.
-//! 9. DeepFilterNet (a separate program, `-D` compensates its 30 ms delay).
+//! 9. DeepFilterNet (a separate program, `-D` compensates its 30 ms delay;
+//!    a long track in overlapping chunks, one process each: `chunked_helper`).
 //! 10. `loudnorm` (two passes, linear), `aresample` back from its 192 kHz.
 //! 11. `alimiter` with `latency=1` (otherwise it delays by its attack time)
 //!     and `level=0` (otherwise it normalises back up to 0 dBFS).
@@ -92,15 +93,49 @@ use crate::models::{
     AudioMode, AudioRestorationParameters, ChannelFix, ContainerFormat,
     EncodingSettings, HumFrequency, HumMethod, LogLevel, ProgressInfo, VideoCodec, VideoJob,
 };
+use crate::chunked_helper::{ChunkGeometry, OutputCheck};
 use crate::hum_tracking;
 use crate::stereo_align::{self, SkewDecision};
 use crate::progress_reporter::ProgressReporter;
 
+/// DeepFilterNet's chunk core: [`DFN_CHUNK_SECS`], or [`DFN_CHUNK_SECS_ENV`].
+pub fn dfn_chunk_secs() -> u32 {
+    std::env::var(DFN_CHUNK_SECS_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|&v| v >= 1)
+        .unwrap_or(DFN_CHUNK_SECS)
+}
+
 /// The feature name the DeepFilterNet add-on refusal starts with.
 pub const DEEP_FILTER_FEATURE: &str = "Speech enhancement (DeepFilterNet)";
 
-/// DeepFilterNet works at 48 kHz and writes 48 kHz whatever it is given.
+/// The rate the rendered track has when DeepFilterNet runs. DeepFilterNet
+/// works at 48 kHz internally but writes 16-bit PCM at its *input's* rate;
+/// the finish run's `aresample` takes that to 48 kHz (task #156).
 pub const DEEP_FILTER_RATE: u32 = 48_000;
+
+/// DeepFilterNet runs on pieces of the track (task #156): `deep-filter` holds
+/// its whole input in memory (~69 MB a minute of 48 kHz stereo; ~8 GB for two
+/// hours) and reads WAV through hound (no RF64, nothing past 4 GB). Each
+/// chunk has a core of this many seconds …
+pub const DFN_CHUNK_SECS: u32 = 300;
+/// … read with this much more on each side, then discarded. DeepFilterNet's
+/// recurrent state starts from zero in each process and takes tens of
+/// seconds to forget where it started: 30 s brings a chunk to 43–66 dB SDR
+/// against one run over the whole track, with the same result against the
+/// clean programme (within 0.02 dB), for 1.2× the CPU and ~450 MB a chunk
+/// (48 kHz stereo) …
+pub const DFN_WARMUP_MS: u32 = 30_000;
+/// … and neighbours cross-fade over this much, centred on each seam.
+/// Measured in docs/reports/task-156-deepfilternet-chunking.
+pub const DFN_FADE_MS: u32 = 50;
+/// DeepFilterNet's delay: with `-D` its output is this much shorter than its
+/// input, at the end.
+pub const DFN_DELAY_MS: u32 = 30;
+/// Overrides [`DFN_CHUNK_SECS`] (whole seconds, at least 1), so a test can
+/// chunk a short fixture. A debugging knob, like `VAPOURBOX_STALL_TIMEOUT_SECS`.
+pub const DFN_CHUNK_SECS_ENV: &str = "VAPOURBOX_DFN_CHUNK_SECS";
 
 /// `afftdn`'s output delay, as a fraction of a second (measured, see above).
 pub const AFFTDN_DELAY_SECONDS: f64 = 0.025;
@@ -450,6 +485,44 @@ pub struct StereoAlignPlan {
     pub split: usize,
 }
 
+/// DeepFilterNet in chunks: the track it is given, as raw float, and where
+/// each chunk reads (`chunked_helper`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeepFilterChunks {
+    pub geometry: ChunkGeometry,
+    /// The track's rate (the source's) and layout after the restore chain.
+    pub rate: u32,
+    pub channels: u32,
+    pub channel_layout: String,
+}
+
+impl DeepFilterChunks {
+    /// The chunks for a track of `total` samples at `rate`, or `None` when it
+    /// fits in one chunk with its warm-up (then DeepFilterNet runs once, on
+    /// the whole track, exactly as before).
+    pub fn plan(total: u64, rate: u32, channels: u32, channel_layout: String, core_secs: u32) -> Option<Self> {
+        let ms = |v: u32| v as u64 * rate as u64 / 1000;
+        let geometry = ChunkGeometry {
+            total,
+            core: core_secs.max(1) as u64 * rate as u64,
+            warmup: ms(DFN_WARMUP_MS),
+            half_fade: ms(DFN_FADE_MS) / 2,
+        };
+        (total > geometry.core + 2 * geometry.warmup).then_some(Self { geometry, rate, channels, channel_layout })
+    }
+
+    /// What each chunk's output must be: the input's rate and channels,
+    /// [`DFN_DELAY_MS`] short, within one 10 ms hop.
+    pub fn output_check(&self) -> OutputCheck {
+        OutputCheck {
+            rate: self.rate,
+            channels: self.channels,
+            shortfall: DFN_DELAY_MS as u64 * self.rate as u64 / 1000,
+            tolerance: self.rate as u64 / 100,
+        }
+    }
+}
+
 /// Every decision about one job's audio, made up front.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioPlan {
@@ -477,6 +550,10 @@ pub struct AudioPlan {
     pub stereo_align: Option<StereoAlignPlan>,
     /// DeepFilterNet's attenuation limit, when it runs.
     pub deep_filter: Option<u32>,
+    /// DeepFilterNet in chunks, for a track longer than one (task #156). The
+    /// track before and after it is then raw float (`restore.f32`,
+    /// `dfn.f32`), not WAV.
+    pub deep_filter_chunks: Option<DeepFilterChunks>,
     /// The loudness target, when normalising.
     pub loudness_target: Option<f64>,
     /// The filters after DeepFilterNet / loudness (limiter, length).
@@ -509,6 +586,18 @@ impl AudioPlan {
         window: OutputWindow,
         analysis: &Analysis,
         drift: Option<f64>,
+    ) -> Self {
+        Self::with_chunk_secs(p, source, window, analysis, drift, DFN_CHUNK_SECS)
+    }
+
+    /// [`AudioPlan::new`] with DeepFilterNet's chunk core in seconds.
+    pub fn with_chunk_secs(
+        p: &AudioRestorationParameters,
+        source: &SourceAudio,
+        window: OutputWindow,
+        analysis: &Analysis,
+        drift: Option<f64>,
+        dfn_chunk_secs: u32,
     ) -> Self {
         let rate = source.sample_rate.max(1);
         let mut notes = Vec::new();
@@ -694,24 +783,32 @@ impl AudioPlan {
         }
 
         let pan = pan_filter(fix).is_some() && source.channels == 2;
-        let hum_tracking = hum_split.map(|split| {
-            let channels = if pan { 2 } else { source.channels.max(1) };
-            HumTrackingPlan {
-                base_hz: match p.hum_frequency {
-                    HumFrequency::Auto => 0.0,
-                    HumFrequency::Hz50 => 50.0,
-                    HumFrequency::Hz60 => 60.0,
-                },
-                harmonics: hum_tracking::HARMONICS,
-                channels,
-                channel_layout: if pan {
-                    "stereo".to_string()
-                } else {
-                    source.channel_layout.clone().unwrap_or_else(|| default_layout(channels))
-                },
-                split,
-            }
+        let (channels, channel_layout) = restored_layout(pan, source);
+        let hum_tracking = hum_split.map(|split| HumTrackingPlan {
+            base_hz: match p.hum_frequency {
+                HumFrequency::Auto => 0.0,
+                HumFrequency::Hz50 => 50.0,
+                HumFrequency::Hz60 => 60.0,
+            },
+            harmonics: hum_tracking::HARMONICS,
+            channels,
+            channel_layout: channel_layout.clone(),
+            split,
         });
+        let deep_filter_chunks = match (deep_filter, window.duration) {
+            (Some(_), Some(d)) => {
+                DeepFilterChunks::plan((d * rate as f64).round() as u64, rate, channels, channel_layout, dfn_chunk_secs)
+            }
+            _ => None,
+        };
+        if let Some(c) = &deep_filter_chunks {
+            notes.push(format!(
+                "Speech enhancement: DeepFilterNet runs in {} pieces of {} s, overlapped and cross-faded \
+                 (it would otherwise hold the whole track in memory).",
+                c.geometry.count(),
+                c.geometry.core / rate as u64
+            ));
+        }
 
         let stereo_align = align_split.map(|split| StereoAlignPlan {
             right_advance_samples: align_lag,
@@ -730,6 +827,7 @@ impl AudioPlan {
             hum_tracking,
             stereo_align,
             deep_filter,
+            deep_filter_chunks,
             loudness_target,
             finish_filters: finish,
             out_rate,
@@ -770,7 +868,7 @@ impl AudioPlan {
             }
             None => {
                 args.extend(["-af".into(), self.restore_filters.join(",")]);
-                args.extend(wav_output_args(output));
+                args.extend(self.track_output_args(output));
             }
         }
         args
@@ -778,7 +876,8 @@ impl AudioPlan {
 
     /// With stereo alignment: the run after the stage, reading its raw float
     /// from stdin, up to the hum stage's split (raw float again) or the end
-    /// of the first run (`output`, a WAV).
+    /// of the first run (`output`, a WAV, or raw float when DeepFilterNet
+    /// runs in chunks).
     pub fn after_align_args(&self, output: &Path) -> Option<Vec<String>> {
         let a = self.stereo_align.as_ref()?;
         let mut args = quiet_args();
@@ -791,10 +890,38 @@ impl AudioPlan {
             }
             None => {
                 args.extend(["-af".into(), chain(&self.restore_filters[a.split..])]);
-                args.extend(wav_output_args(output));
+                args.extend(self.track_output_args(output));
             }
         }
         Some(args)
+    }
+
+    /// How the track DeepFilterNet / loudness is given is written: raw float
+    /// when DeepFilterNet runs in chunks, else a WAV.
+    fn track_output_args(&self, output: &Path) -> Vec<String> {
+        if self.deep_filter_chunks.is_some() { raw_output_args(output) } else { wav_output_args(output) }
+    }
+
+    /// How the measuring and finishing runs read their input: the chunks'
+    /// stitched raw float, or a WAV.
+    fn track_input_args(&self, input: &Path) -> Vec<String> {
+        let mut args = match &self.deep_filter_chunks {
+            Some(c) => raw_input_args(c.rate, &c.channel_layout),
+            None => Vec::new(),
+        };
+        args.extend(["-i".into(), input.to_string_lossy().to_string()]);
+        args
+    }
+
+    /// The first run's output file name in the work directory.
+    pub fn first_output_name(&self) -> &'static str {
+        if self.single_pass() {
+            "restored.wav"
+        } else if self.deep_filter_chunks.is_some() {
+            "restore.f32"
+        } else {
+            "restore.wav"
+        }
     }
 
     /// With tracking hum removal: the second half of the first run, reading
@@ -805,7 +932,7 @@ impl AudioPlan {
         args.extend(raw_input_args(self.source_rate, &h.channel_layout));
         args.extend(["-i".into(), "pipe:0".into()]);
         args.extend(["-af".into(), chain(&self.restore_filters[h.split..])]);
-        args.extend(wav_output_args(output));
+        args.extend(self.track_output_args(output));
         Some(args)
     }
 
@@ -829,7 +956,7 @@ impl AudioPlan {
     pub fn measure_args(&self, input: &Path) -> Option<Vec<String>> {
         let target = self.loudness_target?;
         let mut args = quiet_args();
-        args.extend(["-i".into(), input.to_string_lossy().to_string()]);
+        args.extend(self.track_input_args(input));
         args.extend([
             "-af".into(),
             format!(
@@ -861,7 +988,8 @@ impl AudioPlan {
                 num(m.target_offset)
             ));
         }
-        // loudnorm resamples to 192 kHz; DeepFilterNet's output is already 48.
+        // loudnorm resamples to 192 kHz; DeepFilterNet writes at its input's
+        // rate (the source's): both go to the track's rate here.
         f.push(format!("aresample={}", self.out_rate));
         f.extend(self.finish_filters.iter().cloned());
         f.join(",")
@@ -869,7 +997,7 @@ impl AudioPlan {
 
     pub fn finish_args(&self, input: &Path, output: &Path, measured: Option<&LoudnessMeasurement>) -> Vec<String> {
         let mut args = quiet_args();
-        args.extend(["-i".into(), input.to_string_lossy().to_string()]);
+        args.extend(self.track_input_args(input));
         args.extend(["-af".into(), self.finish_filter_chain(measured)]);
         args.extend(wav_output_args(output));
         args
@@ -928,6 +1056,17 @@ fn raw_output_args(output: &Path) -> Vec<String> {
 /// How the second half reads that raw float back.
 fn raw_input_args(rate: u32, layout: &str) -> Vec<String> {
     ["-f", "f32le", "-ar", &rate.to_string(), "-ch_layout", layout].iter().map(|s| s.to_string()).collect()
+}
+
+/// The channel count and layout after the restore chain: stereo when the
+/// channel fix pans, else the source's.
+fn restored_layout(pan: bool, source: &SourceAudio) -> (u32, String) {
+    if pan {
+        (2, "stereo".to_string())
+    } else {
+        let channels = source.channels.max(1);
+        (channels, source.channel_layout.clone().unwrap_or_else(|| default_layout(channels)))
+    }
 }
 
 /// A layout for a channel count ffprobe gave no layout for.
@@ -1658,7 +1797,7 @@ impl AudioRestorer {
         } else {
             None
         };
-        let mut plan = AudioPlan::new(&p, &source, window, &analysis, drift);
+        let mut plan = AudioPlan::with_chunk_secs(&p, &source, window, &analysis, drift, dfn_chunk_secs());
         if p.start_with_picture {
             plan.notes.push(start_with_picture_note(job.video_start()));
         }
@@ -1684,7 +1823,7 @@ impl AudioRestorer {
         let total = plan.out_samples.map(|n| n as f64 / plan.out_rate as f64).or(source.duration);
 
         self.log(LogLevel::Info, "Restoring audio...");
-        let first = if plan.single_pass() { rendered.track.path.clone() } else { work.join("restore.wav") };
+        let first = if plan.single_pass() { rendered.track.path.clone() } else { work.join(plan.first_output_name()) };
         if plan.stereo_align.is_none() && plan.hum_tracking.is_none() {
             self.run_ffmpeg(&ffmpeg, &plan.restore_args(&job.input_path, &first), total, &on_cancel)
                 .context("Audio restoration failed")?;
@@ -1708,7 +1847,40 @@ impl AudioRestorer {
         }
 
         let mut current = first;
-        if let Some(args) = plan.deep_filter_args(&current, &work.join("dfn")) {
+        if let Some(chunks) = &plan.deep_filter_chunks {
+            let bin = deep_filter_binary(&self.deps.addons_dir(), self.deps.platform_suffix())?;
+            let n = chunks.geometry.count();
+            self.log(LogLevel::Info, &format!("Running DeepFilterNet speech enhancement in {n} pieces..."));
+            let out = work.join("dfn.f32");
+            let dfn_dir = work.join("dfn");
+            std::fs::create_dir_all(&dfn_dir)?;
+            crate::chunked_helper::run_chunked(
+                &current,
+                &out,
+                chunks.rate,
+                chunks.channels,
+                chunks.geometry,
+                chunks.output_check(),
+                &work,
+                |wav, _k| {
+                    let args = plan.deep_filter_args(wav, &dfn_dir).context("no DeepFilterNet planned")?;
+                    self.run_helper(&bin, &args, &on_cancel, false)?;
+                    let written = dfn_dir.join(wav.file_name().unwrap());
+                    if !written.exists() {
+                        bail!("DeepFilterNet wrote no output at {}", written.display());
+                    }
+                    Ok(written)
+                },
+                |done, total| {
+                    let pct = (done * 100 / total.max(1)) as i32;
+                    self.reporter.send_progress_phase(&ProgressInfo::new(pct, 100, 0.0, 0.0), "audio");
+                },
+                &on_cancel,
+            )
+            .context("DeepFilterNet failed")?;
+            let _ = std::fs::remove_file(&current);
+            current = out;
+        } else if let Some(args) = plan.deep_filter_args(&current, &work.join("dfn")) {
             self.log(LogLevel::Info, "Running DeepFilterNet speech enhancement...");
             let bin = deep_filter_binary(&self.deps.addons_dir(), self.deps.platform_suffix())?;
             self.run_quiet(&bin, &args, &on_cancel).context("DeepFilterNet failed")?;
@@ -2281,6 +2453,12 @@ impl AudioRestorer {
 
     /// Run a helper program (DeepFilterNet) with indeterminate progress.
     fn run_quiet<F: Fn() -> bool>(&self, bin: &Path, args: &[String], on_cancel: &F) -> Result<()> {
+        self.run_helper(bin, args, on_cancel, true)
+    }
+
+    /// Run a helper program; `indeterminate` reports progress as unknown
+    /// while it runs (a chunked run reports its own).
+    fn run_helper<F: Fn() -> bool>(&self, bin: &Path, args: &[String], on_cancel: &F, indeterminate: bool) -> Result<()> {
         self.log(LogLevel::Debug, &format!("{}: {:?}", bin.display(), args));
         let mut child = Command::new(bin)
             .args(args)
@@ -2303,8 +2481,14 @@ impl AudioRestorer {
             if let Some(status) = child.try_wait()? {
                 break status;
             }
-            self.reporter.send_progress_phase(&ProgressInfo::new(0, 0, 0.0, 0.0), "audio");
-            thread::sleep(Duration::from_millis(250));
+            // A chunk takes a few seconds: poll it often, so 120 chunks don't
+            // each wait out most of a 250 ms sleep.
+            if indeterminate {
+                self.reporter.send_progress_phase(&ProgressInfo::new(0, 0, 0.0, 0.0), "audio");
+                thread::sleep(Duration::from_millis(250));
+            } else {
+                thread::sleep(Duration::from_millis(20));
+            }
         };
         let stderr = errs.join().unwrap_or_default();
         if !status.success() {
@@ -3568,6 +3752,78 @@ mod tests {
         assert_eq!(&m[m.len() - 3..], ["-f", "null", "-"]);
         // Without a measurement (silence), no loudnorm at all — never one-pass.
         assert!(!plan.finish_filter_chain(None).contains("loudnorm"));
+    }
+
+    /// Task #156: DeepFilterNet runs in chunks only when the window is longer
+    /// than one chunk and its warm-up; otherwise every argument is as before.
+    #[test]
+    fn deep_filter_chunks_only_past_one_chunk() {
+        let p = AudioRestorationParameters { deep_filter: true, deep_filter_attenuation: 24, loudness_normalize: true, ..on() };
+        let edge = DFN_CHUNK_SECS as f64 + 2.0 * DFN_WARMUP_MS as f64 / 1000.0;
+        for (d, chunked) in [(2.0, false), (edge, false), (edge + 1.0 / 48_000.0, true), (7200.0, true)] {
+            let plan = AudioPlan::new(&p, &stereo48(), window(0.0, d), &Analysis::default(), None);
+            assert_eq!(plan.deep_filter_chunks.is_some(), chunked, "{d} s");
+        }
+        // Unknown length: one run, as before.
+        let unknown = OutputWindow { start: 0.0, duration: None, decoder_delay: 0 };
+        assert!(AudioPlan::new(&p, &stereo48(), unknown, &Analysis::default(), None).deep_filter_chunks.is_none());
+        // Without DeepFilterNet nothing is chunked.
+        let loud = AudioRestorationParameters { deep_filter: false, ..p.clone() };
+        assert!(AudioPlan::new(&loud, &stereo48(), window(0.0, 7200.0), &Analysis::default(), None).deep_filter_chunks.is_none());
+
+        // A short track's arguments are byte for byte what they were.
+        let short = AudioPlan::new(&p, &stereo48(), window(0.0, 2.0), &Analysis::default(), None);
+        assert_eq!(short.first_output_name(), "restore.wav");
+        let r = short.restore_args("in.mkv", Path::new("w/restore.wav"));
+        assert_eq!(&r[r.len() - 12..], ["-vn", "-sn", "-dn", "-map_metadata", "-1", "-c:a", "pcm_f32le", "-rf64", "auto", "-f", "wav", "w/restore.wav"]);
+        assert_eq!(&short.measure_args(Path::new("b.wav")).unwrap()[4..6], ["-i", "b.wav"]);
+        assert_eq!(&short.finish_args(Path::new("b.wav"), Path::new("o.wav"), None)[4..6], ["-i", "b.wav"]);
+    }
+
+    #[test]
+    fn a_chunked_deep_filter_reads_and_writes_raw_float() {
+        let p = AudioRestorationParameters { deep_filter: true, ..on() };
+        let src = SourceAudio { sample_rate: 44_100, channels: 6, channel_layout: Some("5.1(side)".into()), ..stereo48() };
+        let plan = AudioPlan::new(&p, &src, window(0.0, 3600.0), &Analysis::default(), None);
+        let c = plan.deep_filter_chunks.as_ref().unwrap();
+        assert_eq!((c.rate, c.channels, c.channel_layout.as_str()), (44_100, 6, "5.1(side)"));
+        assert_eq!(c.geometry.total, 3600 * 44_100);
+        assert_eq!(c.geometry.count(), 12);
+        assert_eq!(c.geometry.core, 300 * 44_100);
+        assert_eq!(c.geometry.warmup, DFN_WARMUP_MS as u64 * 44_100 / 1000);
+        assert_eq!(c.geometry.half_fade, DFN_FADE_MS as u64 * 44_100 / 2000);
+        c.geometry.check(c.output_check().shortfall + c.output_check().tolerance).unwrap();
+        assert_eq!(c.output_check(), OutputCheck { rate: 44_100, channels: 6, shortfall: 1323, tolerance: 441 });
+        assert_eq!(plan.first_output_name(), "restore.f32");
+        let r = plan.restore_args("in.mkv", Path::new("w/restore.f32"));
+        assert_eq!(&r[r.len() - 3..], ["-f", "f32le", "w/restore.f32"]);
+        let f = plan.finish_args(Path::new("w/dfn.f32"), Path::new("w/restored.wav"), None);
+        assert_eq!(&f[4..12], ["-f", "f32le", "-ar", "44100", "-ch_layout", "5.1(side)", "-i", "w/dfn.f32"]);
+        // The finish run still takes DeepFilterNet's output to 48 kHz.
+        assert!(plan.finish_filter_chain(None).starts_with("aresample=48000"));
+        assert!(plan.notes.iter().any(|n| n.contains("12 pieces of 300 s")), "{:?}", plan.notes);
+
+        // A panned stereo source is stereo; with tracking hum the second half
+        // writes the raw float.
+        let p = AudioRestorationParameters {
+            channel_fix: ChannelFix::LeftOnly,
+            hum_removal: true,
+            hum_method: HumMethod::Tracking,
+            ..p
+        };
+        let plan = AudioPlan::with_chunk_secs(&p, &stereo48(), window(0.0, 100.0), &Analysis::default(), None, 20);
+        let c = plan.deep_filter_chunks.as_ref().unwrap();
+        assert_eq!((c.channels, c.channel_layout.as_str(), c.geometry.count()), (2, "stereo", 5));
+        let a = plan.after_hum_args(Path::new("w/restore.f32")).unwrap();
+        assert_eq!(&a[a.len() - 3..], ["-f", "f32le", "w/restore.f32"]);
+
+        // With stereo alignment (and no tracking) the run after the stage
+        // writes the raw float too.
+        let p = AudioRestorationParameters { deep_filter: true, stereo_align: true, ..on() };
+        let plan = AudioPlan::with_chunk_secs(&p, &stereo48(), window(0.0, 100.0), &skew(SkewDecision::Apply(2.0)), None, 20);
+        assert!(plan.stereo_align.is_some() && plan.hum_tracking.is_none() && plan.deep_filter_chunks.is_some());
+        let a = plan.after_align_args(Path::new("w/restore.f32")).unwrap();
+        assert_eq!(&a[a.len() - 3..], ["-f", "f32le", "w/restore.f32"]);
     }
 
     #[test]
