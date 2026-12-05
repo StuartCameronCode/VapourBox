@@ -177,10 +177,14 @@ void main() {
     // The prompt installs the AI runtime first, through `requires`.
     expect(manifest['requires'], ['ai-runtime']);
     // The model's default limit is the worker's, and no preset ticks it.
-    expect(const AudioRestorationParameters().uvrDenoiseAttenuation, 12);
+    final rust = File('../worker/src/models/audio_restoration_parameters.rs').readAsStringSync();
+    final workerDefault =
+        int.parse(RegExp(r'UVR_DENOISE_DEFAULT_ATTENUATION: u32 = (\d+);').firstMatch(rust)!.group(1)!);
+    expect(workerDefault, 9, reason: 'the measured default (docs/reports/issue-164-uvr-denoise-addon)');
+    expect(const AudioRestorationParameters().uvrDenoiseAttenuation, workerDefault);
     final schema = FilterSchema.fromJson(
         jsonDecode(File('assets/filters/core/audio_restoration.json').readAsStringSync()));
-    expect(schema.parameters['uvrDenoiseAttenuation']!.defaultValue, 12);
+    expect(schema.parameters['uvrDenoiseAttenuation']!.defaultValue, workerDefault);
     expect(schema.parameters['uvrDenoise']!.defaultValue, false);
     for (final preset in ProcessingPreset.builtInPresets()) {
       expect(preset.pipeline.audio.uvrDenoise, isFalse, reason: preset.name);

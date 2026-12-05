@@ -170,6 +170,7 @@ VapourBox/
 | `worker/src/stereo_align.rs` | Stereo alignment: the coherence-weighted GCC lag per block (`Gcc`, cathar's GCC-PHAT ported), the verdict (`skew_decision`) and the streamed windowed-sinc delay (`FractionalDelay`, `align_blocks`) (see "Audio Restoration") |
 | `worker/src/chunked_helper.rs` | Running a helper program over a long track in overlapping chunks: `ChunkGeometry`, WAV read/write, the streaming `Stitcher`, `run_chunked` (DeepFilterNet, task #156; see "Audio Restoration") |
 | `worker/src/hum_tracking.rs` | Tracking hum removal: cathar's adaptive de-hum, decided over the whole track (`HumAnalyser`) and cancelled in blocks (`cancel_blocks`) (see "Audio Restoration") |
+| `worker/templates/audio_uvr_denoise.py` | Audio Restoration's soundtrack noise removal (step 9a): UVR-DeNoise-Lite over raw f32 at 44.1 kHz, the whole input's scale, 60 s pieces mapped one at a time, the dry/wet limit (see "Audio Restoration") |
 | `worker/src/audio_restoration.rs` | Audio restoration: probes, the one `AudioPlan` (every `-af` filter, in order), the render before the encode, and the encoder's audio map/codec args, including the NUT sound copy, the AVI copy cut (`SoundCut`, trimmed or a primed head: `sound_cut_applies`) and the encoder priming for Convert into AVI (`EncoderPriming`) (see "Audio Restoration", "Source Frame Size") |
 | `Tests/TestResources/output_capabilities.json` | What each container holds and how it times it: video codec verdicts, Convert and copied audio codecs, the container traits; compiled into the worker (`worker/src/models/output_capabilities.rs`) and generated into the app (`app/lib/models/output_capabilities_table.dart`) (see "Output capabilities: one table") |
 | `worker/src/avi_header.rs` | An AVI output's AAC block size raised to its largest packet after the encode (task #41; see "Source Frame Size") |
@@ -199,7 +200,7 @@ VapourBox/
 | `app/lib/views/pass_settings/crop_detect_panel.dart` | Crop & Resize's Detect borders panel: findings, Apply crop / Crop the bars too / Repair the band instead |
 | `app/lib/services/addon_service.dart` | Every optional third-party download (Whisper, AnimeJaNai): catalogue, install with requirements, remove with dependants (see "Add-ons") |
 | `app/lib/services/manifest_addon.dart` | `AddonManifest` + `ManifestAddonInstaller`: the generic installer for `app/assets/addons/*.json` (docs/ADDONS.md) |
-| `app/lib/models/audio_restoration_parameters.dart` | The Audio Restoration pass (`ProcessingPipeline.audio`, `PassType.audioRestoration`) and the DeepFilterNet add-on prompt |
+| `app/lib/models/audio_restoration_parameters.dart` | The Audio Restoration pass (`ProcessingPipeline.audio`, `PassType.audioRestoration`) and the DeepFilterNet and UVR-DeNoise-Lite add-on prompts |
 | `app/lib/models/ai_runtime_status.dart` | The worker's `--probe-ai-runtime` result |
 | `app/lib/models/face_restore_parameters.dart` | Face Restoration's parameters and the add-ons each model needs (`faceRestoreAddonIds`) |
 | `app/lib/models/colorize_parameters.dart` | Colourisation's parameters and the add-on each model needs (`colorizeAddonSelectedBy`) |
@@ -3087,10 +3088,10 @@ Rules, from docs/reports/2026-11-audio-restoration:
   head, only where a delayed AVI cannot seek its sound, `source_decode` rule
   9] → [stereo alignment stage] → `pan` → `adeclip` → `adeclick` → rumble `highpass`
   → hum (`bandreject` ×3, or the tracking stage) → `afftdn` + `atrim` of its
-  delay → drift resample → lead `adelay` → [DeepFilterNet] → `loudnorm` +
-  `aresample` → `alimiter` → `apad`+`atrim` to the picture's length. Each
-  ffmpeg run gets one `-af`
-  (`every_combination_keeps_the_order_and_one_af_per_run`, 2048 × 5 cases).
+  delay → drift resample → lead `adelay` → [UVR-DeNoise-Lite] →
+  [DeepFilterNet] → `loudnorm` + `aresample` → `alimiter` → `apad`+`atrim`
+  to the picture's length. Each ffmpeg run gets one `-af`
+  (`every_combination_keeps_the_order_and_one_af_per_run`, 4096 × 5 cases).
 - **Every timestamp gap over 10 ms is silence at its place (task #154).**
   Never leave step 1's `min_hard_comp` at its 0.1 s default: it spliced out
   every smaller gap, so each lost AAC/MP2 packet made the rest of the
@@ -3237,6 +3238,50 @@ Rules, from docs/reports/2026-11-audio-restoration:
   below the other, which is above −60 dBFS) and 50/60 Hz hum (Goertzel over
   2 s blocks, a line ≥12 dB above its neighbours) are read from a minute in
   the middle of the window; finding nothing leaves the audio alone and says so.
+- **Soundtrack noise removal (`uvrDenoise`, task #155) is step 9a, after
+  timing and before DeepFilterNet.** UVR-DeNoise-Lite (Ultimate Vocal
+  Remover's network, MIT code; the weights state **no licence**, so it is
+  the `audio-uvr-denoise` manifest add-on, `requires` `ai-runtime`, never in
+  the bundle) runs as `worker/templates/audio_uvr_denoise.py` under the deps
+  Python. Three runs (`uvrIn`, `uvrStep`, `uvrOut` in `--audio-plan`):
+  ffmpeg to 44.1 kHz raw `f32le` (the model's rate), the step, ffmpeg back
+  to the track's rate and layout; `single_pass` is false whenever it runs.
+  Its input and output are WAVs, or raw float when DeepFilterNet runs in
+  chunks after it (`uvr_output_name`, task #156).
+  Its rules:
+  - **The whole input's scale, 60 s pieces.** UVR divides the network's
+    input by the largest magnitude of the whole input; the step finds it in
+    a first pass, then streams 60 s pieces with 2 s cross-fades, mapping one
+    piece of each file at a time (`Frames`), so memory does not grow with
+    length. That is for fidelity to UVR, not quality: it is 28.9 dB SI-SDR
+    from UVR's one piece where #153's per-piece scaling is 23.0, and on a
+    3-minute programme whose loudness changes the per-piece version was
+    slightly gentler (docs/reports/issue-164-uvr-denoise-addon). With the
+    whole input's scale, a piece's output does not depend on where the
+    piece boundaries fall. Channels go through the
+    stereo network in adjacent pairs; a lone channel is paired with itself.
+  - **Strength is "Noise removed (dB)", A, 3-100**: the output is
+    `x + m (y - x)` with `m = 1 - 10^(-A/20)` (100: `m = 1`), so nothing
+    falls more than A dB, as DeepFilterNet's slider means. **The default, 9,
+    is measured** (the report's sweep, by the rule the plan stated:
+    the largest A leaving no quiet speech more than 10 dB down while still
+    removing 6 dB in the pauses); `audio_restoration_test.dart` pins the Dart
+    and schema defaults to `UVR_DENOISE_DEFAULT_ATTENUATION`. Change it only
+    with the sweep re-run.
+  - **Gated in `AudioRestorer::plan`** (`UVR_DENOISE_FEATURE`, via
+    `require_addons`), like DeepFilterNet, never in `required_addons()`.
+  - **The Python is `DependencyLocator::python_executable`**:
+    `python/bin/python3` on macOS/Linux (the app's deps install marks only
+    dot-less names executable, so never `python3.12`), `vapoursynth/python.exe`
+    on Windows. The step puts the add-on's `site-packages` on `sys.path`
+    itself (`ai_runtime.setup`).
+  - **Intel Macs run it at about 8x real time** on the CPU (task #155's gate
+    measured 7.7-8.9x on CI's i7-8700B; x86 Linux 13.6-19x, Windows 10.3x);
+    the user chose to ship it there anyway, and the job log says so
+    (`INTEL_MAC_UVR_NOTE`). Apple Silicon uses Core ML.
+  - The network is trained on real sound: on synthetic tones over white
+    hiss it removed ~1 dB. Its heavy tests use small_clip.mp4's speech and
+    music (`integration_audio_restoration_test.dart`, group "UVR-DeNoise-Lite").
 - **DeepFilterNet is the `deepfilternet` manifest add-on** (upstream
   deep-filter 0.5.6 binaries pinned by hash, MIT OR Apache-2.0, `minOs` 13.0
   on macOS since upstream builds target it). The worker checks it in

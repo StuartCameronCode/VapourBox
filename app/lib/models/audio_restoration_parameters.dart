@@ -176,7 +176,8 @@ class AudioRestorationParameters {
   final bool uvrDenoise;
 
   /// How far UVR-DeNoise-Lite may turn the sound down, in dB (100 = no
-  /// limit). Default chosen by measurement (docs/reports/issue-164-uvr-denoise-addon).
+  /// limit). Default chosen by measurement (docs/reports/issue-164-uvr-denoise-addon),
+  /// the worker's `UVR_DENOISE_DEFAULT_ATTENUATION`.
   final int uvrDenoiseAttenuation;
 
   final bool loudnessNormalize;
@@ -211,7 +212,7 @@ class AudioRestorationParameters {
     this.deepFilter = false,
     this.deepFilterAttenuation = 100,
     this.uvrDenoise = false,
-    this.uvrDenoiseAttenuation = 12,
+    this.uvrDenoiseAttenuation = 9,
     this.loudnessNormalize = false,
     this.loudnessTarget = -16.0,
     this.limiter = false,

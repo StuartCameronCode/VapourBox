@@ -125,7 +125,7 @@ converter with some AI features.
 | Undo a blended conversion (SRestore) | ✅ Unblend pass | ❓ | ❓ | ❓ | ❓ | ❓ |
 | **Audio** | | | | | | |
 | Passthrough / re-encode | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ |
-| Hum, clicks, hiss, clipping | ✅ + DeepFilterNet speech | 🟡 in development | ❓ | ❓ | ❓ | ❓ |
+| Hum, clicks, hiss, clipping | ✅ + DeepFilterNet speech, UVR-DeNoise-Lite | 🟡 in development | ❓ | ❓ | ❓ | ❓ |
 | Sync and drift correction | ✅ | ❓ | ❓ | 🟡 delay only | 🟡 delay only | 🟡 offset only |
 | Loudness normalisation | ✅ | 🟡 in development | ❓ | 🟡 | ✅ | ✅ |
 | **Subtitles** | | | | | | |

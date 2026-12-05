@@ -7551,7 +7551,7 @@ extrapolated, not run.
 
 Report: [docs/reports/task-156-deepfilternet-chunking](reports/task-156-deepfilternet-chunking/index.html).
 
-### UVR-DeNoise-Lite add-on: stopped at the x86 speed gate (issue #164, task #155, 2026-12-05)
+### UVR-DeNoise-Lite add-on: the x86 speed gate failed, built anyway (issue #164, task #155, 2026-12-05/06)
 
 Task #153 adopted UVR-DeNoise-Lite on conditions, the first being its CPU
 speed on x86, which it had timed only on an M1 (12–17× real time). Task #155
@@ -7570,10 +7570,35 @@ x86 runner.
   (the inverse STFT is already vectorised) cannot close the gap.
 - The hosted Apple Silicon VM gives 5.5× on the CPU and 12–13.5× with Core
   ML; a local M1 10.2× / 21.1×.
-- Not built: the step (`scripts/audio_uvr_denoise.py`), the probe workflow
-  (`.github/workflows/probe-uvr-speed.yml`) and
-  `make_audio_uvr_denoise.py --hosted` are kept for a decision to build
-  anyway, to leave Intel Macs out, or to take RNNoise instead (#153's
-  fallback). The ONNX export is not byte-identical across PyTorch builds.
+- Work stopped at the gate; the user then chose to **build it anyway**,
+  telling Intel Mac users it runs at about 8x (the job log says so). The
+  ONNX export is not byte-identical across PyTorch builds, so the hosted
+  file's hash is the macOS arm64 conversion's.
+
+Measured on the step as built (2026-12-06, the worker's own render on an M1,
+from `--audio-plan`'s argument lists):
+
+- **The default limit is 9 dB**, by the rule the plan stated before
+  measuring (the largest A whose quiet speech windows gated > 10 dB stay at
+  most 10 %, removing at least 6 dB in the pauses, under hiss and room
+  noise): A = 9 removes 8.6–8.7 dB in speech pauses; A = 12 already gates
+  24–44 % of quiet speech. The rule's 10 dB threshold sits at the cap, so it
+  in effect picks the largest step under 10 dB. No limit (A = 100) removes
+  20–22 dB and costs 1–4 dB SI-SDR on speech: UVR is a noise gate.
+- **The whole input's scale is for fidelity, not quality**: on a 3-minute
+  programme whose loudness changes, the shipped 60 s pieces are 28.9 dB
+  SI-SDR from UVR's one piece, #153's per-piece scaling 23.0, and the
+  per-piece version was slightly gentler (13.2 vs 12.4 dB against the clean
+  reference). Kept as UVR's, so a piece's output does not depend on where
+  the boundaries fall.
+- **The network was trained on real sound.** A heavy test on synthetic tones
+  over white hiss saw ~1 dB removed; on small_clip's speech the pauses lose
+  57–67 dB at A = 100. Test this step with real programme.
+- **Memory**: the gate's copy memory-mapped both whole files, which stay
+  resident as they are touched; the shipped step maps one piece at a time
+  (`Frames`), output byte-identical.
+  The step's peak RSS stayed 0.87–1.2 GB from 1 to 60 minutes; an hour of
+  stereo ran at 38.2x with Core ML and 8.9x on the M1's CPU (one run, a busy
+  laptop; 13.7x at 10 minutes).
 
 Report: [docs/reports/issue-164-uvr-denoise-addon](reports/issue-164-uvr-denoise-addon/index.html).

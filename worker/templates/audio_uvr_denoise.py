@@ -47,9 +47,10 @@ Streaming, in bounded memory:
     linear cross-fades of `--overlap` seconds, each piece fed TAIL more
     samples than it keeps (UVR's output ends up to ~950 samples short);
   - the network's input is divided by the largest STFT magnitude of the
-    *whole* input, as UVR does, found by a first pass over the same pieces.
-    Scaling each piece by its own maximum would turn a near-silent piece up
-    to full scale; an all-zero input is copied through unchanged;
+    *whole* input, as UVR does, found by a first pass over the same pieces,
+    so the result does not depend on where the pieces fall (each piece's
+    own maximum would turn a near-silent piece up to full scale; the report
+    measures both); an all-zero input is copied through unchanged;
   - channels go through the stereo network in adjacent pairs (a mono
     channel, or the last of an odd count, as a pair of itself);
   - the output is the dry/wet mix x + mix (y - x) (UVR adds no delay), so

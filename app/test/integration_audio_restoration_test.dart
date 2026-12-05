@@ -682,7 +682,7 @@ void main() {
       for (final (noise, src) in [('hiss', await speechHiss()), ('room', room)]) {
         final before = (await AudioFixtures.decode(src, mono: true)).first;
         final drops = <int, double>{};
-        for (final atten in [100, 12]) {
+        for (final atten in [100, 9]) {
           final out = await _encode(AudioFixtures.job(src, uvr(atten), label: 'uvr_${noise}_$atten'),
               timeout: const Duration(minutes: 8));
           final after = (await AudioFixtures.decode(out, mono: true)).first;
@@ -693,11 +693,12 @@ void main() {
           expect(lag.abs(), lessThanOrEqualTo(1), reason: '$noise, A=$atten moved the sound by $lag ms');
         }
         print('UVR-DeNoise-Lite, $noise: pauses down ${drops[100]!.toStringAsFixed(1)} dB at 100, '
-            '${drops[12]!.toStringAsFixed(1)} dB at 12');
+            '${drops[9]!.toStringAsFixed(1)} dB at 9');
         expect(drops[100], greaterThan(15), reason: '$noise: noise down by only ${drops[100]!.toStringAsFixed(1)} dB');
-        // The limit holds (the mix makes it at most 12 dB) and still does work.
-        expect(drops[12], inInclusiveRange(8, 12.5),
-            reason: '$noise: at 12 dB the pauses fell ${drops[12]!.toStringAsFixed(1)} dB');
+        // At the default (9 dB, the report's measured choice) the limit holds
+        // (the mix makes it at most 9 dB) and still does work.
+        expect(drops[9], inInclusiveRange(6, 9.5),
+            reason: '$noise: at 9 dB the pauses fell ${drops[9]!.toStringAsFixed(1)} dB');
       }
     }, timeout: const Timeout(Duration(minutes: 25)));
 

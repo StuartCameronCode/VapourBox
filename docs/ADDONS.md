@@ -323,9 +323,18 @@ it with `WorkerManager.probeAiRuntime()` → `AiRuntimeStatus`.
    with the same licence; the credit in the README's Acknowledgments. Take
    holders and licences from upstream's LICENSE, never from a handle (see
    CLAUDE.md, "Attribution"). A non-commercial licence needs `usageNote`.
+   **A model whose files state no licence** (CLAUDE.md, "Attribution": an
+   add-on only, never the bundle) has `"licence": "No licence stated"`,
+   `licenceUrl` the page it is published on (there is no licence text to
+   link), and a `components` entry for each licensed piece of code its
+   conversion or step ports (`audio-uvr-denoise`: UVR's MIT code); never fill
+   a licence in.
 4. **Worker**: the pass adds an `AddonNeed` in `ProcessingPipeline::required_addons()`
    and loads its files from `addons::addon_dir(...)`; its template block uses
-   `ai_runtime`.
+   `ai_runtime`. **An Audio Restoration add-on is checked in
+   `AudioRestorer::plan` instead** (`deepfilternet`, `audio-uvr-denoise`):
+   `required_addons()` gates the script generator, and a preview must never
+   be refused for one.
 5. **App**: the feature calls `AddonPrompt.ensure(context, ['<id>'], reason: …)`
    when it is chosen.
 6. **Tests**: a heavy integration test that calls
@@ -336,7 +345,9 @@ it with `WorkerManager.probeAiRuntime()` → `AiRuntimeStatus`.
    `addon-models-v1` release (`gh release upload addon-models-v1 <files>`;
    the release is created once with `--latest=false`, like every deps and
    whisper release, so it never takes Latest from the app). Attach the
-   upstream licence as `LICENSE-<project>.txt` if it is not there yet, and add
+   upstream licence as `LICENSE-<project>.txt` if it is not there yet (for a
+   model that states none, a `NOTICE-<file>.txt` saying so, with the weights'
+   source and SHA-256 and the conversion script), and add
    the file's row to the release notes. Never replace a
    file a released manifest already pins — a changed file gets a new name and
    the manifest a new `version`. Then run the test again without the mirror.

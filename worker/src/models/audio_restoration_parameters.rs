@@ -182,8 +182,10 @@ fn default_declick_threshold() -> f64 { 2.0 }
 fn default_rumble_cutoff_hz() -> u32 { 40 }
 fn default_denoise_strength() -> f64 { 12.0 }
 fn default_deep_filter_attenuation() -> u32 { 100 }
-/// Chosen by measurement (docs/reports/issue-164-uvr-denoise-addon, §3).
-pub const UVR_DENOISE_DEFAULT_ATTENUATION: u32 = 12;
+/// Chosen by measurement (docs/reports/issue-164-uvr-denoise-addon, §6): the
+/// largest step that leaves no quiet speech more than 10 dB down while still
+/// removing at least 6 dB in the pauses, under hiss and room noise.
+pub const UVR_DENOISE_DEFAULT_ATTENUATION: u32 = 9;
 fn default_uvr_denoise_attenuation() -> u32 { UVR_DENOISE_DEFAULT_ATTENUATION }
 fn default_loudness_target() -> f64 { -16.0 }
 fn default_limiter_ceiling_db() -> f64 { -1.0 }
