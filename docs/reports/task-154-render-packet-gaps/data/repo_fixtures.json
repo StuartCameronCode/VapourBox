@@ -1,0 +1,590 @@
+[
+ {
+  "fixture": "avi_aac_overshoot.mkv",
+  "stream": 0,
+  "codec": "flac",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "avi_aac_overshoot.mkv",
+  "stream": 0,
+  "codec": "flac",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "avi_aac_overshoot.mkv",
+  "stream": 0,
+  "codec": "flac",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "avi_h264_bframes.avi",
+  "stream": 0,
+  "codec": "pcm_s16le",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "avi_h264_bframes.avi",
+  "stream": 0,
+  "codec": "pcm_s16le",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "avi_h264_bframes.avi",
+  "stream": 0,
+  "codec": "pcm_s16le",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "conf_delayed.avi",
+  "stream": 0,
+  "codec": "mp3",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "conf_delayed.avi",
+  "stream": 0,
+  "codec": "mp3",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "conf_delayed.avi",
+  "stream": 0,
+  "codec": "mp3",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "conf_late_video.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "conf_late_video.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "conf_late_video.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "conf_plain.mp4",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "conf_plain.mp4",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "conf_plain.mp4",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "conf_reset.mpg",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "conf_reset.mpg",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "conf_reset.mpg",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "conf_reset.mpg (continuous copy)",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "conf_reset.mpg (continuous copy)",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "conf_reset.mpg (continuous copy)",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "conf_reset_offgrid.mpg",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "conf_reset_offgrid.mpg",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "conf_reset_offgrid.mpg",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "conf_reset_offgrid.mpg (continuous copy)",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "conf_reset_offgrid.mpg (continuous copy)",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "conf_reset_offgrid.mpg (continuous copy)",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": false
+ },
+ {
+  "fixture": "interlaced_test.avi",
+  "stream": 0,
+  "codec": "pcm_s16le",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "interlaced_test.avi",
+  "stream": 0,
+  "codec": "pcm_s16le",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "interlaced_test.avi",
+  "stream": 0,
+  "codec": "pcm_s16le",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "late_video.mkv",
+  "stream": 0,
+  "codec": "flac",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "late_video.mkv",
+  "stream": 0,
+  "codec": "flac",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "late_video.mkv",
+  "stream": 0,
+  "codec": "flac",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "late_video.mp4",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "late_video.mp4",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "late_video.mp4",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "late_video_gop.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "late_video_gop.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "late_video_gop.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "late_video_intra.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "late_video_intra.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "late_video_intra.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "pal-dvbt-fieldcoded-25i.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "pal-dvbt-fieldcoded-25i.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "pal-dvbt-fieldcoded-25i.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "pal-sd-25.mov",
+  "stream": 0,
+  "codec": "pcm_s24le",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "pal-sd-25.mov",
+  "stream": 0,
+  "codec": "pcm_s24le",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "pal-sd-25.mov",
+  "stream": 0,
+  "codec": "pcm_s24le",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "primed_aac.mkv",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "primed_aac.mkv",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "primed_aac.mkv",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "primed_mp3.mp4",
+  "stream": 0,
+  "codec": "mp3",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "primed_mp3.mp4",
+  "stream": 0,
+  "codec": "mp3",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "primed_mp3.mp4",
+  "stream": 0,
+  "codec": "mp3",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "reserved_colour_tags.mov",
+  "stream": 0,
+  "codec": "pcm_s24le",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "reserved_colour_tags.mov",
+  "stream": 0,
+  "codec": "pcm_s24le",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "reserved_colour_tags.mov",
+  "stream": 0,
+  "codec": "pcm_s24le",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "seek_dvd_pal.mpg",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "seek_dvd_pal.mpg",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "seek_dvd_pal.mpg",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "seek_gop_late_video.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "seek_gop_late_video.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "seek_gop_late_video.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "seek_reset_dvd_pal.mpg",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "seek_reset_dvd_pal.mpg",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "seek_reset_dvd_pal.mpg",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "seek_reset_dvd_pal.mpg (continuous copy)",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "seek_reset_dvd_pal.mpg (continuous copy)",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "seek_reset_dvd_pal.mpg (continuous copy)",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "seek_reset_h264.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "seek_reset_h264.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "seek_reset_h264.ts",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "seek_reset_h264.ts (continuous copy)",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "seek_reset_h264.ts (continuous copy)",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "seek_reset_h264.ts (continuous copy)",
+  "stream": 0,
+  "codec": "mp2",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "seek_timebase_2997.mov",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "seek_timebase_2997.mov",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "seek_timebase_2997.mov",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "small_clip.mp4",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "small_clip.mp4",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "small_clip.mp4",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.005,
+  "identical": true
+ },
+ {
+  "fixture": "sparse_subs.mkv",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.02,
+  "identical": true
+ },
+ {
+  "fixture": "sparse_subs.mkv",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.01,
+  "identical": true
+ },
+ {
+  "fixture": "sparse_subs.mkv",
+  "stream": 0,
+  "codec": "aac",
+  "threshold": 0.005,
+  "identical": true
+ }
+]

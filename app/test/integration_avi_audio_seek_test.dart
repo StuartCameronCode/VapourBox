@@ -99,10 +99,11 @@ Future<({double video, double audio})> _starts(String path) async {
 /// The sound of [path] as mono float at 32 kHz, sample 0 at the container's
 /// start: a stream that starts later is padded with silence, as a player
 /// would leave it.
+/// The `-af` is the render's step 1 (`audio_restoration::RENDER_RESAMPLE`).
 Future<Float32List> _sound(String path) async {
   final r = await Process.run(
     WorkerHarness.ffmpegPath,
-    ['-v', 'error', '-nostdin', '-i', path, '-map', '0:a:0', '-af', 'aresample=first_pts=0',
+    ['-v', 'error', '-nostdin', '-i', path, '-map', '0:a:0', '-af', 'aresample=first_pts=0:min_hard_comp=0.01',
      '-ac', '1', '-ar', '$_rate', '-f', 'f32le', '-'],
     stdoutEncoding: null,
     environment: WorkerHarness.ffmpegEnv,

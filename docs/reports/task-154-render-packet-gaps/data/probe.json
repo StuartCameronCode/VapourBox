@@ -1,0 +1,756 @@
+{
+ "gaps": [
+  {
+   "source": "aac_mp4",
+   "dropped": 1,
+   "threshold": null,
+   "lastClick": 430977,
+   "intact": 432001,
+   "errorMs": -21.333333333333332
+  },
+  {
+   "source": "aac_mp4",
+   "dropped": 1,
+   "threshold": 0.02,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mp4",
+   "dropped": 1,
+   "threshold": 0.01,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mp4",
+   "dropped": 1,
+   "threshold": 0.005,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mp4",
+   "dropped": 1,
+   "threshold": 0.001,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mp4",
+   "dropped": 1,
+   "threshold": 0.0001,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mp4",
+   "dropped": 3,
+   "threshold": null,
+   "lastClick": 428929,
+   "intact": 432001,
+   "errorMs": -64.0
+  },
+  {
+   "source": "aac_mp4",
+   "dropped": 3,
+   "threshold": 0.02,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mp4",
+   "dropped": 3,
+   "threshold": 0.01,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mp4",
+   "dropped": 3,
+   "threshold": 0.005,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mp4",
+   "dropped": 3,
+   "threshold": 0.001,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mp4",
+   "dropped": 3,
+   "threshold": 0.0001,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "mp2_ts",
+   "dropped": 1,
+   "threshold": null,
+   "lastClick": 431331,
+   "intact": 432483,
+   "errorMs": -24.0
+  },
+  {
+   "source": "mp2_ts",
+   "dropped": 1,
+   "threshold": 0.02,
+   "lastClick": 432483,
+   "intact": 432483,
+   "errorMs": 0.0
+  },
+  {
+   "source": "mp2_ts",
+   "dropped": 1,
+   "threshold": 0.01,
+   "lastClick": 432483,
+   "intact": 432483,
+   "errorMs": 0.0
+  },
+  {
+   "source": "mp2_ts",
+   "dropped": 1,
+   "threshold": 0.005,
+   "lastClick": 432483,
+   "intact": 432483,
+   "errorMs": 0.0
+  },
+  {
+   "source": "mp2_ts",
+   "dropped": 1,
+   "threshold": 0.001,
+   "lastClick": 432483,
+   "intact": 432483,
+   "errorMs": 0.0
+  },
+  {
+   "source": "mp2_ts",
+   "dropped": 1,
+   "threshold": 0.0001,
+   "lastClick": 432483,
+   "intact": 432483,
+   "errorMs": 0.0
+  },
+  {
+   "source": "mp2_ts",
+   "dropped": 3,
+   "threshold": null,
+   "lastClick": 429027,
+   "intact": 432483,
+   "errorMs": -72.0
+  },
+  {
+   "source": "mp2_ts",
+   "dropped": 3,
+   "threshold": 0.02,
+   "lastClick": 432483,
+   "intact": 432483,
+   "errorMs": 0.0
+  },
+  {
+   "source": "mp2_ts",
+   "dropped": 3,
+   "threshold": 0.01,
+   "lastClick": 432483,
+   "intact": 432483,
+   "errorMs": 0.0
+  },
+  {
+   "source": "mp2_ts",
+   "dropped": 3,
+   "threshold": 0.005,
+   "lastClick": 432483,
+   "intact": 432483,
+   "errorMs": 0.0
+  },
+  {
+   "source": "mp2_ts",
+   "dropped": 3,
+   "threshold": 0.001,
+   "lastClick": 432483,
+   "intact": 432483,
+   "errorMs": 0.0
+  },
+  {
+   "source": "mp2_ts",
+   "dropped": 3,
+   "threshold": 0.0001,
+   "lastClick": 432483,
+   "intact": 432483,
+   "errorMs": 0.0
+  },
+  {
+   "source": "pcm_nut",
+   "dropped": 1,
+   "threshold": null,
+   "lastClick": 430977,
+   "intact": 432001,
+   "errorMs": -21.333333333333332
+  },
+  {
+   "source": "pcm_nut",
+   "dropped": 1,
+   "threshold": 0.02,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "pcm_nut",
+   "dropped": 1,
+   "threshold": 0.01,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "pcm_nut",
+   "dropped": 1,
+   "threshold": 0.005,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "pcm_nut",
+   "dropped": 1,
+   "threshold": 0.001,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "pcm_nut",
+   "dropped": 1,
+   "threshold": 0.0001,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "pcm_nut",
+   "dropped": 3,
+   "threshold": null,
+   "lastClick": 428929,
+   "intact": 432001,
+   "errorMs": -64.0
+  },
+  {
+   "source": "pcm_nut",
+   "dropped": 3,
+   "threshold": 0.02,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "pcm_nut",
+   "dropped": 3,
+   "threshold": 0.01,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "pcm_nut",
+   "dropped": 3,
+   "threshold": 0.005,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "pcm_nut",
+   "dropped": 3,
+   "threshold": 0.001,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "pcm_nut",
+   "dropped": 3,
+   "threshold": 0.0001,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mkv",
+   "dropped": 1,
+   "threshold": null,
+   "lastClick": 430977,
+   "intact": 432001,
+   "errorMs": -21.333333333333332
+  },
+  {
+   "source": "aac_mkv",
+   "dropped": 1,
+   "threshold": 0.02,
+   "lastClick": 431985,
+   "intact": 432001,
+   "errorMs": -0.3333333333333333
+  },
+  {
+   "source": "aac_mkv",
+   "dropped": 1,
+   "threshold": 0.01,
+   "lastClick": 431985,
+   "intact": 432001,
+   "errorMs": -0.3333333333333333
+  },
+  {
+   "source": "aac_mkv",
+   "dropped": 1,
+   "threshold": 0.005,
+   "lastClick": 431985,
+   "intact": 432001,
+   "errorMs": -0.3333333333333333
+  },
+  {
+   "source": "aac_mkv",
+   "dropped": 1,
+   "threshold": 0.001,
+   "lastClick": 431985,
+   "intact": 432001,
+   "errorMs": -0.3333333333333333
+  },
+  {
+   "source": "aac_mkv",
+   "dropped": 1,
+   "threshold": 0.0001,
+   "lastClick": 431985,
+   "intact": 432001,
+   "errorMs": -0.3333333333333333
+  },
+  {
+   "source": "aac_mkv",
+   "dropped": 3,
+   "threshold": null,
+   "lastClick": 428929,
+   "intact": 432001,
+   "errorMs": -64.0
+  },
+  {
+   "source": "aac_mkv",
+   "dropped": 3,
+   "threshold": 0.02,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mkv",
+   "dropped": 3,
+   "threshold": 0.01,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mkv",
+   "dropped": 3,
+   "threshold": 0.005,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mkv",
+   "dropped": 3,
+   "threshold": 0.001,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "aac_mkv",
+   "dropped": 3,
+   "threshold": 0.0001,
+   "lastClick": 432001,
+   "intact": 432001,
+   "errorMs": 0.0
+  },
+  {
+   "source": "pcm_mka",
+   "dropped": 1,
+   "threshold": null,
+   "lastClick": 430977,
+   "intact": 432001,
+   "errorMs": -21.333333333333332
+  },
+  {
+   "source": "pcm_mka",
+   "dropped": 1,
+   "threshold": 0.02,
+   "lastClick": 432017,
+   "intact": 432001,
+   "errorMs": 0.3333333333333333
+  },
+  {
+   "source": "pcm_mka",
+   "dropped": 1,
+   "threshold": 0.01,
+   "lastClick": 432017,
+   "intact": 432001,
+   "errorMs": 0.3333333333333333
+  },
+  {
+   "source": "pcm_mka",
+   "dropped": 1,
+   "threshold": 0.005,
+   "lastClick": 432017,
+   "intact": 432001,
+   "errorMs": 0.3333333333333333
+  },
+  {
+   "source": "pcm_mka",
+   "dropped": 1,
+   "threshold": 0.001,
+   "lastClick": 432017,
+   "intact": 432001,
+   "errorMs": 0.3333333333333333
+  },
+  {
+   "source": "pcm_mka",
+   "dropped": 1,
+   "threshold": 0.0001,
+   "lastClick": 432017,
+   "intact": 432001,
+   "errorMs": 0.3333333333333333
+  },
+  {
+   "source": "pcm_mka",
+   "dropped": 3,
+   "threshold": null,
+   "lastClick": 428929,
+   "intact": 432001,
+   "errorMs": -64.0
+  },
+  {
+   "source": "pcm_mka",
+   "dropped": 3,
+   "threshold": 0.02,
+   "lastClick": 431985,
+   "intact": 432001,
+   "errorMs": -0.3333333333333333
+  },
+  {
+   "source": "pcm_mka",
+   "dropped": 3,
+   "threshold": 0.01,
+   "lastClick": 431985,
+   "intact": 432001,
+   "errorMs": -0.3333333333333333
+  },
+  {
+   "source": "pcm_mka",
+   "dropped": 3,
+   "threshold": 0.005,
+   "lastClick": 431985,
+   "intact": 432001,
+   "errorMs": -0.3333333333333333
+  },
+  {
+   "source": "pcm_mka",
+   "dropped": 3,
+   "threshold": 0.001,
+   "lastClick": 431985,
+   "intact": 432001,
+   "errorMs": -0.3333333333333333
+  },
+  {
+   "source": "pcm_mka",
+   "dropped": 3,
+   "threshold": 0.0001,
+   "lastClick": 431985,
+   "intact": 432001,
+   "errorMs": -0.3333333333333333
+  },
+  {
+   "source": "mp3_avi",
+   "dropped": 1,
+   "threshold": null,
+   "lastClick": 431955,
+   "intact": 433107,
+   "errorMs": -24.0
+  },
+  {
+   "source": "mp3_avi",
+   "dropped": 1,
+   "threshold": 0.02,
+   "lastClick": 431955,
+   "intact": 433107,
+   "errorMs": -24.0
+  },
+  {
+   "source": "mp3_avi",
+   "dropped": 1,
+   "threshold": 0.01,
+   "lastClick": 431955,
+   "intact": 433107,
+   "errorMs": -24.0
+  },
+  {
+   "source": "mp3_avi",
+   "dropped": 1,
+   "threshold": 0.005,
+   "lastClick": 431955,
+   "intact": 433107,
+   "errorMs": -24.0
+  },
+  {
+   "source": "mp3_avi",
+   "dropped": 1,
+   "threshold": 0.001,
+   "lastClick": 431955,
+   "intact": 433107,
+   "errorMs": -24.0
+  },
+  {
+   "source": "mp3_avi",
+   "dropped": 1,
+   "threshold": 0.0001,
+   "lastClick": 431955,
+   "intact": 433107,
+   "errorMs": -24.0
+  },
+  {
+   "source": "mp3_avi",
+   "dropped": 3,
+   "threshold": null,
+   "lastClick": 429651,
+   "intact": 433107,
+   "errorMs": -72.0
+  },
+  {
+   "source": "mp3_avi",
+   "dropped": 3,
+   "threshold": 0.02,
+   "lastClick": 429651,
+   "intact": 433107,
+   "errorMs": -72.0
+  },
+  {
+   "source": "mp3_avi",
+   "dropped": 3,
+   "threshold": 0.01,
+   "lastClick": 429651,
+   "intact": 433107,
+   "errorMs": -72.0
+  },
+  {
+   "source": "mp3_avi",
+   "dropped": 3,
+   "threshold": 0.005,
+   "lastClick": 429651,
+   "intact": 433107,
+   "errorMs": -72.0
+  },
+  {
+   "source": "mp3_avi",
+   "dropped": 3,
+   "threshold": 0.001,
+   "lastClick": 429651,
+   "intact": 433107,
+   "errorMs": -72.0
+  },
+  {
+   "source": "mp3_avi",
+   "dropped": 3,
+   "threshold": 0.0001,
+   "lastClick": 429651,
+   "intact": 433107,
+   "errorMs": -72.0
+  }
+ ],
+ "jitter": [
+  {
+   "jitterMs": 1,
+   "threshold": 0.02,
+   "changed": false
+  },
+  {
+   "jitterMs": 1,
+   "threshold": 0.01,
+   "changed": false
+  },
+  {
+   "jitterMs": 1,
+   "threshold": 0.005,
+   "changed": false
+  },
+  {
+   "jitterMs": 1,
+   "threshold": 0.001,
+   "changed": true
+  },
+  {
+   "jitterMs": 1,
+   "threshold": 0.0001,
+   "changed": true
+  },
+  {
+   "jitterMs": 2,
+   "threshold": 0.02,
+   "changed": false
+  },
+  {
+   "jitterMs": 2,
+   "threshold": 0.01,
+   "changed": false
+  },
+  {
+   "jitterMs": 2,
+   "threshold": 0.005,
+   "changed": false
+  },
+  {
+   "jitterMs": 2,
+   "threshold": 0.001,
+   "changed": true
+  },
+  {
+   "jitterMs": 2,
+   "threshold": 0.0001,
+   "changed": true
+  },
+  {
+   "jitterMs": 5,
+   "threshold": 0.02,
+   "changed": false
+  },
+  {
+   "jitterMs": 5,
+   "threshold": 0.01,
+   "changed": false
+  },
+  {
+   "jitterMs": 5,
+   "threshold": 0.005,
+   "changed": true
+  },
+  {
+   "jitterMs": 5,
+   "threshold": 0.001,
+   "changed": true
+  },
+  {
+   "jitterMs": 5,
+   "threshold": 0.0001,
+   "changed": true
+  },
+  {
+   "jitterMs": 15,
+   "threshold": 0.02,
+   "changed": false
+  },
+  {
+   "jitterMs": 15,
+   "threshold": 0.01,
+   "changed": true
+  },
+  {
+   "jitterMs": 15,
+   "threshold": 0.005,
+   "changed": true
+  },
+  {
+   "jitterMs": 15,
+   "threshold": 0.001,
+   "changed": true
+  },
+  {
+   "jitterMs": 15,
+   "threshold": 0.0001,
+   "changed": true
+  }
+ ],
+ "identity": [
+  {
+   "source": "aac_mp4",
+   "identical": true,
+   "md5": {
+    "default (0.1)": "87072b8822ec6806d5d28e944074d1cb",
+    "0.02": "87072b8822ec6806d5d28e944074d1cb",
+    "0.01": "87072b8822ec6806d5d28e944074d1cb",
+    "0.005": "87072b8822ec6806d5d28e944074d1cb",
+    "0.001": "87072b8822ec6806d5d28e944074d1cb",
+    "0.0001": "87072b8822ec6806d5d28e944074d1cb"
+   }
+  },
+  {
+   "source": "mp2_ts",
+   "identical": true,
+   "md5": {
+    "default (0.1)": "783325d4ec884bc8111898661a2203d2",
+    "0.02": "783325d4ec884bc8111898661a2203d2",
+    "0.01": "783325d4ec884bc8111898661a2203d2",
+    "0.005": "783325d4ec884bc8111898661a2203d2",
+    "0.001": "783325d4ec884bc8111898661a2203d2",
+    "0.0001": "783325d4ec884bc8111898661a2203d2"
+   }
+  },
+  {
+   "source": "pcm_nut",
+   "identical": true,
+   "md5": {
+    "default (0.1)": "7449ffe92be64578da3079903df97598",
+    "0.02": "7449ffe92be64578da3079903df97598",
+    "0.01": "7449ffe92be64578da3079903df97598",
+    "0.005": "7449ffe92be64578da3079903df97598",
+    "0.001": "7449ffe92be64578da3079903df97598",
+    "0.0001": "7449ffe92be64578da3079903df97598"
+   }
+  },
+  {
+   "source": "aac_mkv",
+   "identical": true,
+   "md5": {
+    "default (0.1)": "a0dff92811e8e39b6f1c29503d73b699",
+    "0.02": "a0dff92811e8e39b6f1c29503d73b699",
+    "0.01": "a0dff92811e8e39b6f1c29503d73b699",
+    "0.005": "a0dff92811e8e39b6f1c29503d73b699",
+    "0.001": "a0dff92811e8e39b6f1c29503d73b699",
+    "0.0001": "a0dff92811e8e39b6f1c29503d73b699"
+   }
+  },
+  {
+   "source": "pcm_mka",
+   "identical": true,
+   "md5": {
+    "default (0.1)": "7449ffe92be64578da3079903df97598",
+    "0.02": "7449ffe92be64578da3079903df97598",
+    "0.01": "7449ffe92be64578da3079903df97598",
+    "0.005": "7449ffe92be64578da3079903df97598",
+    "0.001": "7449ffe92be64578da3079903df97598",
+    "0.0001": "7449ffe92be64578da3079903df97598"
+   }
+  },
+  {
+   "source": "mp3_avi",
+   "identical": true,
+   "md5": {
+    "default (0.1)": "301dbc8c71ad7e9bdc1cc52a5c858527",
+    "0.02": "301dbc8c71ad7e9bdc1cc52a5c858527",
+    "0.01": "301dbc8c71ad7e9bdc1cc52a5c858527",
+    "0.005": "301dbc8c71ad7e9bdc1cc52a5c858527",
+    "0.001": "301dbc8c71ad7e9bdc1cc52a5c858527",
+    "0.0001": "301dbc8c71ad7e9bdc1cc52a5c858527"
+   }
+  }
+ ]
+}

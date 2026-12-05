@@ -1529,7 +1529,7 @@ the **single** builder of both decoders' arguments (encode + preview):
     sound below `COUNT_SEEK_BELOW` failed too and lost ~1.3 s. One decision,
     `source_decode::sound_seek` (`VideoJob::sound_seek`; `None` / `Input` /
     `Skip`): decodes of the sound skip after decoding (Audio Restoration's
-    render with `atrim=start_sample` right after `aresample=first_pts=0`,
+    render with `atrim=start_sample` right after step 1's `aresample`,
     never an output `-ss`, which ffmpeg applies after the whole chain; its
     analysis and transcription with `-ss` after `-i`). The copy encode, which
     never filters audio, seeks a **NUT copy** of the source's sound
@@ -3080,7 +3080,8 @@ Rules, from docs/reports/2026-11-audio-restoration:
   keeps audio independent of how the video encode is run. `RenderedAudio` owns
   the scratch directory and is held to the end of the job (after the mux).
 - **One decision site, fixed order.** `AudioPlan::new` chooses every filter:
-  `aresample=first_pts=0` (a stream that starts after the video keeps its gap —
+  `aresample=first_pts=0:min_hard_comp=0.01` (`RENDER_RESAMPLE`: a stream
+  that starts after the video keeps its gap, and so does every later gap —
   a WAV has no timestamps) → [`atrim=start_sample` + `asetpts`: the read's
   head, only where a delayed AVI cannot seek its sound, `source_decode` rule
   9] → [stereo alignment stage] → `pan` → `adeclip` → `adeclick` → rumble `highpass`
@@ -3089,6 +3090,14 @@ Rules, from docs/reports/2026-11-audio-restoration:
   `aresample` → `alimiter` → `apad`+`atrim` to the picture's length. Each
   ffmpeg run gets one `-af`
   (`every_combination_keeps_the_order_and_one_af_per_run`, 2048 × 5 cases).
+- **Every timestamp gap over 10 ms is silence at its place (task #154).**
+  Never leave step 1's `min_hard_comp` at its 0.1 s default: it spliced out
+  every smaller gap, so each lost AAC/MP2 packet made the rest of the
+  restored track (and transcription) 21–24 ms early. 10 ms is below every
+  compressed packet and leaves Matroska's rounding and jitter up to 5 ms
+  alone; every committed fixture renders byte-identical. AVI stores no gap,
+  so its losses can't be restored. A test decode that stands in for the
+  render uses the same string (docs/reports/task-154-render-packet-gaps).
 - **Tracking hum removal (`humMethod: tracking`, task #150) is a stage in
   place of the notches, never a reorder.** It is cathar 0.8.0's adaptive
   de-hum ported into `worker/src/hum_tracking.rs`: up to 8 harmonics of 50 or

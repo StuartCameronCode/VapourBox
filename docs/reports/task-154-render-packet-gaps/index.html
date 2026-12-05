@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audio Restoration: lost packets and the render</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f3f0; --surface-1: #fcfcfb; --border: #dddcd7;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+    --code-bg: #efeeea; --best: #e3f1e6; --bad: #f6e3e1; --warn: #9a6700;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #121211; --surface-1: #1a1a19; --border: #34332f;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #96958c;
+      --code-bg: #242422; --best: #1d3324; --bad: #3a2321; --warn: #d9a400;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 44px 0 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  .sub { color: var(--text-secondary); margin: 0 0 20px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; white-space: pre-wrap; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  .limit { border-left: 3px solid var(--warn); padding: 6px 12px; margin: 12px 0; color: var(--text-secondary); }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; margin: 14px 0 22px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 4px 10px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  tr.best td { background: var(--best); }
+  tr.bad td { background: var(--bad); }
+  figure { margin: 18px 0 26px; }
+  figure img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+  figcaption { color: var(--text-secondary); font-size: 13.5px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Task #154: Audio Restoration spliced out lost audio packets</h1>
+<p class="sub">2026-12-05 · found by task 152's probe
+(<a href="../issue-164-zero-run-inpaint/index.html">zero-run dropout fill</a>, §3) ·
+ffmpeg 9.0.2 (deps 1.18.0, macOS arm64) · synthetic click tracks and the committed fixtures ·
+<code>scripts/run.sh</code> reproduces every number</p>
+
+<div class="card">
+<p><b>Fault.</b> Every Audio Restoration render starts with <code>aresample=first_pts=0</code>, which puts
+the stream on the container's timeline in samples (a WAV has no timestamps). swresample only inserts
+silence for a gap in the timestamps, or drops samples for an overlap, once the timestamps and the sample
+count disagree by more than <code>min_hard_comp</code>, <b>0.1 s by default</b>. A smaller gap, such as
+a lost AAC or MP2 packet, was spliced out, and every later sample played early by the gap. Losses added
+up until they passed 100 ms, so a capture that loses a packet now and then drifted by up to ~100 ms
+between corrections. A plain encode copies the sound with its timestamps and stayed in sync; only the
+restored track (and transcription, which reads it) was off.</p>
+<p><b>Fix.</b> Step 1 is now <code>aresample=first_pts=0:min_hard_comp=0.01</code>
+(<code>audio_restoration::RENDER_RESAMPLE</code>). Every gap over 10 ms is silence at its place.</p>
+<ul>
+<li>A lost compressed packet is now padded exactly (§1). Every compressed codec's packet is longer than
+10 ms: AAC 21.3 ms, MP2/MP3 24 ms, AC-3 32 ms, Opus 20 ms.</li>
+<li>No committed fixture renders differently (§2). Neither does any intact synthetic source, at any
+threshold down to 0.1 ms.</li>
+<li>Matroska jitter up to 5 ms leaves the render unchanged at 10 ms (§3).</li>
+</ul>
+</div>
+
+<h2>1. Where the clicks land after a lost burst</h2>
+<p>A 10 s click track (a 3 ms 3 kHz click on every whole second over a quiet 440 Hz tone, 48 kHz) was
+encoded in each format. It was then copied with packets 100 to 100+k−1 dropped
+(<code>-bsf:a noise=drop=between(n\,100\,100+k-1)</code>). Each file was rendered through step 1 as the
+worker's first run does. The table gives the last click's sample, and its error against the intact
+file's render.</p>
+<div class="tablewrap"><table>
+<caption>Last click (sample) and its error, by <code>min_hard_comp</code></caption>
+<tr><th>Source</th><th>Lost</th><th>0.1 s (before)</th><th>0.02</th><th>0.01 (now)</th><th>0.005</th><th>0.001</th></tr>
+<tr><td>AAC in MP4</td><td>1</td><td>−21.33 ms</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>AAC in MP4</td><td>3</td><td>−64.00 ms</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>MP2 in MPEG-TS</td><td>1</td><td>−24.00 ms</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>MP2 in MPEG-TS</td><td>3</td><td>−72.00 ms</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>PCM in NUT (1024-sample packets)</td><td>1</td><td>−21.33 ms</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>PCM in NUT</td><td>3</td><td>−64.00 ms</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>AAC in MKV</td><td>1</td><td>−21.33 ms</td><td>−0.33 ms</td><td>−0.33 ms</td><td>−0.33 ms</td><td>−0.33 ms</td></tr>
+<tr><td>AAC in MKV</td><td>3</td><td>−64.00 ms</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>PCM in MKA</td><td>1</td><td>−21.33 ms</td><td>+0.33 ms</td><td>+0.33 ms</td><td>+0.33 ms</td><td>+0.33 ms</td></tr>
+<tr><td>PCM in MKA</td><td>3</td><td>−64.00 ms</td><td>−0.33 ms</td><td>−0.33 ms</td><td>−0.33 ms</td><td>−0.33 ms</td></tr>
+<tr class="bad"><td>MP3 in AVI</td><td>1</td><td>−24.00 ms</td><td>−24.00 ms</td><td>−24.00 ms</td><td>−24.00 ms</td><td>−24.00 ms</td></tr>
+<tr class="bad"><td>MP3 in AVI</td><td>3</td><td>−72.00 ms</td><td>−72.00 ms</td><td>−72.00 ms</td><td>−72.00 ms</td><td>−72.00 ms</td></tr>
+</table></div>
+<p>Samples: <code>data/probe.json</code>. Matroska stores timestamps in milliseconds, so the gap
+itself is rounded: a third of a millisecond is the container's error, not the render's. <b>AVI cannot
+store a gap</b>: its audio is counted in packets, so the copy that dropped them carries no record of
+them, and nothing downstream can put them back. A gap of 10 ms or less is still spliced, so the error
+is bounded at 10 ms instead of 100 ms. That is far inside lip-sync tolerance (ITU-R BT.1359:
++45 / −125 ms).</p>
+<p>The heavy test <code>packet gaps (task #154)</code> in
+<code>app/test/integration_audio_restoration_test.dart</code> runs the same faults through a whole job.
+It uses AAC/MP4 and MP2/TS with 1 and 3 packets lost, and requires every click within 1 ms of the
+intact source's restored track. With the old filter it failed by 21, 64, 24 and 72 ms.</p>
+
+<h2>2. Sources without a gap: unchanged</h2>
+<p>Every audio stream of every committed fixture in <code>Tests/TestResources</code> was rendered through
+step 1 at the 0.1 s default and at 0.02, 0.01 and 0.005 s, and the float output compared by md5. MP1/MP2
+used the float decoder, as the render does. For a TS/PS whose clock resets, the worker's continuous copy
+(<code>--make-continuous</code>) was rendered too, because that is what a job decodes. Data:
+<code>data/repo_fixtures.json</code>.</p>
+<ul>
+<li><b>At 0.01 s, all 28 renders are byte-identical to before.</b> That covers 24 fixtures and 4
+continuous copies: AAC (MP4, MOV, MKV), MP2 (TS, PS), MP3 (AVI, MP4), FLAC, 16- and 24-bit PCM.</li>
+<li><b>One differs at 0.005 s</b>: the continuous copy of <code>conf_reset_offgrid.mpg</code>, by 384
+samples (8 ms). Task #58's join drops a sound packet that overhangs the next segment by more than half
+of itself, which leaves a gap of up to half a packet. 0.005 s pads that one, while 0.01 s still splices
+it. The sound after that join is therefore up to half a packet (≤ 12 ms for MP2) early, as it was
+before this change. The output conformance matrix's lossless restore reference is a plain decode,
+and it stays valid because nothing changes at 0.01.</li>
+</ul>
+<p>The intact synthetic sources of §1 render byte-identical at every threshold down to 0.1 ms. FFmpeg's
+decoder already replaces a coarse time base's timestamp with its own prediction when the two agree to
+within a tick, so Matroska's 1 ms rounding never reaches swresample.</p>
+
+<h2>3. Timestamp jitter</h2>
+<p>The AAC/MKV source was copied with every odd packet's timestamps moved j ms late
+(<code>setts</code>). Each render was compared with the 0.1 s default's.</p>
+<div class="tablewrap"><table>
+<caption>Does the render change? (odd packets +j ms)</caption>
+<tr><th>j</th><th>0.02</th><th>0.01 (now)</th><th>0.005</th><th>0.001</th></tr>
+<tr><td>1 ms</td><td>same</td><td>same</td><td>same</td><td>changed</td></tr>
+<tr><td>2 ms</td><td>same</td><td>same</td><td>same</td><td>changed</td></tr>
+<tr><td>5 ms</td><td>same</td><td>same</td><td>changed</td><td>changed</td></tr>
+<tr class="bad"><td>15 ms</td><td>same</td><td>changed</td><td>changed</td><td>changed</td></tr>
+</table></div>
+<p>When the threshold reacts to jitter, it pads one packet and drops the next: a short glitch, not a
+shift. 10 ms leaves jitter up to 5 ms alone, five times Matroska's rounding.</p>
+<p class="limit">Jitter was tested in Matroska only. <code>setts</code> on MPEG-TS did not survive the
+muxer, and AVI stores no audio timestamps. A real file whose audio timestamps wander by more than 10 ms
+would get those glitches. None of the committed fixtures does.</p>
+
+<h2>4. Decision</h2>
+<ul>
+<li><b><code>min_hard_comp=0.01</code></b>, as one constant (<code>RENDER_RESAMPLE</code>), used only at
+step 1. It is below every compressed codec's packet, above Matroska's rounding by 10x, and changes
+nothing on any committed fixture.</li>
+<li><b>Not 0.005 or less.</b> They gain nothing on real losses (§1). They react to 5 ms jitter, and they
+would change one committed join (§2), which needs its own check against the picture first.</li>
+<li><b>Not 0.02.</b> It works as well on every case here, but a lost Opus or 20 ms PCM packet sits on its edge and could
+still be spliced.</li>
+<li><b>Composition.</b> Step 1a's head trim (<code>atrim=start_sample</code>) counts samples after the
+padding, and the drift resample works on the padded stream. Both are unchanged and now exact across a
+gap. The unit test <code>every_combination_keeps_the_order_and_one_af_per_run</code> checks that step 1 is
+this filter in every plan, in the first run whatever splits it, and that no other filter compensates
+timestamps.</li>
+</ul>
+
+<h2>5. Not covered</h2>
+<ul>
+<li><b>Convert without restoration.</b> The planning probe saw that a Convert of the 3-packet MP2/TS
+keeps the gap in MP4/MKV timestamps, but loses it in AVI (MP3) and MOV (PCM): the sound is then 72 ms
+early for good. That path is the encoder's, not the render's. It was not re-measured here and is filed
+as task #160.</li>
+<li>AVI sources, whose audio cannot carry a gap (§1).</li>
+<li>Only synthetic losses (<code>noise=drop</code>) were measured. A real capture's losses may come with
+a corrupt packet before the gap, which the decoder handles first.</li>
+<li>Measured on macOS arm64 only. swresample's compensation is plain C, the same on every platform.</li>
+</ul>
+</main>
+</body>
+</html>
