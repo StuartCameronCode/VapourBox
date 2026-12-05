@@ -289,15 +289,18 @@ def vm_pageouts():
 def geometry(n, rate, core_s, warm_ms, fade_ms):
     """The worker's ChunkGeometry: chunk k reads [kL-W, (k+1)L+W] ∩ [0,n],
     its output is used on [kL - X/2, (k+1)L + X/2] ∩ [0,n], fading linearly
-    across [kL - X/2, kL + X/2). Returns a list of (read_a, read_b, use_a,
+    across [kL - X/2, kL + X/2); a remainder shorter than W past the last
+    whole core is part of the last chunk. Returns a list of (read_a, read_b, use_a,
     use_b) in samples."""
     L = core_s * rate
     W = warm_ms * rate // 1000
     H = (fade_ms * rate // 1000) // 2
-    k_n = max(1, -(-n // L))
+    # A remainder shorter than W joins the last chunk (review fix; every
+    # length measured here is a whole number of cores, so no number moved).
+    k_n = max(1, n // L + (1 if n % L >= max(W, 1) else 0))
     out = []
     for k in range(k_n):
-        a, b = k * L, min((k + 1) * L, n)
+        a, b = k * L, (n if k == k_n - 1 else min((k + 1) * L, n))
         out.append((max(a - W, 0), min(b + W, n), max(a - H, 0) if k else 0, min(b + H, n) if k < k_n - 1 else n))
     return out, H
 

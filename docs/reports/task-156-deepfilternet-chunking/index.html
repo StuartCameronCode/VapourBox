@@ -216,6 +216,12 @@ WAV read and write (16-bit and float, the extensible header, a truncated data ch
 streaming <code>Stitcher</code> that keeps only the previous chunk's tail. <code>run_chunked</code>
 seeks each chunk from a raw float file, runs the helper, checks its rate, channels and length, stitches
 the result and deletes both files before the next chunk.</li>
+<li><em>Correction (review, 2026-12-06):</em> as first built, a remainder past the last whole core
+became a chunk of its own however short. A remainder under 55 ms at 48 kHz (half the fade plus
+DeepFilterNet's 30 ms shortfall) left the chunk before it ending inside its own fade, and the job
+failed (about one length in 5,500). A remainder shorter than the warm-up now joins the last chunk,
+which then reads at most <code>L + 2W</code>. Every length measured in this report is a whole number
+of cores, so none of its numbers changes.</li>
 <li><code>AudioPlan::deep_filter_chunks</code> decides. It chunks only past <code>L + 2W</code> (360 s)
 and only when the length is known. Then the track before DeepFilterNet is raw <code>f32le</code>
 (<code>restore.f32</code>) and the one after is <code>dfn.f32</code>, so no WAV/RF64 limit applies and

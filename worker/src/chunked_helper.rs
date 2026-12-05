@@ -45,17 +45,24 @@ pub struct Chunk {
 }
 
 impl ChunkGeometry {
+    /// How many chunks. A remainder shorter than the warm-up past the last
+    /// whole core is folded into the last chunk rather than made a chunk of
+    /// its own: a sliver of a few ms would leave the chunk before it ending
+    /// inside its own fade, short by the helper's tail.
     pub fn count(&self) -> usize {
-        if self.total == 0 {
+        let core = self.core.max(1);
+        let whole = self.total / core;
+        if whole == 0 {
             return 1;
         }
-        self.total.div_ceil(self.core.max(1)) as usize
+        let rest = self.total % core;
+        (whole + u64::from(rest >= self.warmup.max(1))) as usize
     }
 
     pub fn chunk(&self, k: usize) -> Chunk {
         let n = self.count();
         let a = k as u64 * self.core;
-        let b = ((k as u64 + 1) * self.core).min(self.total);
+        let b = if k + 1 == n { self.total } else { ((k as u64 + 1) * self.core).min(self.total) };
         Chunk {
             index: k,
             read: a.saturating_sub(self.warmup)..(b + self.warmup).min(self.total),
@@ -82,6 +89,9 @@ impl ChunkGeometry {
     pub fn check(&self, tail: u64) -> Result<()> {
         if self.core == 0 {
             bail!("chunk length is zero");
+        }
+        if self.core < self.half_fade + tail {
+            bail!("a chunk ({} samples) must cover half the fade and the helper's tail", self.core);
         }
         if self.warmup < self.half_fade + tail {
             bail!(
@@ -420,8 +430,14 @@ mod tests {
         assert_eq!(g.chunk(0).used, 0..102);
         assert_eq!(g.chunk(9).read, 890..1000);
         assert_eq!(g.chunk(9).used, 898..1000);
-        assert_eq!(geo(1001, 100, 10, 2).count(), 11);
-        assert_eq!(geo(1001, 100, 10, 2).chunk(10).read, 990..1001);
+        // A remainder shorter than the warm-up joins the last chunk …
+        assert_eq!(geo(1001, 100, 10, 2).count(), 10);
+        assert_eq!(geo(1001, 100, 10, 2).chunk(9).read, 890..1001);
+        assert_eq!(geo(1001, 100, 10, 2).chunk(9).used, 898..1001);
+        assert_eq!(geo(1009, 100, 10, 2).count(), 10);
+        // … one as long is a chunk of its own.
+        assert_eq!(geo(1010, 100, 10, 2).count(), 11);
+        assert_eq!(geo(1010, 100, 10, 2).chunk(10).read, 990..1010);
         assert_eq!(geo(50, 100, 10, 2).chunks(), vec![Chunk { index: 0, read: 0..50, used: 0..50 }]);
     }
 
@@ -622,6 +638,37 @@ mod tests {
         // Chunk files are gone.
         let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().filter_map(|e| e.ok()).collect();
         assert_eq!(left.len(), 2, "{left:?}");
+    }
+
+    /// Every remainder past the last whole core stitches, including one of a
+    /// few samples, which used to leave the chunk before it short.
+    #[test]
+    fn the_driver_handles_every_remainder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rate, tail) = (8000u32, 240u64);
+        let core = 8000 * 3;
+        for rest in [0u64, 1, 50, 239, 240, 339, 340, 799, 800, 801, 5000] {
+            let n = 4 * core + rest;
+            let x = signal(n, 1);
+            let inp = dir.path().join("in.f32");
+            let out = dir.path().join("out.f32");
+            std::fs::write(&inp, x.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+            let g = geo(n, core, 800, 100);
+            let written = run_chunked(
+                &inp,
+                &out,
+                rate,
+                1,
+                g,
+                OutputCheck { rate, channels: 1, shortfall: tail, tolerance: 0 },
+                dir.path(),
+                fake_helper(tail),
+                |_, _| {},
+                || false,
+            )
+            .unwrap_or_else(|e| panic!("remainder {rest}: {e:#}"));
+            assert_eq!(written, n - tail, "remainder {rest}");
+        }
     }
 
     #[test]
