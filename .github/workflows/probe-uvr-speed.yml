@@ -110,7 +110,7 @@ jobs:
           [ -x "$FF" ] || FF="$DEPS/ffmpeg/ffmpeg.exe"
           "$DEPS/${{ matrix.python }}" docs/reports/issue-164-uvr-denoise-addon/scripts/speed_probe.py \
             --python "$DEPS/${{ matrix.python }}" --ffmpeg "$FF" \
-            --model onnx/audio-uvr-denoise-lite.onnx --ai-runtime addons/ai-runtime \
+            --model "$GITHUB_WORKSPACE/onnx/audio-uvr-denoise-lite.onnx" --ai-runtime "$GITHUB_WORKSPACE/addons/ai-runtime" \
             --label "${{ matrix.platform }}" --minutes "${{ inputs.minutes || '1,10' }}" \
             --repeats "${{ inputs.repeats || '3' }}" --providers "${{ matrix.providers }}" \
             --out "speed-${{ matrix.platform }}.json"

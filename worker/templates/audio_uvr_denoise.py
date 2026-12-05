@@ -58,7 +58,7 @@ def _setup_from_argv():
     site-packages must be on sys.path before NumPy is imported."""
     known, _ = _parser().parse_known_args()
     if known.ai_runtime:
-        ai_runtime.setup(known.ai_runtime)
+        ai_runtime.setup(os.path.abspath(known.ai_runtime))
 
 
 def _parser():
@@ -258,7 +258,7 @@ def process(x, out, net, mix, piece_frames, overlap_frames, progress=None):
 def main(argv=None):
     a = _parser().parse_args(argv)
     if a.ai_runtime:
-        ai_runtime.setup(a.ai_runtime)
+        ai_runtime.setup(os.path.abspath(a.ai_runtime))
     runner = ai_runtime.Runner(a.model, force_cpu=a.force_cpu)
     print("UVR_PROVIDER %s%s" % (runner.provider, runner.provider_note()), flush=True)
 
