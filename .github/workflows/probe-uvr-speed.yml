@@ -1,0 +1,120 @@
+name: Probe UVR-DeNoise-Lite speed
+
+# Task #155, Phase 0: UVR-DeNoise-Lite's speed as the worker would run it
+# (docs/reports/issue-164-uvr-denoise-addon/scripts/speed_probe.py), on the
+# x86 runners (Linux, Windows, Intel Mac) and Apple Silicon as a control.
+# The add-on is built only if every x86 runner reaches 10x real time on the
+# CPU, chunked, at 10 minutes (the report states the rule).
+#
+# One job converts the model (Scripts/models/make_audio_uvr_denoise.py, from
+# the checkpoint pinned by SHA-256), so every platform measures the same
+# file; the others run it with the deps bundle's own Python and ffmpeg and the
+# ai-runtime add-on's pinned wheels.
+#
+# Dispatch it, or push a change to this file on a `stuart/155-probe-*`
+# branch: a workflow not on the default branch cannot be dispatched.
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: 'Programme lengths, minutes'
+        default: '1,10'
+      repeats:
+        description: 'Runs of each case'
+        default: '3'
+  push:
+    branches: ['stuart/155-probe-*']
+    paths: ['.github/workflows/probe-uvr-speed.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  convert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Conversion environment
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
+          python -m pip install onnx==1.23.2 onnxruntime==1.31.1 audio-separator==0.49.1
+          python -m pip freeze > freeze.txt
+      - name: Fetch the checkpoint
+        run: |
+          mkdir -p pth
+          curl -fsSL -o pth/UVR-DeNoise-Lite.pth \
+            https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-DeNoise-Lite.pth
+          echo "0023492fe98c406817b5253965de19ede65d1c147db015a3a428f07602e99571  pth/UVR-DeNoise-Lite.pth" | sha256sum -c
+      - name: Convert
+        run: |
+          python Scripts/models/make_audio_uvr_denoise.py pth onnx --hosted
+          cp freeze.txt onnx/
+          sha256sum onnx/*.onnx
+      - uses: actions/upload-artifact@v5
+        with:
+          name: uvr-onnx
+          path: onnx/
+
+  speed:
+    needs: convert
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, platform: linux-x64, python: python/bin/python3.12, providers: cpu }
+          - { os: windows-latest, platform: windows-x64, python: vapoursynth/python.exe, providers: 'cpu,auto' }
+          - { os: macos-15-intel, platform: macos-x64, python: python/bin/python3.12, providers: cpu }
+          - { os: macos-15, platform: macos-arm64, python: python/bin/python3.12, providers: 'cpu,auto' }
+    name: speed (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      DEPS: ${{ github.workspace }}/deps/${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with:
+          name: uvr-onnx
+          path: onnx
+      - name: Resolve deps tag
+        id: deps
+        shell: bash
+        run: |
+          TAG=$(python3 -c "import json;print(json.load(open('app/assets/deps-version.json'))['releaseTag'])" 2>/dev/null \
+            || python -c "import json;print(json.load(open('app/assets/deps-version.json'))['releaseTag'])")
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "ver=${TAG#deps-v}" >> "$GITHUB_OUTPUT"
+      - name: Download dependencies
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash .github/scripts/install-deps-bundle.sh "${{ matrix.platform }}" \
+            "${{ steps.deps.outputs.tag }}" "${{ steps.deps.outputs.ver }}" "deps/${{ matrix.platform }}"
+      - name: Install the ai-runtime add-on's wheels
+        shell: bash
+        run: |
+          "$DEPS/${{ matrix.python }}" docs/reports/issue-164-uvr-denoise-addon/scripts/install_ai_runtime.py \
+            app/assets/addons/ai-runtime.json "${{ matrix.platform }}" addons/ai-runtime
+      - name: Measure
+        shell: bash
+        run: |
+          FF="$DEPS/ffmpeg/ffmpeg"
+          [ -x "$FF" ] || FF="$DEPS/ffmpeg/ffmpeg.exe"
+          "$DEPS/${{ matrix.python }}" docs/reports/issue-164-uvr-denoise-addon/scripts/speed_probe.py \
+            --python "$DEPS/${{ matrix.python }}" --ffmpeg "$FF" \
+            --model onnx/audio-uvr-denoise-lite.onnx --ai-runtime addons/ai-runtime \
+            --label "${{ matrix.platform }}" --minutes "${{ inputs.minutes || '1,10' }}" \
+            --repeats "${{ inputs.repeats || '3' }}" --providers "${{ matrix.providers }}" \
+            --out "speed-${{ matrix.platform }}.json"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: speed-${{ matrix.platform }}
+          path: speed-${{ matrix.platform }}.json
