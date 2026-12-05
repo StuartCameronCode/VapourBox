@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepFilterNet in Chunks</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f3f0; --surface-1: #fcfcfb; --border: #dddcd7;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+    --code-bg: #efeeea; --best: #e3f1e6; --bad: #f6e3e1; --warn: #9a6700;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #121211; --surface-1: #1a1a19; --border: #34332f;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #96958c;
+      --code-bg: #242422; --best: #1d3324; --bad: #3a2321; --warn: #d9a400;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 44px 0 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+  .sub { color: var(--text-secondary); margin: 0 0 20px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  .limit { border-left: 3px solid var(--warn); padding: 6px 12px; margin: 12px 0; color: var(--text-secondary); }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; margin: 14px 0 22px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 4px 10px; text-align: right; }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+  tr.best td { background: var(--best); }
+  tr.bad td { background: var(--bad); }
+  figure { margin: 18px 0 26px; }
+  figure img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+  figcaption { color: var(--text-secondary); font-size: 13.5px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Task #156: DeepFilterNet's memory grows with the track — run it in chunks</h1>
+<p class="sub">2026-12-05 · task 156 (from task #153, issue #164) · deep-filter 0.5.6 (the
+<code>deepfilternet</code> add-on) · ffmpeg 9.0.2 · Apple M1, 8 GB, macOS arm64 · scripts in
+<code>scripts/</code> (<code>run.sh</code> reproduces every number and image)</p>
+
+<div class="card">
+<p><b>Question.</b> Task #153 measured <code>deep-filter</code>'s memory growing with its input,
+about 69 MB a minute. Does a 2-hour render fit, and if not, can the worker run it in pieces and give
+the same result?</p>
+<p><b>Answer.</b> It doesn't fit an 8 GB machine. <code>deep-filter</code> reads the whole file into
+memory and holds about three float copies of it: <b>62 MB + 69.2 MB a minute</b> of 48 kHz stereo,
+measured from 1 to 30 minutes (fit within 1 MB). <b>Extrapolated</b> (not run), that is about
+<b>4.2 GB at 60 minutes and 8.4 GB at 120</b>. Its WAV reader also refuses RF64 and anything past
+4 GB, which a 2-hour 48 kHz 5.1 float track exceeds.</p>
+<p>The worker now runs it in <b>300 s chunks, with 30 s read on either side and a 50 ms linear
+cross-fade at each seam, one process per chunk</b>. Peak memory is under 480 MB for stereo whatever the
+length, and the work grows by 1.1–1.2×. A 2-hour job ran end to end on the 8 GB machine in 13.6 minutes, its
+rendered track exactly the picture's length.</p>
+<p><b>The result is never sample-identical to one run, and can't be.</b> DeepFilterNet is recurrent.
+Started part-way into a track, its output differs from the one-run output by thousands of 16-bit
+steps at first, and it takes tens of seconds to forget where it started. With the 30 s warm-up a
+chunked track measures <b>43.5–66 dB SDR against the one-run output</b> (max |Δ| ≤ 18 steps within
+1 s of a seam, ≤ 821 anywhere) on five 10-minute programmes. Against the clean programme the chunked
+and one-run outputs score the same, within 0.01 dB. A track that fits one chunk (360 s or less) runs
+exactly as before.</p>
+</div>
+
+<h2>1. Why it holds the whole file</h2>
+<p>deep-filter 0.5.6 (<code>demo/src/bin/enhance_wav.rs</code>, <code>libDF/src/wav_utils.rs</code>,
+<code>libDF/src/tract.rs</code>, read at the tag) works like this:</p>
+<ul>
+<li>It reads the WAV with <code>hound</code> into a <code>Vec&lt;f32&gt;</code>, then into an
+<code>Array2</code>, and fills a second array of the same size with the enhanced output before
+writing anything. With the reader's buffer that is about three copies of the track (48 kHz stereo
+float is 23 MB a minute; 3 × 23 = 69).</li>
+<li><code>hound</code> reads plain RIFF only: no RF64, and nothing past 4 GB. ffmpeg writes RF64
+past 4 GB, so a long multichannel render would fail even with enough memory.</li>
+<li>One process takes several files in turn, and the model's state (GRU hidden state, the running
+ERB and unit normalisations) carries over from one file to the next. Chunks therefore need <b>one
+process each</b>; a single process given every chunk would process them as one continuous signal
+with jumps at every boundary.</li>
+<li>The attenuation limit (<code>-a</code>) is applied frame by frame inside the model
+(<code>tract.rs</code>, a mix of the enhanced and noisy spectrum per hop), so it means the same in a
+chunk as in a whole track.</li>
+<li>It writes <b>16-bit PCM at its input's rate</b>, not 48 kHz float as the worker's comment had it.
+It resamples to 48 kHz internally and back on output. The finish run's <code>aresample</code> takes
+it on from there. The 16-bit output is the floor of every comparison below: one step is 1/32768.</li>
+<li>With <code>-D</code> (delay compensation) every output is 30 ms short at its end: 1440 samples
+at 48 kHz, 1322–1323 at 44.1 kHz. Each chunk's shortfall is checked to that, ±10 ms.</li>
+</ul>
+
+<h2>2. Memory and time in one run</h2>
+<div class="tablewrap"><table>
+<caption>deep-filter 0.5.6 on one file, 48 kHz stereo float in (<code>data/cost_whole.json</code>)</caption>
+<tr><th>Minutes</th><th></th><th>Peak footprint</th><th>Wall</th><th>× real time</th></tr>
+<tr><td>1</td><td>measured</td><td>131 MB</td><td>5.5 s</td><td>10.8</td></tr>
+<tr><td>5</td><td>measured</td><td>409 MB</td><td>25.7 s</td><td>11.7</td></tr>
+<tr><td>10</td><td>measured</td><td>754 MB</td><td>53.0 s</td><td>11.3</td></tr>
+<tr><td>20</td><td>measured</td><td>1446 MB</td><td>113 s</td><td>10.6</td></tr>
+<tr><td>30</td><td>measured</td><td>2138 MB</td><td>172 s</td><td>10.5</td></tr>
+<tr class="bad"><td>60</td><td><b>extrapolated</b></td><td>≈ 4.2 GB</td><td>≈ 6 min</td><td>—</td></tr>
+<tr class="bad"><td>120</td><td><b>extrapolated</b></td><td>≈ 8.4 GB</td><td>≈ 11–12 min</td><td>—</td></tr>
+</table></div>
+<figure><a href="img/memory.png"><img src="img/memory.png" alt="deep-filter peak memory against track length, one run and in chunks"></a>
+<figcaption>Peak memory against length. The one-run points (red) lie on a line, 62 MB + 69.2 MB a
+minute, so the 60 and 120 minute values are read off it, not measured. In chunks (blue) the largest
+chunk's peak stays flat.</figcaption></figure>
+<p class="limit"><b>Peak footprint, not RSS.</b> On macOS a process that swaps loses resident pages,
+so its peak RSS <i>falls</i> as the track grows: the first run measured 650 MB of RSS at 30 minutes
+with about 3 GB swapped (<code>data/cost_whole_first_run_rss.txt</code>). The footprint
+(<code>/usr/bin/time -l</code>, "peak memory footprint") counts swapped pages too. The 20 and 30 minute
+runs swapped 0.3 and 1.6 GB on this 8 GB machine and still finished at their normal speed. 60 and 120
+minutes were not run: one run would take 4–8 GB on a machine with 8 GB.</p>
+
+<h2>3. Started part-way: how long it takes to agree</h2>
+<p>Each of five 10-minute programmes was run whole once. Then each was run from eight start points
+(61 … 503 s, none on a whole minute) for 90 s, and each run was compared with the whole run over the
+same samples, second by second. The programmes are speech from <code>small_clip.mp4</code> (its 5–19 s
+of dialogue at −24 dBFS) over a quiet music bed, with pink hiss at −54 dB, a different loudness each
+minute and digital silences. The variants are music only, a 12 dB step in the middle, 44.1 kHz, and
+mono. Whole runs are repeatable sample for sample (<code>data/chunk_whole_runs.json</code>).</p>
+<div class="tablewrap"><table>
+<caption>Worst of the 8 starts: max |Δ| in that second, 16-bit steps (<code>data/chunk_convergence.json</code>)</caption>
+<tr><th>Programme</th><th></th><th>0 s</th><th>5 s</th><th>10 s</th><th>20 s</th><th>30 s</th><th>45 s</th><th>60 s</th><th>85 s</th></tr>
+<tr><td>speech, 48 kHz stereo</td><td></td><td>12591</td><td>5632</td><td>1875</td><td>537</td><td>97</td><td>121</td><td>50</td><td>22</td></tr>
+<tr><td>music</td><td></td><td>2140</td><td>220</td><td>516</td><td>692</td><td>195</td><td>54</td><td>7</td><td>11</td></tr>
+<tr><td>12 dB step</td><td></td><td>12670</td><td>6111</td><td>910</td><td>2733</td><td>1250</td><td>270</td><td>299</td><td>11</td></tr>
+<tr><td>speech, 44.1 kHz</td><td></td><td>8227</td><td>4525</td><td>2983</td><td>480</td><td>168</td><td>30</td><td>33</td><td>17</td></tr>
+<tr><td>speech, mono</td><td></td><td>6966</td><td>2378</td><td>326</td><td>460</td><td>419</td><td>10</td><td>17</td><td>16</td></tr>
+</table></div>
+<figure><a href="img/convergence.png"><img src="img/convergence.png" alt="Difference from the one-run output by seconds since deep-filter started"></a>
+<figcaption>Difference from the one-run output by time since the start, log scale. The median start
+(dotted) is within ~25 steps by 20 s, but the worst start keeps hundreds of steps past 30 s,
+especially after a loudness step, where the running normalisation is still catching up. Nothing
+reaches zero: the states converge towards the one-run trajectory without ever joining it.</figcaption></figure>
+<p>So no warm-up gives the one-run output exactly. The warm-up decides how close a chunk gets, and the
+first chunk (which starts where the one run starts) is bit-identical.</p>
+
+<h2>4. Chunk geometry</h2>
+<p>Each geometry was run over the whole of all five programmes, chunk by chunk as the worker does it
+(read <code>[kL − W, (k+1)L + W]</code>, keep the core, cross-fade 2H across each seam). It was compared
+with the one-run output, and both were compared with the clean programme (the same fixture without
+hiss). 50 ms and 200 ms fades measured the same to 0.1 dB except on mono at short warm-ups, so 50 ms
+is shown (<code>data/chunk_parity.json</code> has both).</p>
+<div class="tablewrap"><table>
+<caption>SDR against the one-run output, dB (higher is closer), and the work done relative to one run</caption>
+<tr><th>Core / warm-up</th><th>work</th><th>speech</th><th>music</th><th>step</th><th>44.1 kHz</th><th>mono</th></tr>
+<tr><td>60 s / 0.5 s</td><td>1.02×</td><td>29.3</td><td>24.6</td><td>27.8</td><td>29.7</td><td>29.2</td></tr>
+<tr><td>60 s / 2 s</td><td>1.06×</td><td>32.1</td><td>24.9</td><td>29.3</td><td>32.1</td><td>32.6</td></tr>
+<tr><td>60 s / 5 s</td><td>1.15×</td><td>36.8</td><td>24.0</td><td>31.7</td><td>37.5</td><td>38.4</td></tr>
+<tr><td>60 s / 10 s</td><td>1.30×</td><td>37.1</td><td>28.5</td><td>34.4</td><td>37.0</td><td>37.9</td></tr>
+<tr><td>120 s / 10 s</td><td>1.13×</td><td>38.8</td><td>34.7</td><td>35.6</td><td>40.2</td><td>40.9</td></tr>
+<tr><td>60 s / 20 s</td><td>1.60×</td><td>52.5</td><td>39.7</td><td>40.8</td><td>52.4</td><td>50.5</td></tr>
+<tr><td>60 s / 30 s</td><td>1.90×</td><td>55.2</td><td>41.7</td><td>47.1</td><td>54.1</td><td>50.5</td></tr>
+<tr class="best"><td>300 s / 30 s (shipped)</td><td>1.10×</td><td>66.1</td><td>43.5</td><td>58.2</td><td>60.9</td><td>52.8</td></tr>
+</table></div>
+<div class="tablewrap"><table>
+<caption>The shipped geometry in detail (300 s / 30 s / 50 ms fade)</caption>
+<tr><th>Programme</th><th></th><th>max |Δ| ≤ 1 s from a seam</th><th>max |Δ| elsewhere</th><th>SDR vs clean, one run</th><th>chunked</th><th>largest chunk's peak</th></tr>
+<tr><td>speech, 48 kHz stereo</td><td></td><td>18</td><td>150</td><td>6.29</td><td>6.29</td><td>444 MB</td></tr>
+<tr><td>music</td><td></td><td>9</td><td>762</td><td>1.39</td><td>1.39</td><td>445 MB</td></tr>
+<tr><td>12 dB step</td><td></td><td>9</td><td>348</td><td>6.35</td><td>6.35</td><td>444 MB</td></tr>
+<tr><td>speech, 44.1 kHz</td><td></td><td>13</td><td>386</td><td>6.27</td><td>6.27</td><td>678 MB</td></tr>
+<tr><td>speech, mono</td><td></td><td>4</td><td>821</td><td>6.23</td><td>6.23</td><td>176 MB</td></tr>
+</table></div>
+<figure><a href="img/parity_sdr.png"><img src="img/parity_sdr.png" alt="Chunked minus one-run SDR against the clean programme, by geometry"></a>
+<figcaption>Quality against the clean programme, chunked minus one run. Every geometry is within
+±0.1 dB, and the short warm-ups are slightly <i>ahead</i>. The difference from the one-run output is
+a different trajectory of the same filter, not a loss.</figcaption></figure>
+<p class="limit"><b>What these numbers can and can't say.</b> SDR against the one-run output measures
+how close the result is to what users got before, not how good it is. The clean-reference SDR is low
+in absolute terms (1–6 dB) because DeepFilterNet also takes some of the programme (the music bed most
+of all), so it is meaningful only as a comparison between the two outputs. The differences "elsewhere"
+are the warm-up's remainder: 30 s into a chunk the states still differ (§3), most after a loudness
+step. Five synthetic 10-minute programmes, one machine. The worst start in §3 at 30 s (1250 steps)
+was larger than anything the 300 s geometry produced, so a seam just after a loud change could differ
+more than measured here.</p>
+<p><b>Why 300 s / 30 s.</b> A long core keeps the work low (1.1× at 10 minutes, 1.2× for long tracks:
+60 s of warm-up per 300 s chunk) and puts few seams in the track. A long warm-up decides how close it
+gets (20 s → 30 s gave +3 to +6 dB). At 300 s a stereo chunk peaks at ~480 MB (mono 176 MB; 5.1, by the same per-channel step, about 1.5 GB, estimated).
+The fade only has to hide the last of the difference at the seam: 50 ms and 200 ms measured the same.</p>
+
+<h2>5. In chunks, by length</h2>
+<div class="tablewrap"><table id="chunked">
+<caption>deep-filter in the shipped chunks, one process at a time, 48 kHz stereo (<code>data/cost_chunked.json</code>)</caption>
+<tr><th>Minutes</th><th>chunks</th><th>largest chunk's peak</th><th>Wall</th><th>× real time</th><th>one run</th></tr>
+<tr><td>10</td><td>2</td><td>443 MB</td><td>53.2 s</td><td>11.3</td><td>754 MB, 53.0 s</td></tr>
+<tr><td>30</td><td>6</td><td>478 MB</td><td>174 s</td><td>10.4</td><td>2138 MB, 172 s</td></tr>
+<tr class="best"><td>120</td><td>24</td><td>478 MB</td><td>724 s</td><td>10.0</td><td>≈ 8.4 GB, ≈ 11–12 min (extrapolated)</td></tr>
+</table></div>
+<div class="tablewrap"><table>
+<caption>The worker itself: Audio Restoration with Speech enhancement on, a 1 fps grey picture, encoded end to end (debug build, <code>data/worker_render.json</code>)</caption>
+<tr><th>Minutes</th><th></th><th>pieces</th><th>worker's own peak</th><th>job wall time</th><th>rendered samples</th></tr>
+<tr><td>10</td><td></td><td>2</td><td>552 MB</td><td>67 s</td><td>28,800,000 (exact)</td></tr>
+<tr><td>30</td><td></td><td>6</td><td>719 MB</td><td>202 s</td><td>86,400,000 (exact)</td></tr>
+<tr class="best"><td>120</td><td></td><td>24</td><td>719 MB</td><td>816 s</td><td>345,600,000 (exact)</td></tr>
+</table></div>
+<p>A 2-hour job finishes on the 8 GB machine in 13.6 minutes, with the track exactly the picture's
+length. <code>deep-filter</code> adds its chunk's ~480 MB while it runs. The worker's own peak
+(measured on the worker process, without its children) stops growing past 30 minutes. It comes from
+one chunk's buffers held at once: the samples read for the chunk, its WAV, and the helper's output
+parsed back, each ~70–140 MB at 360 s of stereo, in a debug build. It is bounded by the chunk size,
+not by the track's length.</p>
+
+<h2>6. What was built</h2>
+<ul>
+<li><code>worker/src/chunked_helper.rs</code> is generic, for any helper program run over a long track
+(task #155's UVR model can use it). It provides <code>ChunkGeometry</code> (the ranges and the fade),
+WAV read and write (16-bit and float, the extensible header, a truncated data chunk refused) and a
+streaming <code>Stitcher</code> that keeps only the previous chunk's tail. <code>run_chunked</code>
+seeks each chunk from a raw float file, runs the helper, checks its rate, channels and length, stitches
+the result and deletes both files before the next chunk.</li>
+<li><code>AudioPlan::deep_filter_chunks</code> decides. It chunks only past <code>L + 2W</code> (360 s)
+and only when the length is known. Then the track before DeepFilterNet is raw <code>f32le</code>
+(<code>restore.f32</code>) and the one after is <code>dfn.f32</code>, so no WAV/RF64 limit applies and
+no file holds the whole track at once. Every other plan's arguments are byte for byte as before
+(asserted). <code>--audio-plan</code> prints the chunk geometry.</li>
+<li>The job log says how many pieces were used. Progress advances per chunk, and cancel is checked
+before each chunk and during it.</li>
+<li><code>VAPOURBOX_DFN_CHUNK_SECS</code> overrides the core for tests (the warm-up stays 30 s).</li>
+</ul>
+<p>Tests: unit tests of the geometry (every sample covered once, fade weights summing to 1, at 32,
+44.1 and 48 kHz), the stitcher (identical chunks reproduce the track exactly) and the driver (a fake
+16-bit helper that drops its tail; misaligned output and cancel refused). In the plan:
+<code>integration_audio_plan_test.dart</code> covers a 64 s track with 2 s chunks. Heavy: a 100 s
+programme in 20 s chunks against one run measured 41.0 dB SDR and 186 steps max, against bounds of
+35 dB and 1600 steps (macOS arm64).</p>
+
+<h2>7. Limits</h2>
+<ul>
+<li>One machine (M1, 8 GB, macOS). The memory per minute comes from deep-filter's own copies, so it
+should hold elsewhere; speed will not.</li>
+<li>The 60 and 120 minute one-run figures are extrapolated from a line fitted to 1–30 minutes.</li>
+<li>The programmes are synthetic: one 14 s speech excerpt repeated over a generated bed and hiss. A
+real tape's noise changes more, which helps the warm-up if anything, but it was not measured.</li>
+<li>deep-filter's 16-bit output saturates at ±1 and rounds the quietest passages. That is upstream's
+behaviour in one run as in chunks, and is filed as a follow-up.</li>
+</ul>
+
+<h2>8. Reproduce</h2>
+<pre>DEEP_FILTER=/path/to/deep-filter WORK=/scratch/dir [WORKER=/path/to/vapourbox-worker] ./scripts/run.sh</pre>
+<p>Needs Python 3 with NumPy and Matplotlib, and the deps bundle's ffmpeg (<code>FFMPEG</code>). About
+3 hours on an 8-core M1, most of it in <code>chunk_parity.py</code>. Each script writes one file in
+<code>data/</code>, and <code>plots.py</code> draws <code>img/</code> from them.</p>
+</main>
+</body>
+</html>

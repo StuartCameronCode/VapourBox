@@ -1,0 +1,5 @@
+{'wall_s': 5.55, 'user_s': 5.17, 'sys_s': 0.08, 'peak_rss_mb': 149.0, 'stopped': False, 'minutes': 1.0, 'input_mb': 23.0, 'pageouts': {'Pageouts': 0, 'Swapouts': 0}, 'x_realtime': 10.8}
+{'wall_s': 30.74, 'user_s': 27.66, 'sys_s': 0.64, 'peak_rss_mb': 425.5, 'stopped': False, 'minutes': 5.0, 'input_mb': 115.2, 'pageouts': {'Pageouts': 92, 'Swapouts': 124760}, 'x_realtime': 9.8}
+{'wall_s': 56.98, 'user_s': 53.5, 'sys_s': 0.93, 'peak_rss_mb': 771.0, 'stopped': False, 'minutes': 10.0, 'input_mb': 230.4, 'pageouts': {'Pageouts': 383, 'Swapouts': 4565}, 'x_realtime': 10.5}
+{'wall_s': 186.76, 'user_s': 141.69, 'sys_s': 3.59, 'peak_rss_mb': 1316.9, 'stopped': False, 'minutes': 20.0, 'input_mb': 460.8, 'pageouts': {'Pageouts': 2086, 'Swapouts': 73708}, 'x_realtime': 6.4}
+{'wall_s': 247.08, 'user_s': 196.9, 'sys_s': 5.62, 'peak_rss_mb': 649.8, 'stopped': False, 'minutes': 30.0, 'input_mb': 691.2, 'pageouts': {'Pageouts': 3639, 'Swapouts': 195380}, 'x_realtime': 7.3}

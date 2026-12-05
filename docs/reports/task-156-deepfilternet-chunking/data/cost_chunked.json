@@ -1,0 +1,54 @@
+{
+ "machine": {
+  "cpu": "Apple M1",
+  "memory_gb": 8.0,
+  "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "cores": 8
+ },
+ "deep_filter": "0.5.6",
+ "core_s": 300,
+ "warmup_ms": 30000,
+ "fade_ms": 50,
+ "format": "48 kHz stereo, 32-bit float in",
+ "runs": [
+  {
+   "minutes": 10.0,
+   "chunks": 2,
+   "wall_s": 53.2,
+   "cpu_s": 52.6,
+   "x_realtime": 11.3,
+   "chunk_peak_footprint_mb_max": 443.1,
+   "chunk_peak_footprint_mb_median": 442.8,
+   "pageouts": {
+    "Pageouts": 136,
+    "Swapouts": 0
+   }
+  },
+  {
+   "minutes": 30.0,
+   "chunks": 6,
+   "wall_s": 173.7,
+   "cpu_s": 168.4,
+   "x_realtime": 10.4,
+   "chunk_peak_footprint_mb_max": 477.7,
+   "chunk_peak_footprint_mb_median": 477.54999999999995,
+   "pageouts": {
+    "Pageouts": 367,
+    "Swapouts": 20216
+   }
+  },
+  {
+   "minutes": 120.0,
+   "chunks": 24,
+   "wall_s": 723.5,
+   "cpu_s": 701.4,
+   "x_realtime": 10.0,
+   "chunk_peak_footprint_mb_max": 477.9,
+   "chunk_peak_footprint_mb_median": 477.7,
+   "pageouts": {
+    "Pageouts": 2658,
+    "Swapouts": 58300
+   }
+  }
+ ]
+}
