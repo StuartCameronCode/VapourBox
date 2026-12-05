@@ -522,7 +522,7 @@ pub struct DeepFilterChunks {
 /// runs are given.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UvrDenoisePlan {
-    /// How far the sound may be turned down (dB; 100 is no limit), and the
+    /// How far the sound may be turned down (dB, 3–100; 100 is no limit), and the
     /// dry/wet mix that sets it.
     pub attenuation_db: u32,
     pub mix: f64,
@@ -805,7 +805,7 @@ impl AudioPlan {
         let pan = pan_filter(fix).is_some() && source.channels == 2;
         let (channels, channel_layout) = restored_layout(pan, source);
         let uvr_denoise = p.uvr_denoise.then(|| {
-            let attenuation_db = if p.uvr_denoise_attenuation >= 100 { 100 } else { p.uvr_denoise_attenuation.clamp(3, 40) };
+            let attenuation_db = p.uvr_denoise_attenuation.clamp(3, 100);
             notes.push(if attenuation_db >= 100 {
                 "Soundtrack noise removal (UVR-DeNoise-Lite): no limit on how far noise is turned down.".to_string()
             } else {

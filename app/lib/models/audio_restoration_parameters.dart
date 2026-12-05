@@ -7,6 +7,21 @@ part 'audio_restoration_parameters.g.dart';
 /// The add-on speech enhancement runs (`assets/addons/deepfilternet.json`).
 const deepFilterNetAddonId = 'deepfilternet';
 
+/// The add-on soundtrack noise removal runs (`assets/addons/audio-uvr-denoise.json`);
+/// it requires the AI runtime, which the prompt installs first.
+const uvrDenoiseAddonId = 'audio-uvr-denoise';
+
+/// Whether an edit to [filterId]'s values switches soundtrack noise removal
+/// on — the moment the UVR-DeNoise-Lite add-on is offered.
+bool uvrDenoiseChosen(
+  String filterId,
+  Map<String, dynamic> oldValues,
+  Map<String, dynamic> newValues,
+) =>
+    filterId == 'audio_restoration' &&
+    newValues['uvrDenoise'] == true &&
+    oldValues['uvrDenoise'] != true;
+
 /// Whether an edit to [filterId]'s values switches speech enhancement on —
 /// the moment the DeepFilterNet add-on is offered.
 bool deepFilterChosen(
@@ -157,6 +172,13 @@ class AudioRestorationParameters {
   /// DeepFilterNet's attenuation limit in dB (100 = no limit).
   final int deepFilterAttenuation;
 
+  /// Soundtrack noise removal with UVR-DeNoise-Lite (an add-on).
+  final bool uvrDenoise;
+
+  /// How far UVR-DeNoise-Lite may turn the sound down, in dB (100 = no
+  /// limit). Default chosen by measurement (docs/reports/issue-164-uvr-denoise-addon).
+  final int uvrDenoiseAttenuation;
+
   final bool loudnessNormalize;
 
   /// Integrated loudness target, LUFS.
@@ -188,6 +210,8 @@ class AudioRestorationParameters {
     this.denoiseStrength = 12.0,
     this.deepFilter = false,
     this.deepFilterAttenuation = 100,
+    this.uvrDenoise = false,
+    this.uvrDenoiseAttenuation = 12,
     this.loudnessNormalize = false,
     this.loudnessTarget = -16.0,
     this.limiter = false,
@@ -215,6 +239,8 @@ class AudioRestorationParameters {
     double? denoiseStrength,
     bool? deepFilter,
     int? deepFilterAttenuation,
+    bool? uvrDenoise,
+    int? uvrDenoiseAttenuation,
     bool? loudnessNormalize,
     double? loudnessTarget,
     bool? limiter,
@@ -242,6 +268,9 @@ class AudioRestorationParameters {
       deepFilter: deepFilter ?? this.deepFilter,
       deepFilterAttenuation:
           deepFilterAttenuation ?? this.deepFilterAttenuation,
+      uvrDenoise: uvrDenoise ?? this.uvrDenoise,
+      uvrDenoiseAttenuation:
+          uvrDenoiseAttenuation ?? this.uvrDenoiseAttenuation,
       loudnessNormalize: loudnessNormalize ?? this.loudnessNormalize,
       loudnessTarget: loudnessTarget ?? this.loudnessTarget,
       limiter: limiter ?? this.limiter,
@@ -263,6 +292,7 @@ class AudioRestorationParameters {
           rumbleFilter ||
           denoise ||
           deepFilter ||
+          uvrDenoise ||
           loudnessNormalize ||
           limiter);
 
@@ -278,6 +308,7 @@ class AudioRestorationParameters {
         if (startWithPicture) 'Start with picture',
         if (offsetMs != 0) 'Sync ${offsetMs > 0 ? '+' : ''}$offsetMs ms',
         if (driftCorrection) 'Drift',
+        if (uvrDenoise) 'UVR-DeNoise',
         if (deepFilter) 'DeepFilterNet',
         if (loudnessNormalize) 'Loudness',
         if (limiter) 'Limiter',

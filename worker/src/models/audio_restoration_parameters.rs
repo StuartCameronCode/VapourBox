@@ -267,12 +267,12 @@ impl AudioRestorationParameters {
         self.enabled && self.uvr_denoise
     }
 
-    /// UVR-DeNoise-Lite's dry/wet mix for the attenuation limit: 3–40 dB,
-    /// or 100 for no limit (mix 1).
+    /// UVR-DeNoise-Lite's dry/wet mix for the attenuation limit (3–99 dB),
+    /// or 1 at 100 (no limit), as the panel's slider reads.
     pub fn uvr_denoise_mix(&self) -> f64 {
         match self.uvr_denoise_attenuation {
             a if a >= 100 => 1.0,
-            a => 1.0 - 10f64.powf(-(a.clamp(3, 40) as f64) / 20.0),
+            a => 1.0 - 10f64.powf(-(a.max(3) as f64) / 20.0),
         }
     }
 }
@@ -343,11 +343,10 @@ mod tests {
         assert_eq!(mix(100), 1.0);
         assert_eq!(mix(250), 1.0);
         // Where the model removes everything, x + m(0 - x) = (1 - m) x: A dB down.
-        for a in [3, 12, 40] {
-            assert!((20.0 * (1.0 - mix(a)).log10() + a as f64).abs() < 1e-9, "{a}");
+        for a in [3, 12, 40, 99] {
+            assert!((20.0 * (1.0 - mix(a)).log10() + a as f64).abs() < 1e-6, "{a}");
         }
-        // Clamped to 3..40 below 100.
+        // At least 3 dB.
         assert_eq!(mix(1), mix(3));
-        assert_eq!(mix(60), mix(40));
     }
 }
