@@ -596,6 +596,181 @@ void main() {
     final lag = AudioFixtures.lag(_envelope(source), _envelope(Float32List.fromList(mono)), 60);
     expect(lag.abs(), lessThanOrEqualTo(1), reason: 'chunked DeepFilterNet moved the sound by $lag ms');
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  group('UVR-DeNoise-Lite (task #155)', () {
+    // Real programme from small_clip.mp4, as task #147's and #153's probes
+    // used it (docs/reports/issue-164-uvr-rnnoise-addons): speech at 5 s,
+    // music at 40 s, 8 s each, raised to about -23 dBFS RMS, with pink hiss
+    // about 20 dB below (-43 dBFS). The network was trained on real sound:
+    // on synthetic tones over white hiss it removed about 1 dB, so the
+    // fixtures must not be tones. 8 s is one piece; the step's report
+    // measures pieces, cross-fades and the global scale on long input.
+    final clip = p.join(WorkerHarness.repoRoot, 'Tests', 'TestResources', 'small_clip.mp4');
+    String programme(int from, double gainDb) => '[1:a:0]atrim=$from:${from + 8},asetpts=PTS-STARTPTS,'
+        'aresample=$_rate,pan=mono|c0=c0,volume=${gainDb}dB';
+    final speech = programme(5, 14), music = programme(40, 3.5);
+    String clean(String prog, {String pan = 'pan=stereo|c0=c0|c1=c0'}) => '$prog,$pan[a]';
+    String withHiss(String prog, {String pan = 'pan=stereo|c0=c0|c1=c0'}) =>
+        '$prog[v];anoisesrc=c=pink:a=0.036:r=$_rate:d=8:seed=5[n];'
+        '[v][n]amix=inputs=2:normalize=0,$pan[a]';
+    // #153's "room": low-passed pink (fans, air conditioning, traffic) with a
+    // little broadband hiss, its level swinging +-5 dB over 5 s, -40 dBFS
+    // on average.
+    String withRoom(String prog) =>
+        '$prog[v];anoisesrc=c=pink:a=0.048:r=$_rate:d=8:seed=6,lowpass=f=1500:p=1[l];'
+        'anoisesrc=c=pink:a=0.012:r=$_rate:d=8:seed=7[h];'
+        "[l][h]amix=inputs=2:normalize=0,volume='pow(10\\,(5*sin(2*PI*t/5))/20)':eval=frame[n];"
+        '[v][n]amix=inputs=2:normalize=0,pan=stereo|c0=c0|c1=c0[a]';
+
+    /// The 20 ms frames the clean reference marks quiet (its quietest
+    /// fifth): where the noise is nearly all there is.
+    List<int> quietFrames(Float32List ref) {
+      const win = _rate ~/ 50;
+      final levels = [
+        for (var f = 0; f + win <= ref.length; f += win) AudioFixtures.rmsDb(ref, from: f, to: f + win),
+      ];
+      final sorted = [...levels]..sort();
+      final limit = sorted[(sorted.length - 1) ~/ 5];
+      return [
+        for (var i = 0; i < levels.length; i++)
+          if (levels[i] <= limit) i * win
+      ];
+    }
+
+    /// Power (dB) of [x] over [frames].
+    double level(Float32List x, List<int> frames) {
+      const win = _rate ~/ 50;
+      var sum = 0.0;
+      for (final f in frames) {
+        for (var i = f; i < f + win && i < x.length; i++) {
+          sum += x[i] * x[i];
+        }
+      }
+      return 10 * math.log(sum / (frames.length * win) + 1e-20) / math.ln10;
+    }
+
+    /// Scale-invariant SDR (dB) of [est] against [ref], away from the ends.
+    double siSdr(Float32List ref, Float32List est) {
+      final from = _rate ~/ 2, to = math.min(ref.length, est.length) - _rate ~/ 2;
+      var dot = 0.0, rr = 0.0;
+      for (var i = from; i < to; i++) {
+        dot += ref[i] * est[i];
+        rr += ref[i] * ref[i];
+      }
+      final a = dot / rr;
+      var s = 0.0, e = 0.0;
+      for (var i = from; i < to; i++) {
+        final t = a * ref[i];
+        s += t * t;
+        e += (est[i] - t) * (est[i] - t);
+      }
+      return 10 * math.log(s / e) / math.ln10;
+    }
+
+    Map<String, dynamic> uvr(int atten) => {'uvrDenoise': true, 'uvrDenoiseAttenuation': atten};
+    Future<String> speechClean() =>
+        AudioFixtures.source('uvr_speech_clean', seconds: 8, inputs: [clip], filterComplex: clean(speech));
+    Future<String> speechHiss() =>
+        AudioFixtures.source('uvr_speech_hiss', seconds: 8, inputs: [clip], filterComplex: withHiss(speech));
+
+    test('removes hiss and room noise in the pauses, by no more than its limit, and keeps the timing', () async {
+      await WorkerHarness.ensureAddon('audio-uvr-denoise');
+      final ref = (await AudioFixtures.decode(await speechClean(), mono: true)).first;
+      final quiet = quietFrames(ref);
+      final room =
+          await AudioFixtures.source('uvr_speech_room', seconds: 8, inputs: [clip], filterComplex: withRoom(speech));
+      for (final (noise, src) in [('hiss', await speechHiss()), ('room', room)]) {
+        final before = (await AudioFixtures.decode(src, mono: true)).first;
+        final drops = <int, double>{};
+        for (final atten in [100, 12]) {
+          final out = await _encode(AudioFixtures.job(src, uvr(atten), label: 'uvr_${noise}_$atten'),
+              timeout: const Duration(minutes: 8));
+          final after = (await AudioFixtures.decode(out, mono: true)).first;
+          expect(after.length, before.length, reason: 'the track keeps the picture\'s length');
+          drops[atten] = level(before, quiet) - level(after, quiet);
+          // The sound is where it was: no delay through the step.
+          final lag = AudioFixtures.lag(_envelope(before), _envelope(after), 60);
+          expect(lag.abs(), lessThanOrEqualTo(1), reason: '$noise, A=$atten moved the sound by $lag ms');
+        }
+        print('UVR-DeNoise-Lite, $noise: pauses down ${drops[100]!.toStringAsFixed(1)} dB at 100, '
+            '${drops[12]!.toStringAsFixed(1)} dB at 12');
+        expect(drops[100], greaterThan(15), reason: '$noise: noise down by only ${drops[100]!.toStringAsFixed(1)} dB');
+        // The limit holds (the mix makes it at most 12 dB) and still does work.
+        expect(drops[12], inInclusiveRange(8, 12.5),
+            reason: '$noise: at 12 dB the pauses fell ${drops[12]!.toStringAsFixed(1)} dB');
+      }
+    }, timeout: const Timeout(Duration(minutes: 25)));
+
+    test('keeps music: no worse against the clean music than the noisy input', () async {
+      await WorkerHarness.ensureAddon('audio-uvr-denoise');
+      final cleanSrc =
+          await AudioFixtures.source('uvr_music_clean', seconds: 8, inputs: [clip], filterComplex: clean(music));
+      final noisy =
+          await AudioFixtures.source('uvr_music_hiss', seconds: 8, inputs: [clip], filterComplex: withHiss(music));
+      final out =
+          await _encode(AudioFixtures.job(noisy, uvr(100), label: 'uvr_music'), timeout: const Duration(minutes: 8));
+      final ref = (await AudioFixtures.decode(cleanSrc, mono: true)).first;
+      final input = siSdr(ref, (await AudioFixtures.decode(noisy, mono: true)).first);
+      final output = siSdr(ref, (await AudioFixtures.decode(out, mono: true)).first);
+      print('UVR-DeNoise-Lite on music: SI-SDR ${input.toStringAsFixed(1)} -> ${output.toStringAsFixed(1)} dB');
+      expect(output - input, greaterThanOrEqualTo(-3),
+          reason: 'SI-SDR against the clean music: input ${input.toStringAsFixed(1)} dB, '
+              'output ${output.toStringAsFixed(1)} dB');
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('two renders are identical, sample for sample', () async {
+      await WorkerHarness.ensureAddon('audio-uvr-denoise');
+      final src = await speechHiss();
+      final runs = [
+        for (final label in ['uvr_det_a', 'uvr_det_b'])
+          (await AudioFixtures.decode(
+                  await _encode(AudioFixtures.job(src, uvr(12), label: label), timeout: const Duration(minutes: 8))))
+              .first,
+      ];
+      expect(runs[1], orderedEquals(runs[0]));
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('mono and 5.1 keep their layout, and a lead silence runs', () async {
+      await WorkerHarness.ensureAddon('audio-uvr-denoise');
+      Future<Map<String, dynamic>> stream(String path) async => ((await WorkerHarness.ffprobeJson([
+            '-v',
+            'error',
+            '-of',
+            'json',
+            '-select_streams',
+            'a:0',
+            '-show_entries',
+            'stream=channels,channel_layout',
+            path
+          ]))['streams'] as List)
+              .first as Map<String, dynamic>;
+      final quiet = quietFrames((await AudioFixtures.decode(await speechClean(), mono: true)).first);
+      const surroundPan = 'pan=5.1(side)|FL=c0|FR=c0|FC=c0|LFE=0*c0|SL=c0|SR=c0';
+      final mono = await AudioFixtures.source('uvr_mono_hiss',
+          seconds: 8, inputs: [clip], filterComplex: withHiss(speech, pan: 'pan=mono|c0=c0'));
+      final surround = await AudioFixtures.source('uvr_51_hiss',
+          seconds: 8, inputs: [clip], filterComplex: withHiss(speech, pan: surroundPan));
+      for (final (name, src) in [('mono', mono), ('5.1', surround)]) {
+        final out = await _encode(AudioFixtures.job(src, uvr(100), label: 'uvr_layout_$name'),
+            timeout: const Duration(minutes: 8));
+        final a = await stream(src), b = await stream(out);
+        expect(b['channels'], a['channels'], reason: name);
+        expect(b['channel_layout'], a['channel_layout'], reason: name);
+        final before = (await AudioFixtures.decode(src, mono: true)).first;
+        final after = (await AudioFixtures.decode(out, mono: true)).first;
+        final drop = level(before, quiet) - level(after, quiet);
+        expect(drop, greaterThan(10), reason: '$name: the hiss fell only ${drop.toStringAsFixed(1)} dB');
+      }
+      // A positive offset from the start: a second of silence ahead of the
+      // sound, which the step's global scale must not divide by zero.
+      final out = await _encode(
+          AudioFixtures.job(await speechHiss(), {...uvr(12), 'offsetMs': 1000}, label: 'uvr_lead'),
+          timeout: const Duration(minutes: 8));
+      final after = (await AudioFixtures.decode(out, mono: true)).first;
+      expect(AudioFixtures.rmsDb(after, to: _rate * 9 ~/ 10), lessThan(-90), reason: 'the lead is silent');
+      expect(after.length, 8 * _rate);
+    }, timeout: const Timeout(Duration(minutes: 25)));
+  });
 }
 
 /// Chunked vs one-run DeepFilterNet: the largest difference allowed, in

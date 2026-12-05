@@ -27,18 +27,21 @@ class AudioFixtures {
 
   /// A source with a small picture (25 fps) and the audio [filterComplex]
   /// labels `[a]` (or several `[a0]`, `[a1]`… when [audioStreams] > 1).
-  /// Made once per name.
+  /// [inputs] are files read as inputs 1, 2, … (`[1:a]` in the graph), so a
+  /// path never has to be escaped into a filtergraph. Made once per name.
   static Future<String> source(
     String name, {
     required String filterComplex,
     double seconds = 6,
     int audioStreams = 1,
     String audioCodec = 'flac',
+    List<String> inputs = const [],
   }) async {
     final out = p.join(dir.path, '$name.mkv');
     if (File(out).existsSync()) return out;
     await ffmpeg([
       '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=25:d=$seconds',
+      for (final input in inputs) ...['-i', input],
       '-filter_complex', filterComplex,
       '-map', '0:v',
       if (audioStreams == 1) ...['-map', '[a]'] else

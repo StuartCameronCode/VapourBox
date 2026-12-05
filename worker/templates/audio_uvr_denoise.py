@@ -42,7 +42,8 @@ measures this streaming version against it (142.9 dB as one piece, 38.7 dB
 chunked against the whole file).
 
 Streaming, in bounded memory:
-  - the input is read with np.memmap, in pieces of `--piece` seconds with
+  - the input is read in pieces of `--piece` seconds (each mapped only
+    while it is read, so memory does not grow with the length) with
     linear cross-fades of `--overlap` seconds, each piece fed TAIL more
     samples than it keeps (UVR's output ends up to ~950 samples short);
   - the network's input is divided by the largest STFT magnitude of the
@@ -227,9 +228,51 @@ class Progress:
         print("UVR_PROGRESS %d %d" % (self.done, self.total), flush=True)
 
 
+class Frames:
+    """A raw f32le file of (frames, channels), sliced like an array but
+    mapped one slice at a time: a whole-file np.memmap stays resident as it
+    is read and written, 0.6 GB per file for an hour of stereo."""
+
+    def __init__(self, path, frames, channels, mode):
+        self.path, self.mode = path, mode
+        self.shape = (frames, channels)
+
+    def _rows(self, key):
+        rows, cols = key
+        start, stop, step = rows.indices(self.shape[0])
+        if step != 1:
+            raise ValueError("Frames takes contiguous rows only")
+        return start, max(start, stop), cols
+
+    def _map(self, start, stop):
+        return np.memmap(self.path, dtype="<f4", mode=self.mode, offset=start * 4 * self.shape[1],
+                         shape=(stop - start, self.shape[1]))
+
+    def __getitem__(self, key):
+        start, stop, cols = self._rows(key)
+        if stop == start:
+            return np.zeros((0, self.shape[1]), np.float32)[:, cols]
+        m = self._map(start, stop)
+        try:
+            return np.array(m[:, cols])
+        finally:
+            del m
+
+    def __setitem__(self, key, value):
+        start, stop, cols = self._rows(key)
+        if stop == start:
+            return
+        m = self._map(start, stop)
+        try:
+            m[:, cols] = value
+            m.flush()
+        finally:
+            del m
+
+
 def process(x, out, net, mix, piece_frames, overlap_frames, progress=None):
-    """x: (frames, channels) float32 (a memmap is fine); out: a writable
-    array of the same shape. Each pair is streamed through the model in
+    """x: (frames, channels) float32, an array or Frames; out: a writable
+    one of the same shape. Each pair is streamed through the model in
     pieces; out gets x + mix (y - x)."""
     n, channels = x.shape
     spans = pieces(n, piece_frames, overlap_frames)
@@ -290,13 +333,11 @@ def main(argv=None):
         f.truncate(size)
     if n == 0:
         return
-    x = np.memmap(a.inp, dtype="<f4", mode="r", shape=(n, a.channels))
-    out = np.memmap(a.out, dtype="<f4", mode="r+", shape=(n, a.channels))
+    x = Frames(a.inp, n, a.channels, "r")
+    out = Frames(a.out, n, a.channels, "r+")
     mix = min(1.0, max(0.0, a.mix))
     progress = Progress(2 * n * len(channel_pairs(a.channels)))
     process(x, out, net, mix, int(round(a.piece * RATE)), int(round(a.overlap * RATE)), progress)
-    out.flush()
-    del out
 
 
 if __name__ == "__main__":
