@@ -168,6 +168,7 @@ VapourBox/
 | `worker/src/crop_detect.rs` | `--detect-crop`: black borders, blanking, letterbox bars and the head-switching band, for Crop & Resize's Detect (see "Crop Detection"); also the detectors' shared sampling and decode (`decode_samples`) |
 | `worker/src/noise_halo.rs` | `--detect-noise-halo`: a source's noise sigma and halo score, for the pass list's suggestions (see "Noise and Halo Scores") |
 | `worker/src/stereo_align.rs` | Stereo alignment: the coherence-weighted GCC lag per block (`Gcc`, cathar's GCC-PHAT ported), the verdict (`skew_decision`) and the streamed windowed-sinc delay (`FractionalDelay`, `align_blocks`) (see "Audio Restoration") |
+| `worker/src/chunked_helper.rs` | Running a helper program over a long track in overlapping chunks: `ChunkGeometry`, WAV read/write, the streaming `Stitcher`, `run_chunked` (DeepFilterNet, task #156; see "Audio Restoration") |
 | `worker/src/hum_tracking.rs` | Tracking hum removal: cathar's adaptive de-hum, decided over the whole track (`HumAnalyser`) and cancelled in blocks (`cancel_blocks`) (see "Audio Restoration") |
 | `worker/src/audio_restoration.rs` | Audio restoration: probes, the one `AudioPlan` (every `-af` filter, in order), the render before the encode, and the encoder's audio map/codec args, including the NUT sound copy, the AVI copy cut (`SoundCut`, trimmed or a primed head: `sound_cut_applies`) and the encoder priming for Convert into AVI (`EncoderPriming`) (see "Audio Restoration", "Source Frame Size") |
 | `Tests/TestResources/output_capabilities.json` | What each container holds and how it times it: video codec verdicts, Convert and copied audio codecs, the container traits; compiled into the worker (`worker/src/models/output_capabilities.rs`) and generated into the app (`app/lib/models/output_capabilities_table.dart`) (see "Output capabilities: one table") |
@@ -3242,6 +3243,25 @@ Rules, from docs/reports/2026-11-audio-restoration:
   `AudioRestorer::plan` (`DEEP_FILTER_FEATURE`), **not** in
   `required_addons()`: that list gates the script generator, and a preview
   must never be refused for an audio add-on.
+- **DeepFilterNet runs in chunks on a track longer than one (task #156)**:
+  `deep-filter` holds its whole input (~69 MB a minute of 48 kHz stereo,
+  ~8 GB for two hours) and reads WAV through hound (no RF64, nothing past
+  4 GB). `DeepFilterChunks` (`AudioPlan::deep_filter_chunks`) plans
+  `DFN_CHUNK_SECS` (300 s) cores with `DFN_WARMUP_MS` (30 s) read either side
+  and a `DFN_FADE_MS` (50 ms) linear cross-fade at each seam;
+  `chunked_helper::run_chunked` runs **one process per chunk** (its model
+  state carries from file to file inside one run) and stitches as it goes.
+  The track before and after is raw `f32le` (`restore.f32`, `dfn.f32`). A
+  track that fits one chunk, or of unknown length, runs exactly as before.
+  **Its output is never sample-identical to one run**: DeepFilterNet's
+  recurrent state takes tens of seconds to forget where it started, so any
+  start point (a trim too) gives a different trajectory; the warm-up brings
+  a chunk to 43–66 dB SDR against the one-run output, with the same result
+  against the clean programme. Don't shorten the warm-up to save time
+  without the report's probe re-run. `deep-filter` writes **16-bit PCM at
+  its input's rate** (not 48 kHz); the finish run's `aresample` follows.
+  `VAPOURBOX_DFN_CHUNK_SECS` overrides the core for tests
+  (docs/reports/task-156-deepfilternet-chunking).
 - **No built-in preset turns it on** (audited when it shipped): every step
   depends on the recording, and switching the pass on re-encodes audio that
   the presets otherwise copy. A source preset may later enable only the

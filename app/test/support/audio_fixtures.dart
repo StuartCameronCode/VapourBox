@@ -89,12 +89,13 @@ class AudioFixtures {
   }
 
   /// `vapourbox-worker --audio-plan` for [jobJson]: the decoded JSON.
-  static Future<Map<String, dynamic>> plan(Map<String, dynamic> jobJson) async {
+  static Future<Map<String, dynamic>> plan(Map<String, dynamic> jobJson,
+      {Map<String, String> extraEnv = const {}}) async {
     final cfg = File(p.join(Directory.systemTemp.path, 'vb_plan_${jobJson['id']}.json'))
       ..writeAsStringSync(jsonEncode(jobJson));
     try {
       final r = await Process.run(WorkerHarness.workerPath, ['--audio-plan', '--config', cfg.path],
-          environment: WorkerHarness.workerEnv, stdoutEncoding: utf8, stderrEncoding: utf8);
+          environment: {...WorkerHarness.workerEnv, ...extraEnv}, stdoutEncoding: utf8, stderrEncoding: utf8);
       final line = (r.stdout as String).trim().split('\n').last;
       return jsonDecode(line) as Map<String, dynamic>;
     } finally {

@@ -7518,3 +7518,35 @@ is now `aresample=first_pts=0:min_hard_comp=0.01`
 - Convert into AVI / PCM-in-MOV losing gaps is the encoder's, task #160.
 
 Report: [docs/reports/task-154-render-packet-gaps](reports/task-154-render-packet-gaps/index.html).
+
+### DeepFilterNet in chunks: its memory grows with the track (task #156, 2026-12-05)
+
+Task #153 saw `deep-filter` 0.5.6 use ~69 MB a minute. The cause is in its
+source: it reads the whole WAV (through `hound`) into memory and fills an
+output array of the same size before writing. Measured: 62 MB + 69.2 MB a
+minute of 48 kHz stereo, 1–30 minutes, ~10.5× real time on one core of an
+M1. That extrapolates to ~4.2 GB at an hour and ~8.4 GB at two. `hound`
+also refuses RF64 and anything past 4 GB.
+
+- **The worker runs it in chunks** past 360 s: 300 s cores, 30 s read either
+  side, a 50 ms linear cross-fade at each seam (`chunked_helper.rs`,
+  `AudioPlan::deep_filter_chunks`). Each chunk's peak is under 480 MB for stereo
+  at any length, for 1.1–1.2× the work. The tracks around it are raw `f32le`.
+  A 2-hour job ran end to end on an 8 GB M1 in 13.6 minutes.
+- **One process per chunk.** Inside one run, the model state (GRU, running
+  normalisations) carries from file to file.
+- **Never sample-identical to one run.** A run started part-way differs by
+  thousands of 16-bit steps at first and still by tens to hundreds after
+  30–60 s (more after a loudness step). Only a chunk starting at 0 is
+  exact. Against the one-run output, 300 s / 30 s gave 43.5–66 dB SDR, and
+  at most 18 steps within 1 s of a seam. Against the clean programme the
+  two score the same (±0.01 dB). A 60 s core with a 0.5–2 s warm-up gave
+  25–33 dB. A trim moves the start the same way.
+- **`-a` survives chunking**: it is a per-frame mix inside the model.
+- **Its output is 16-bit PCM at its input's rate**, not 48 kHz float, and
+  `-D` leaves each output 30 ms short.
+
+Five synthetic 10-minute programmes, one 8 GB M1; 60/120-minute one-run figures
+extrapolated, not run.
+
+Report: [docs/reports/task-156-deepfilternet-chunking](reports/task-156-deepfilternet-chunking/index.html).

@@ -314,7 +314,41 @@ void main() {
       return;
     }
     expect(plan['deepFilter'], ['-D', '-a', '24', '-o', 'dfn', 'restore.wav']);
+    expect(plan['deepFilterChunks'], isNull, reason: 'a 6 s track fits in one chunk');
     expect(plan['outRate'], 48000);
     expect(af(plan['finish'] as List), 'aresample=48000,apad=whole_len=288000,atrim=end_sample=288000');
+  });
+
+  test('a track longer than one chunk runs DeepFilterNet in pieces (task #156)', () async {
+    // 64 s at 44.1 kHz with 2 s chunks (the worker's test knob): longer than
+    // 2 s + 2 × 30 s of warm-up.
+    final long = await AudioFixtures.source('plan_long_44k1',
+        seconds: 64, filterComplex: 'sine=f=440:r=44100:d=64,pan=stereo|c0=c0|c1=c0[a]');
+    final job = AudioFixtures.job(long, {'deepFilter': true, 'deepFilterAttenuation': 24});
+    final plan = await AudioFixtures.plan(job, extraEnv: {'VAPOURBOX_DFN_CHUNK_SECS': '2'});
+    if (plan['error'] != null) {
+      expect(plan['error'], contains('DeepFilterNet'), reason: 'only the add-on may be missing');
+      return;
+    }
+    expect(plan['deepFilterChunks'], {
+      'count': 32,
+      'coreSamples': 2 * 44100,
+      'warmupSamples': 30 * 44100,
+      'halfFadeSamples': 1102,
+      'totalSamples': 64 * 44100,
+      'rate': 44100,
+      'channels': 2,
+      'channelLayout': 'stereo',
+    });
+    // The default 300 s chunks leave a 64 s track whole.
+    expect((await AudioFixtures.plan(job))['deepFilterChunks'], isNull);
+    // The track around it is raw float at the source's rate, not WAV.
+    final restore = (plan['restore'] as List).cast<String>();
+    expect(restore.join(' '), endsWith('-f f32le restore.f32'));
+    expect(plan['deepFilter'], ['-D', '-a', '24', '-o', 'dfn', 'chunk0000.wav']);
+    final finish = (plan['finish'] as List).cast<String>();
+    expect(finish.join(' '), contains('-f f32le -ar 44100 -ch_layout stereo -i dfn.f32'));
+    expect(af(finish), 'aresample=48000,apad=whole_len=3072000,atrim=end_sample=3072000');
+    expect(plan['notes'], contains(contains('32 pieces of 2 s')));
   });
 }

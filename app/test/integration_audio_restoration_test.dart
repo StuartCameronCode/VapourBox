@@ -27,8 +27,10 @@ const _rate = 48000;
 const _clickExpr = "aevalsrc='0.8*sin(2*PI*3000*t)*(lt(mod(t\\,0.7)\\,0.003)+lt(mod(t+0.23\\,1.1)\\,0.003))'";
 
 /// Encode [job] and return the output path, failing with the worker's log.
-Future<String> _encode(Map<String, dynamic> job, {Duration timeout = const Duration(minutes: 5)}) async {
-  final result = await WorkerHarness.runJob(job, label: job['outputPath'] as String, timeout: timeout);
+Future<String> _encode(Map<String, dynamic> job,
+    {Duration timeout = const Duration(minutes: 5), Map<String, String> extraEnv = const {}}) async {
+  final result =
+      await WorkerHarness.runJob(job, label: job['outputPath'] as String, timeout: timeout, extraEnv: extraEnv);
   expect(result.success, isTrue,
       reason: '${result.error}\n${result.logs.where((l) => !l.contains('"debug"')).join('\n')}');
   return result.outputPath!;
@@ -553,4 +555,54 @@ void main() {
     final lag = AudioFixtures.lag(_envelope(before), _envelope(after), 60);
     expect(lag.abs(), lessThanOrEqualTo(1), reason: 'DeepFilterNet moved the sound by $lag ms');
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  // Task #156: a long track runs DeepFilterNet in chunks. With 20 s chunks
+  // (the worker's test knob; the warm-up stays 30 s each side) a 100 s track
+  // is 5 of them; the result must be the one-run result within the
+  // tolerance measured in docs/reports/task-156-deepfilternet-chunking, keep
+  // the timing and the length.
+  test('DeepFilterNet in chunks gives the one-run result (task #156)', () async {
+    await WorkerHarness.ensureAddon('deepfilternet');
+    const seconds = 100;
+    final src = await AudioFixtures.source('speechlike_noise_long',
+        seconds: seconds.toDouble(),
+        filterComplex: "aevalsrc='(0.12*sin(2*PI*140*t)+0.08*sin(2*PI*280*t)+0.05*sin(2*PI*420*t)"
+            "+0.03*sin(2*PI*840*t))*(0.5+0.5*sin(2*PI*5*t))*lt(mod(t\\,1.7)\\,0.9)'"
+            ':s=$_rate:d=$seconds[v];'
+            'anoisesrc=c=pink:a=0.03:r=$_rate:d=$seconds:seed=5[n];'
+            '[v][n]amix=inputs=2:normalize=0,pan=stereo|c0=c0|c1=0.7*c0[a]');
+    final whole = await _encode(AudioFixtures.job(src, {'deepFilter': true}, label: 'deepfilternet_whole'));
+    final chunked = await _encode(AudioFixtures.job(src, {'deepFilter': true}, label: 'deepfilternet_chunked'),
+        extraEnv: {'VAPOURBOX_DFN_CHUNK_SECS': '20'});
+    final a = await AudioFixtures.decode(whole);
+    final b = await AudioFixtures.decode(chunked);
+    final source = (await AudioFixtures.decode(src, mono: true)).first;
+    for (var c = 0; c < 2; c++) {
+      expect(b[c].length, a[c].length, reason: 'the chunked track keeps the length');
+      expect(b[c].length, seconds * _rate);
+      var maxDiff = 0.0, signal = 0.0, error = 0.0;
+      for (var i = 0; i < a[c].length; i++) {
+        final d = (a[c][i] - b[c][i]).abs();
+        if (d > maxDiff) maxDiff = d;
+        signal += a[c][i] * a[c][i];
+        error += d * d;
+      }
+      final sdr = 10 * math.log(signal / (error + 1e-30)) / math.ln10;
+      expect(maxDiff * 32768, lessThanOrEqualTo(_chunkMaxLsb),
+          reason: 'channel $c: chunked differs by ${(maxDiff * 32768).toStringAsFixed(1)} 16-bit steps');
+      expect(sdr, greaterThanOrEqualTo(_chunkMinSdr), reason: 'channel $c: SDR ${sdr.toStringAsFixed(1)} dB');
+    }
+    final mono = [for (var i = 0; i < b[0].length; i++) (b[0][i] + b[1][i]) / 2];
+    final lag = AudioFixtures.lag(_envelope(source), _envelope(Float32List.fromList(mono)), 60);
+    expect(lag.abs(), lessThanOrEqualTo(1), reason: 'chunked DeepFilterNet moved the sound by $lag ms');
+  }, timeout: const Timeout(Duration(minutes: 10)));
 }
+
+/// Chunked vs one-run DeepFilterNet: the largest difference allowed, in
+/// steps of its 16-bit output, and the least signal-to-difference ratio.
+/// Task #156's report, §3: over five 10-minute programmes the shipped
+/// geometry measured SDR 43.5–66 dB and a largest difference of 821 steps
+/// (DeepFilterNet's state differs where a chunk started; it is not a seam
+/// artefact). This fixture measured 41 dB and 186 steps (macOS arm64).
+const _chunkMaxLsb = 1600.0;
+const _chunkMinSdr = 35.0;
