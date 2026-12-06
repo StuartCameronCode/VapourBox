@@ -416,6 +416,33 @@ impl VideoJob {
         }
     }
 
+    /// How far each source audio stream starts after the output's first
+    /// picture, seconds, in stream order (task #162): its `start_time` on the
+    /// container timeline, less [`Self::source_audio_start`] (which folds in
+    /// the video start and the in-point). 0 for a stream that starts with or
+    /// before it, by no more than
+    /// [`crate::audio_restoration::LATE_SOUND_MIN_SECS`], or whose start is
+    /// unknown. Empty without a source model.
+    ///
+    /// A container that cannot store where a stream starts (AVI) plays such a
+    /// sound from the picture's start, early by this much, unless the encode
+    /// pads it; a transcription of it hears it early by this much in every
+    /// container unless the extraction pads it.
+    pub fn late_sound_secs(&self) -> Vec<f64> {
+        let Some(m) = self.source.as_ref() else { return Vec::new() };
+        let container = m.container_start.filter(|c| c.is_finite()).unwrap_or(0.0);
+        let start = self.source_audio_start();
+        m.audio_streams
+            .iter()
+            .map(|a| {
+                a.start_time.filter(|t| t.is_finite()).map_or(0.0, |t| {
+                    let lead = t - container - start;
+                    if lead > crate::audio_restoration::LATE_SOUND_MIN_SECS { lead } else { 0.0 }
+                })
+            })
+            .collect()
+    }
+
     /// The source's colour tags, validated. Empty when the source was untagged.
     pub fn color_metadata(&self) -> ColorMetadata {
         ColorMetadata::from_raw(

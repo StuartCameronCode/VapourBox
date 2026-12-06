@@ -38,7 +38,12 @@ enum SourceClass {
   /// (72 ms) lost between the clicks at 1.2 and 2.2 s. The timestamps keep
   /// the gap, and the source's own click lags are read by timestamp
   /// (`beepOnsets`), so they are the true ones (task #160).
-  gapTs('gap-ts', 'conf_gap.ts', 'mp2');
+  gapTs('gap-ts', 'conf_gap.ts', 'mp2'),
+
+  /// H.264 + AAC in Matroska, the sound 0.16 s after the picture (its first
+  /// 0.16 s cut, every click in place). AVI can't store that: a Convert
+  /// pads it with silence, a compressed copy plays early by it (task #162).
+  lateSound('late-sound', 'conf_late_sound.mkv', 'aac');
 
   const SourceClass(this.id, this.file, this.audioCodec);
   final String id;
@@ -60,11 +65,20 @@ enum SourceClass {
   /// How far the picture starts after the sound, as the fixture was made.
   double get nominalVideoStart => this == lateVideo ? 1.0 : 0.0;
 
+  /// How far the sound starts after the picture, as the fixture was made.
+  double get soundLead => this == lateSound ? 0.16 : 0.0;
+
   /// The trims this source runs: every one, except the lost-packet source,
-  /// which runs untrimmed and mid-way (its gap inside the window) only, to
-  /// keep the nightly's cost down: a near-start window ends before the gap.
-  List<MatrixTrim> get trims =>
-      this == gapTs ? const [MatrixTrim.untrimmed, MatrixTrim.mid] : MatrixTrim.everyCase;
+  /// which runs untrimmed and mid-way (its gap inside the window) only, and
+  /// the late-sound source, untrimmed and near the start (in-point 0.08 s,
+  /// before the sound starts) only, to keep the nightly's cost down: a
+  /// near-start window ends before the gap, and a mid-way one starts after
+  /// the late sound has begun, which the plain source covers.
+  List<MatrixTrim> get trims => switch (this) {
+        gapTs => const [MatrixTrim.untrimmed, MatrixTrim.mid],
+        lateSound => const [MatrixTrim.untrimmed, MatrixTrim.nearStart],
+        _ => MatrixTrim.everyCase,
+      };
 }
 
 /// Twin of `audio_restoration::ENCODE_GAP_FILL` (Rust), the encode's one
@@ -250,6 +264,31 @@ class MatrixCase {
   /// the gap, and its packets are expected to follow on regardless.
   bool get copyLosesSourceGaps =>
       audio == AudioKind.passthrough && copyLosesGaps(container, source.audioCodec);
+
+  /// How early this case's sound plays because the container can't store a
+  /// sound that starts after the picture (task #162): a copied compressed
+  /// sound into AVI plays early by however much of the source's lead is left
+  /// after the in-point. A Convert, a restored track and a PCM copy are
+  /// padded with silence, and every other container stores the start: 0.
+  double get copyEarlyBy {
+    if (audio != AudioKind.passthrough || container.storesStreamStart) return 0;
+    if (source.audioCodec.startsWith('pcm_')) return 0;
+    final left = source.soundLead - trim.firstPicture / matrixFps;
+    return left > 0 ? left : 0;
+  }
+
+  /// How much silence the output's sound starts with, seconds, before a
+  /// source sound that starts after the picture (task #162): a restored
+  /// track is rendered from the picture's start in every container, and
+  /// into AVI every sound the encode makes or re-writes is padded (a
+  /// compressed copy plays early instead, [copyEarlyBy]). Elsewhere the
+  /// container stores the later start: 0.
+  double get expectedHeadSilence {
+    final left = source.soundLead - trim.firstPicture / matrixFps;
+    if (left <= 0) return 0;
+    if (restores) return left;
+    return container.storesStreamStart ? 0 : left - copyEarlyBy;
+  }
 
   /// The decoder the source's sound is decoded with for [LosslessCheck.exact]:
   /// a restored track is the render's decode ([SourceClass.renderDecoder]);

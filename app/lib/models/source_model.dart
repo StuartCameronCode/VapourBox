@@ -25,6 +25,10 @@ class SourceAudioStream {
   final String? channelLayout;
   final int? bitRate;
 
+  /// Where the stream starts on the container's timeline, seconds (ffprobe's
+  /// `start_time`), null when unknown.
+  final double? startTime;
+
   const SourceAudioStream({
     required this.index,
     this.codec,
@@ -32,6 +36,7 @@ class SourceAudioStream {
     this.channels,
     this.channelLayout,
     this.bitRate,
+    this.startTime,
   });
 
   factory SourceAudioStream.fromJson(Map<String, dynamic> j) => SourceAudioStream(
@@ -41,6 +46,7 @@ class SourceAudioStream {
         channels: (j['channels'] as num?)?.toInt(),
         channelLayout: j['channelLayout'] as String?,
         bitRate: (j['bitRate'] as num?)?.toInt(),
+        startTime: (j['startTime'] as num?)?.toDouble(),
       );
 }
 
@@ -84,6 +90,9 @@ class SourceModel {
   String get path => (_json['identity'] as Map?)?['path'] as String? ?? '';
   String get formatName => _json['formatName'] as String? ?? '';
   double? get containerDuration => _num(_json, 'duration');
+
+  /// The container's start time, seconds (ffprobe's format `start_time`).
+  double? get containerStart => _num(_json, 'containerStart');
 
   int get width => (_video['width'] as num?)?.toInt() ?? 0;
   int get height => (_video['height'] as num?)?.toInt() ?? 0;

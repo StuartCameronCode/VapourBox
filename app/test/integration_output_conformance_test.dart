@@ -251,8 +251,11 @@ VideoJob _job(MatrixCase c, _Source s) {
 /// the source at many offsets; each is compared in full and the best kept
 /// (taking the first put a trimmed output a whole number of tone periods
 /// early, and every click then "differed").
-String? _sampleExact(Float32List out, Float32List src, int depth) {
+String? _sampleExact(Float32List out, Float32List src, int depth, {int headSilence = 0}) {
   final tol = 1.0 / (1 << (depth - 1)) + 1e-7;
+  for (var k = 0; k < headSilence && k < out.length; k++) {
+    if (out[k] != 0) return 'sample $k of the $headSilence-sample silence before a late sound is ${out[k]}';
+  }
   var first = 0;
   while (first < out.length && out[first].abs() < 1e-3) {
     first++;
@@ -280,12 +283,12 @@ String? _sampleExact(Float32List out, Float32List src, int depth) {
     if (best == null || differ < best.$2 || (differ == best.$2 && compared > best.$3)) {
       best = (at, differ, compared);
     }
-    if (differ == 0 && compared >= out.length - 1920) break;
+    if (differ == 0 && compared >= out.length - headSilence - 1920) break;
   }
   if (best == null) return 'no run of the source matches the output\'s first $probe samples';
   final (at, differ, compared) = best;
   if (differ > 0) return '$differ of $compared samples differ (offset $at)';
-  if (compared < out.length - 1920) {
+  if (compared < out.length - headSilence - 1920) {
     return 'only $compared of ${out.length} samples overlap the source';
   }
   return null;
@@ -448,8 +451,9 @@ Future<void> _checkOutput(MatrixCase c, _Source s, String out) async {
   // 4. Every white frame has its click, within one audio packet of where the
   // source has it (its own lag after the picture, [_Source.clickLags]). A
   // copy into a container that can't store a gap puts the clicks after a
-  // lost packet early by it: a documented limit, asserted so a change
-  // either way is seen (task #160).
+  // lost packet early by it, and a compressed copy into AVI of a sound that
+  // starts after its picture plays early by that lead (task #162): documented
+  // limits, asserted so a change either way is seen (task #160).
   final times = await _audioTimes(out);
   final tolerance = [_longest(times), s.packetSeconds].reduce((a, b) => a > b ? a : b) + 0.001;
   final e = await events(out);
@@ -459,7 +463,8 @@ Future<void> _checkOutput(MatrixCase c, _Source s, String out) async {
     expect(e.flashes[i], closeTo(want[i], 0.5 / matrixFps), reason: '4. white frame $i');
     final n = c.trim.flashes[i];
     final lag = s.clickLags[matrixFlashes.indexOf(n)] -
-        (c.copyLosesSourceGaps ? s.gapsBefore(n, c.trim.firstPicture) : 0);
+        (c.copyLosesSourceGaps ? s.gapsBefore(n, c.trim.firstPicture) : 0) -
+        c.copyEarlyBy;
     final at = e.flashes[i] + lag;
     final near = e.beeps.isEmpty
         ? double.infinity
@@ -524,7 +529,8 @@ Future<void> _checkOutput(MatrixCase c, _Source s, String out) async {
       final raw = int.tryParse('${a['bits_per_raw_sample']}') ?? 0;
       final depth = raw > 0 ? raw : (fmt.startsWith('s16') ? 16 : fmt.startsWith('s32') ? 32 : 24);
       final ref = c.referenceDecoder == null ? s.samples : s.renderSamples!;
-      final why = _sampleExact(await _samples(out), ref, depth);
+      final why = _sampleExact(await _samples(out), ref, depth,
+          headSilence: (c.expectedHeadSilence * 48000).round());
       expect(why, isNull, reason: '6. the samples ($depth-bit): $why');
     case LosslessCheck.none:
       break;

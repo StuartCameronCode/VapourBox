@@ -1641,9 +1641,13 @@ impl PipelineExecutor {
         // Audio handling: copy / convert / none, and a restored track is
         // always encoded (see audio_restoration::encode_codec_args).
         args.extend(audio_restoration::encode_codec_args(settings, self.restored_audio.as_ref(), self.sound_cut.as_ref()));
+        // A PCM copy that starts after the picture, into AVI: re-written in
+        // its own codec behind silence (task #162).
+        args.extend(audio_restoration::late_pcm_pad_args(job, self.restored_audio.as_ref(), self.sound_cut.as_ref()));
         // The encode's one audio filter: a Convert fills each lost packet's
-        // gap with silence where it was (task #160).
-        let (gap_fill, gap_fill_note) = audio_restoration::encode_audio_filter(settings);
+        // gap with silence where it was (task #160), and into AVI pads a
+        // sound that starts after the picture (task #162).
+        let (gap_fill, gap_fill_note) = audio_restoration::encode_audio_filter(job, self.restored_audio.as_ref());
         args.extend(gap_fill);
         if let Some(note) = gap_fill_note {
             self.reporter.send_log(LogLevel::Warning, note);
@@ -3340,6 +3344,57 @@ mod tests {
         assert!(!build_ffmpeg_args_with_priming(&job, None).iter().any(|a| a == "-af"));
     }
 
+    /// `job` with a source whose one audio stream of `codec` starts `lead`
+    /// seconds after its picture.
+    fn with_late_sound(mut job: VideoJob, codec: &str, lead: f64) -> VideoJob {
+        let mut m = crate::source_model::sample_model();
+        m.audio_streams = vec![crate::source_model::AudioStreamFacts {
+            index: 1,
+            codec: Some(codec.into()),
+            sample_rate: Some(48000),
+            channels: Some(2),
+            channel_layout: None,
+            bit_rate: None,
+            start_time: Some(lead),
+        }];
+        job.source = Some(m);
+        job
+    }
+
+    /// Task #162: a sound that starts after its picture, into AVI. Convert
+    /// pads it in its one `-af` (with or without the priming), a PCM copy is
+    /// re-written padded, a compressed copy keeps its arguments; MKV and an
+    /// on-time sound are untouched.
+    #[test]
+    fn a_late_sound_into_avi_is_padded_where_it_can_be() {
+        let late = with_late_sound(convert_avi_job(), "aac", 0.5);
+        for p in [None, Some(AAC_PRIMING)] {
+            let args = build_ffmpeg_args_with_priming(&late, p);
+            assert_eq!(args.iter().filter(|a| *a == "-af").count(), 1, "{args:?}");
+            assert!(args.join(" ").contains(&format!("-af {}", audio_restoration::ENCODE_GAP_FILL_PADDED)), "{args:?}");
+        }
+        let on_time = with_late_sound(convert_avi_job(), "aac", 0.0);
+        assert_eq!(build_ffmpeg_args_with_priming(&on_time, None), build_ffmpeg_args_with_priming(&convert_avi_job(), None));
+        let mut mkv = late.clone();
+        mkv.encoding_settings.container = ContainerFormat::Mkv;
+        mkv.output_path = "/tmp/out.mkv".into();
+        assert!(build_ffmpeg_args_with_priming(&mkv, None).join(" ").contains(&format!("-af {}", audio_restoration::ENCODE_GAP_FILL)));
+        assert!(!build_ffmpeg_args_with_priming(&mkv, None).join(" ").contains("first_pts"));
+
+        let mut pcm = with_late_sound(convert_avi_job(), "pcm_s16le", 0.5);
+        pcm.encoding_settings.audio_mode = AudioMode::Passthrough;
+        let joined = build_ffmpeg_args_with_priming(&pcm, None).join(" ");
+        assert!(
+            joined.contains(&format!("-c:a copy -c:a:0 pcm_s16le -filter:a:0 {}", audio_restoration::LATE_PCM_PAD)),
+            "{joined}"
+        );
+        let mut aac = with_late_sound(convert_avi_job(), "aac", 0.5);
+        aac.encoding_settings.audio_mode = AudioMode::Passthrough;
+        let mut plain = convert_avi_job();
+        plain.encoding_settings.audio_mode = AudioMode::Passthrough;
+        assert_eq!(build_ffmpeg_args_with_priming(&aac, None), build_ffmpeg_args_with_priming(&plain, None));
+    }
+
     /// Task 38: Convert into AVI reads its sound later by the encoder's
     /// priming, untrimmed, behind a late video and trimmed, and keeps every
     /// stream's timestamps, so no null frame is written.
@@ -3715,10 +3770,14 @@ mod tests {
         assert!(body.contains("sound_cut_input(self.sound_cut.as_ref(), self.sound_copy.as_ref(), self.restored_audio.is_some())"));
         assert!(!body.contains("\"1:a?\""), "audio mapping belongs to audio_restoration");
         assert!(
-            body.contains("audio_restoration::encode_audio_filter(settings)"),
+            body.contains("audio_restoration::encode_audio_filter(job, self.restored_audio.as_ref())"),
             "the encode's only audio filter is audio_restoration's gap fill"
         );
         assert_eq!(body.matches("\"-af\"").count(), 0, "the encode's only audio filter is audio_restoration's gap fill");
+        assert!(
+            body.contains("audio_restoration::late_pcm_pad_args(job, self.restored_audio.as_ref(), self.sound_cut.as_ref())"),
+            "a late PCM copy into AVI is padded by audio_restoration"
+        );
     }
 
     /// A source whose video starts after its sound keeps that layout: the
@@ -3858,7 +3917,8 @@ mod tests {
 
         // Audio handling (mirrors build_ffmpeg_args; no restored track here).
         args.extend(audio_restoration::encode_codec_args(settings, None, sound_cut.as_ref()));
-        args.extend(audio_restoration::encode_audio_filter(settings).0);
+        args.extend(audio_restoration::late_pcm_pad_args(job, None, sound_cut.as_ref()));
+        args.extend(audio_restoration::encode_audio_filter(job, None).0);
 
         // The encoder's priming keeps every stream's timestamps (mirrors
         // build_ffmpeg_args; its IVTC `make_zero` is not mirrored here).

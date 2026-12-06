@@ -19,6 +19,7 @@ import '../models/progress_info.dart';
 import '../models/qtgmc_parameters.dart';
 import '../models/queue_item.dart';
 import '../models/source_model.dart';
+import '../models/late_sound.dart';
 import '../models/processing_pipeline.dart';
 import '../models/frame_rate_parameters.dart';
 import '../models/unblend_parameters.dart';
@@ -243,6 +244,21 @@ class MainViewModel extends ChangeNotifier {
 
   // Computed getters that delegate to selected item
   String? get inputPath => selectedItem?.inputPath;
+
+  /// Settings' warning for the selected video when the output will play its
+  /// sound early because it starts after its picture and can't be padded
+  /// there (a compressed copy into AVI; task #162), or null. Advisory only.
+  String? get lateSoundWarningText {
+    final item = selectedItem;
+    final audio = _processingPipeline.audio;
+    return lateSoundWarning(
+      item?.sourceModel,
+      _encodingSettings,
+      startFrame: item?.inPointFrame,
+      restoredStream: audio.hasEffect ? audio.streamIndex : null,
+      startWithPicture: audio.enabled && audio.startWithPicture,
+    );
+  }
 
   /// The file the selected video is decoded from ([QueueItem.decodePath]).
   String? get decodePath => selectedItem?.decodePath;

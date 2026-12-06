@@ -28,6 +28,9 @@
 #                        picture together, with 3 MP2 packets (72 ms) lost at
 #                        1.68 s, between the clicks at 1.2 and 2.2 s: their
 #                        timestamps keep the gap (task #160)
+#   conf_late_sound.mkv  H.264 GOP 25 with B-frames + AAC in Matroska, the
+#                        sound 0.16 s after the picture (its first 0.16 s cut,
+#                        the rest in place): AVI can't store that (task #162)
 #
 # Usage: ./generate_output_conformance.sh [output_dir] [ffmpeg]
 
@@ -105,7 +108,16 @@ reset_at() {
 reset_at 51 conf_reset.mpg
 reset_at 50 conf_reset_offgrid.mpg
 
-for f in conf_plain.mp4 conf_late_video.ts conf_delayed.avi conf_gap.ts; do
+# Late sound: the sound's first 0.16 s cut and the rest kept in place, so it
+# starts 0.16 s after the picture. Encoded apart, then muxed with the offset.
+"$FFMPEG" -y -v error -f lavfi -i "$VIDEO" -pix_fmt yuv420p \
+    -c:v libx264 -preset veryfast -crf 30 -g 25 -bf 2 -f matroska "$tmp/v.mkv"
+"$FFMPEG" -y -v error -f lavfi -i "$(audio 0 4),atrim=start=0.16,asetpts=PTS-STARTPTS" \
+    -c:a aac -b:a 96k -f matroska "$tmp/a.mka"
+"$FFMPEG" -y -v error -i "$tmp/v.mkv" -itsoffset 0.16 -i "$tmp/a.mka" \
+    -map 0:v -map 1:a -c copy "$OUTPUT_DIR/conf_late_sound.mkv"
+
+for f in conf_plain.mp4 conf_late_video.ts conf_delayed.avi conf_gap.ts conf_late_sound.mkv; do
     n="$(frames_of "$OUTPUT_DIR/$f")"
     [ "$n" = 100 ] || { echo "$f: expected 100 pictures, got $n" >&2; exit 1; }
 done
@@ -123,4 +135,9 @@ gap="$("$FFPROBE" -v error -select_streams a:0 -show_entries packet=pts_time,dur
     "$OUTPUT_DIR/conf_gap.ts" | awk -F, 'NR > 1 && $1 - end > 0.01 { printf "%.3f s at %.3f s", $1 - end, end } { end = $1 + $2 }')"
 [ -n "$gap" ] || { echo "conf_gap.ts: no gap in the sound's timestamps" >&2; exit 1; }
 echo "conf_gap.ts: the sound's timestamps skip $gap"
-echo "Wrote conf_plain.mp4, conf_late_video.ts, conf_delayed.avi, conf_reset.mpg, conf_reset_offgrid.mpg, conf_gap.ts to $OUTPUT_DIR"
+lead="$("$FFPROBE" -v error -select_streams a:0 -show_entries stream=start_time -of csv=p=0 "$OUTPUT_DIR/conf_late_sound.mkv" | head -n1)"
+vlead="$("$FFPROBE" -v error -select_streams v:0 -show_entries stream=start_time -of csv=p=0 "$OUTPUT_DIR/conf_late_sound.mkv" | head -n1)"
+awk -v a="$lead" -v v="$vlead" 'BEGIN { exit !(a - v > 0.1) }' \
+    || { echo "conf_late_sound.mkv: the sound starts at $lead, the picture at $vlead" >&2; exit 1; }
+echo "conf_late_sound.mkv: the picture starts at $vlead, the sound at $lead"
+echo "Wrote conf_plain.mp4, conf_late_video.ts, conf_delayed.avi, conf_reset.mpg, conf_reset_offgrid.mpg, conf_gap.ts, conf_late_sound.mkv to $OUTPUT_DIR"

@@ -642,14 +642,151 @@ pub const RENDER_RESAMPLE: &str = "aresample=first_pts=0:min_hard_comp=0.01";
 /// bit-identical. See docs/reports/task-160-convert-packet-gaps.
 pub const ENCODE_GAP_FILL: &str = "aresample=async=1:min_hard_comp=0.01";
 
-/// The encoder's audio filter ([`ENCODE_GAP_FILL`]) for a Convert, and a note
-/// for the job log when Custom FFmpeg Arguments leave it out: their own audio
+/// [`ENCODE_GAP_FILL`] that also pads a late-starting sound's head with
+/// silence (task #162): Convert into a container that cannot store where a
+/// stream starts (AVI), when a stream the encode takes from the source starts
+/// after the picture ([`late_sound_actions`]). `first_pts=0` puts the sound's
+/// first sample at the output's start (the encoder's input, seeked to the
+/// in-point and by the encoder's priming), so the silence takes the gap's
+/// place; the priming then replaces the silence's first milliseconds, not
+/// sound. Never on any other job: `first_pts=0` is not a no-op everywhere (a
+/// delayed AVI's MP3 decodes differently through it), so each other job keeps
+/// [`ENCODE_GAP_FILL`] (docs/reports/task-162-avi-late-sound).
+pub const ENCODE_GAP_FILL_PADDED: &str = "aresample=async=1:min_hard_comp=0.01:first_pts=0";
+
+/// The per-stream filter that pads a late-starting PCM stream copied into AVI
+/// (task #162): it is re-written in its own codec ([`EXACT_PCM_CODECS`],
+/// sample for sample) behind exact silence.
+pub const LATE_PCM_PAD: &str = "aresample=first_pts=0";
+
+/// How late a sound must start after its picture to count, seconds (task
+/// #162): half of Matroska's 1 ms tick, below any real offset, so a
+/// rounded timestamp never moves a job's arguments.
+pub const LATE_SOUND_MIN_SECS: f64 = 0.0005;
+
+/// What the encode does about one late-starting stream it carries from the
+/// source ([`late_sound_actions`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LateSound {
+    /// The output audio index.
+    pub output: u32,
+    /// The source audio stream.
+    pub stream: u32,
+    /// How far it starts after the picture, seconds.
+    pub lead: f64,
+    /// Whether the encode pads it with silence (Convert; a PCM copy); else
+    /// it plays early by `lead` (a compressed copy, which can't be padded,
+    /// or Custom FFmpeg Arguments that own the audio).
+    pub padded: bool,
+}
+
+/// The streams the encode carries from the source (every one, or the others
+/// beside a rendered track, which the render already pads) that start after
+/// the picture (`VideoJob::late_sound_secs`), into a container that cannot
+/// store where a stream starts (AVI), with what the encode does about each.
+/// Empty for every other job, which keeps its arguments byte for byte.
+pub fn late_sound_actions(job: &VideoJob, track: Option<&RestoredTrack>) -> Vec<LateSound> {
+    let settings = &job.encoding_settings;
+    if settings.container.stores_stream_start()
+        || settings.audio_mode == AudioMode::None
+        || job.source_has_audio == Some(false)
+    {
+        return Vec::new();
+    }
+    let late = job.late_sound_secs();
+    let custom = custom_args_own_audio(&settings.custom_ffmpeg_args);
+    copied_streams(track, late.len() as u32)
+        .into_iter()
+        .filter(|(_, k)| late[*k as usize] > 0.0)
+        .map(|(j, k)| LateSound {
+            output: j,
+            stream: k,
+            lead: late[k as usize],
+            padded: !custom
+                && match settings.audio_mode {
+                    AudioMode::Convert => true,
+                    _ => exact_pcm_codec(job, k).is_some(),
+                },
+        })
+        .collect()
+}
+
+/// Source audio stream `k`'s codec when it is one a copy re-writes exactly
+/// ([`EXACT_PCM_CODECS`]), from the source model.
+fn exact_pcm_codec(job: &VideoJob, k: u32) -> Option<&'static str> {
+    let codec = job.source.as_ref()?.audio_streams.get(k as usize)?.codec.as_deref()?;
+    EXACT_PCM_CODECS.iter().copied().find(|c| *c == codec)
+}
+
+/// The Passthrough encode's arguments for each late-starting PCM stream
+/// ([`late_sound_actions`]): re-written in its own codec (`-c:a:J`, unless the
+/// [`SoundCut`] already re-writes it) with [`LATE_PCM_PAD`]. Empty for every
+/// other job.
+pub fn late_pcm_pad_args(job: &VideoJob, track: Option<&RestoredTrack>, cut: Option<&SoundCut>) -> Vec<String> {
+    if job.encoding_settings.audio_mode != AudioMode::Passthrough {
+        return Vec::new();
+    }
+    let mut args = Vec::new();
+    for l in late_sound_actions(job, track).into_iter().filter(|l| l.padded) {
+        let Some(codec) = exact_pcm_codec(job, l.stream) else { continue };
+        let rewritten = cut.is_some_and(|c| matches!(c.streams.get(l.stream as usize), Some(CutStream::Exact(_))));
+        if !rewritten {
+            args.extend([format!("-c:a:{}", l.output), codec.to_string()]);
+        }
+        args.extend([format!("-filter:a:{}", l.output), LATE_PCM_PAD.to_string()]);
+    }
+    args
+}
+
+/// The job-log lines for [`late_sound_actions`]: an Info line when the
+/// encode pads, a Warning when a stream will play early. Empty otherwise.
+pub fn late_sound_notes(job: &VideoJob, track: Option<&RestoredTrack>) -> Vec<(LogLevel, String)> {
+    let actions = late_sound_actions(job, track);
+    let mut notes = Vec::new();
+    let container = job.encoding_settings.container.display_name();
+    if let Some(l) = actions.iter().filter(|l| l.padded).map(|l| l.lead).reduce(f64::max) {
+        notes.push((
+            LogLevel::Info,
+            format!(
+                "The sound starts {l:.3} s after the picture. {container} cannot store that, so silence is written \
+                 before it and it plays in place."
+            ),
+        ));
+    }
+    for l in actions.iter().filter(|l| !l.padded) {
+        let codec = job
+            .source
+            .as_ref()
+            .and_then(|m| m.audio_streams.get(l.stream as usize))
+            .and_then(|a| a.codec.clone())
+            .unwrap_or_else(|| "source".into());
+        let why = if custom_args_own_audio(&job.encoding_settings.custom_ffmpeg_args) {
+            "A Custom FFmpeg Argument sets the audio filter, a complex filtergraph or an audio copy, so it is not padded"
+        } else {
+            "A copied sound can't be padded"
+        };
+        notes.push((
+            LogLevel::Warning,
+            format!(
+                "Audio stream {} starts {:.3} s after the picture. {container} cannot store that, so the {codec} sound \
+                 plays {:.3} s early. {why}: Convert, or MKV, MP4 or MOV, keeps it in place.",
+                l.stream, l.lead, l.lead
+            ),
+        ));
+    }
+    notes
+}
+
+/// The encoder's audio filter for a Convert ([`ENCODE_GAP_FILL`], or
+/// [`ENCODE_GAP_FILL_PADDED`] where a late sound into AVI is padded), and a
+/// note for the job log when Custom FFmpeg Arguments leave it out: their own audio
 /// filter replaces it (ffmpeg keeps the last `-af`), their audio copy cannot
 /// be filtered at all, and a complex filtergraph that may feed the audio
 /// can't share a stream with `-af` (ffmpeg refuses the output either way). Passthrough copies
 /// and None filter nothing: a copy's gap can't be filled (a documented
 /// limit), and only the restored track is new audio, rendered already padded.
-pub fn encode_audio_filter(settings: &EncodingSettings) -> (Vec<String>, Option<&'static str>) {
+pub fn encode_audio_filter(job: &VideoJob, track: Option<&RestoredTrack>) -> (Vec<String>, Option<&'static str>) {
+    let settings = &job.encoding_settings;
     if settings.audio_mode != AudioMode::Convert {
         return (Vec::new(), None);
     }
@@ -662,7 +799,9 @@ pub fn encode_audio_filter(settings: &EncodingSettings) -> (Vec<String>, Option<
             ),
         );
     }
-    (vec!["-af".into(), ENCODE_GAP_FILL.into()], None)
+    let padded = late_sound_actions(job, track).iter().any(|l| l.padded);
+    let filter = if padded { ENCODE_GAP_FILL_PADDED } else { ENCODE_GAP_FILL };
+    (vec!["-af".into(), filter.into()], None)
 }
 
 /// Whether Custom FFmpeg Arguments filter the audio themselves (`-af`,
@@ -3741,6 +3880,15 @@ mod tests {
         assert!(!ENCODE_GAP_FILL.contains("first_pts"), "first_pts would move a late sound's start");
     }
 
+    /// A job with `s` as its settings, from a plain on-time source.
+    fn job_with_settings(s: EncodingSettings) -> VideoJob {
+        let mut job = delayed_avi(None);
+        job.decoder_delay_frames = None;
+        job.end_frame = None;
+        job.encoding_settings = s;
+        job
+    }
+
     /// Every Convert gets exactly the gap fill, in every container and codec;
     /// Passthrough and None never filter.
     #[test]
@@ -3748,10 +3896,165 @@ mod tests {
         for &container in ContainerFormat::ALL {
             for &codec in AudioCodec::ALL {
                 let s = EncodingSettings { audio_codec: codec, ..settings(AudioMode::Convert, container) };
-                assert_eq!(encode_audio_filter(&s), (vec!["-af".to_string(), ENCODE_GAP_FILL.to_string()], None));
+                assert_eq!(
+                    encode_audio_filter(&job_with_settings(s), None),
+                    (vec!["-af".to_string(), ENCODE_GAP_FILL.to_string()], None)
+                );
             }
             for mode in [AudioMode::Passthrough, AudioMode::None] {
-                assert_eq!(encode_audio_filter(&settings(mode, container)), (Vec::new(), None), "{mode:?}");
+                assert_eq!(encode_audio_filter(&job_with_settings(settings(mode, container)), None), (Vec::new(), None), "{mode:?}");
+            }
+        }
+    }
+
+    /// A job from a `late_sound_cases.json` case, and its rendered track.
+    fn late_sound_case(c: &serde_json::Value) -> (VideoJob, Option<RestoredTrack>) {
+        let mut job = delayed_avi(c["startFrame"].as_i64().map(|f| f as i32));
+        job.decoder_delay_frames = None;
+        job.end_frame = None;
+        job.input_frame_rate = Some(25.0);
+        job.encoding_settings.container = serde_json::from_value(c["container"].clone()).unwrap();
+        job.encoding_settings.audio_mode = serde_json::from_value(c["audioMode"].clone()).unwrap();
+        job.encoding_settings.custom_ffmpeg_args = c["customFfmpegArgs"].as_str().unwrap_or("").into();
+        job.video_start_offset = c["videoStartOffset"].as_f64();
+        let mut m = crate::source_model::sample_model();
+        m.container_start = c["containerStart"].as_f64();
+        m.audio_streams = c["audioStreams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(i, a)| crate::source_model::AudioStreamFacts {
+                index: i as u32 + 1,
+                codec: a["codec"].as_str().map(String::from),
+                sample_rate: Some(48000),
+                channels: Some(2),
+                channel_layout: None,
+                bit_rate: None,
+                start_time: a["startTime"].as_f64(),
+            })
+            .collect();
+        let streams = m.audio_streams.len() as u32;
+        job.source = Some(m);
+        let track = c["restoredStream"]
+            .as_u64()
+            .map(|k| RestoredTrack { path: "r.wav".into(), stream: k as u32, source_streams: streams });
+        (job, track)
+    }
+
+    /// Task #162: the worker's late-sound decision against the table the
+    /// app's warning reads too (`late_sound_warning_test.dart`).
+    #[test]
+    fn late_sound_cases_match_the_shared_table() {
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../Tests/TestResources/late_sound_cases.json")).unwrap();
+        assert_eq!(table["minSecs"].as_f64(), Some(LATE_SOUND_MIN_SECS));
+        for c in table["cases"].as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            let (job, track) = late_sound_case(c);
+            let late = job.late_sound_secs();
+            let want: Vec<f64> = c["late"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+            assert_eq!(late.len(), want.len(), "{name}");
+            for (got, want) in late.iter().zip(&want) {
+                assert!((got - want).abs() < 1e-9, "{name}: {late:?} vs {want:?}");
+            }
+            let actions: Vec<(u32, u32, bool)> =
+                late_sound_actions(&job, track.as_ref()).iter().map(|l| (l.output, l.stream, l.padded)).collect();
+            let want: Vec<(u32, u32, bool)> = c["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| (a["output"].as_u64().unwrap() as u32, a["stream"].as_u64().unwrap() as u32, a["padded"].as_bool().unwrap()))
+                .collect();
+            assert_eq!(actions, want, "{name}");
+            for l in late_sound_actions(&job, track.as_ref()) {
+                assert!((l.lead - late[l.stream as usize]).abs() < 1e-12, "{name}");
+            }
+
+            // What each action does to the encode's arguments.
+            let convert_pads = job.encoding_settings.audio_mode == AudioMode::Convert && want.iter().any(|a| a.2);
+            let (af, _) = encode_audio_filter(&job, track.as_ref());
+            if job.encoding_settings.audio_mode == AudioMode::Convert && !custom_args_own_audio(&job.encoding_settings.custom_ffmpeg_args) {
+                let f = if convert_pads { ENCODE_GAP_FILL_PADDED } else { ENCODE_GAP_FILL };
+                assert_eq!(af, ["-af", f], "{name}");
+            }
+            let pcm = late_pcm_pad_args(&job, track.as_ref(), None);
+            let mut expected = Vec::new();
+            if job.encoding_settings.audio_mode == AudioMode::Passthrough {
+                for (j, k, padded) in &want {
+                    if *padded {
+                        let codec = c["audioStreams"][*k as usize]["codec"].as_str().unwrap();
+                        expected.extend([format!("-c:a:{j}"), codec.to_string(), format!("-filter:a:{j}"), LATE_PCM_PAD.to_string()]);
+                    }
+                }
+            }
+            assert_eq!(pcm, expected, "{name}");
+            let notes = late_sound_notes(&job, track.as_ref());
+            assert_eq!(notes.iter().filter(|n| n.0 == LogLevel::Warning).count(), want.iter().filter(|a| !a.2).count(), "{name}");
+            assert_eq!(notes.iter().any(|n| n.0 == LogLevel::Info), want.iter().any(|a| a.2), "{name}");
+        }
+    }
+
+    /// A SoundCut that already re-writes a late PCM stream gets only the pad,
+    /// not a second `-c:a:J`.
+    #[test]
+    fn a_cut_pcm_stream_gets_only_the_pad() {
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../Tests/TestResources/late_sound_cases.json")).unwrap();
+        let c = table["cases"].as_array().unwrap().iter().find(|c| c["name"] == "avi passthrough pcm late").unwrap();
+        let (mut job, _) = late_sound_case(c);
+        job.start_frame = Some(2);
+        let cut = SoundCut {
+            streams: vec![CutStream::Exact("pcm_s16le")],
+            half_packet: 0.0,
+            half_any_packet: 0.0,
+            head_before_start: vec![],
+        };
+        assert_eq!(late_pcm_pad_args(&job, None, Some(&cut)), ["-filter:a:0", LATE_PCM_PAD]);
+        assert_eq!(late_pcm_pad_args(&job, None, None), ["-c:a:0", "pcm_s16le", "-filter:a:0", LATE_PCM_PAD]);
+    }
+
+    /// The padded gap fill is the gap fill plus `first_pts=0`, at the same
+    /// threshold, and the PCM pad only pads.
+    #[test]
+    fn the_late_sound_pads_extend_the_gap_fill() {
+        assert_eq!(ENCODE_GAP_FILL_PADDED, format!("{ENCODE_GAP_FILL}:first_pts=0"));
+        assert_eq!(LATE_PCM_PAD, "aresample=first_pts=0");
+    }
+
+    /// A source without a late sound keeps every job's audio arguments, in
+    /// every container, mode and trim (task #162's byte-for-byte rule).
+    #[test]
+    fn an_on_time_sound_changes_no_argument() {
+        for &container in ContainerFormat::ALL {
+            for mode in [AudioMode::Passthrough, AudioMode::Convert, AudioMode::None] {
+                for start in [None, Some(2), Some(40)] {
+                    for starts in [vec![Some(0.0)], vec![Some(0.0004), Some(-0.02)], vec![None]] {
+                        let mut job = job_with_settings(settings(mode, container));
+                        job.start_frame = start;
+                        job.input_frame_rate = Some(25.0);
+                        let mut m = crate::source_model::sample_model();
+                        m.audio_streams = starts
+                            .iter()
+                            .enumerate()
+                            .map(|(i, t)| crate::source_model::AudioStreamFacts {
+                                index: i as u32 + 1,
+                                codec: Some("pcm_s16le".into()),
+                                sample_rate: None,
+                                channels: None,
+                                channel_layout: None,
+                                bit_rate: None,
+                                start_time: *t,
+                            })
+                            .collect();
+                        job.source = Some(m);
+                        assert!(late_sound_actions(&job, None).is_empty());
+                        assert!(late_pcm_pad_args(&job, None, None).is_empty());
+                        assert!(late_sound_notes(&job, None).is_empty());
+                        let plain = job_with_settings(settings(mode, container));
+                        assert_eq!(encode_audio_filter(&job, None), encode_audio_filter(&plain, None));
+                    }
+                }
             }
         }
     }
@@ -3768,13 +4071,13 @@ mod tests {
             "-lavfi [1:a]volume=2[a]",
         ] {
             let s = EncodingSettings { custom_ffmpeg_args: custom.into(), ..settings(AudioMode::Convert, ContainerFormat::Avi) };
-            let (args, note) = encode_audio_filter(&s);
+            let (args, note) = encode_audio_filter(&job_with_settings(s), None);
             assert!(args.is_empty(), "{custom}");
             assert!(note.is_some(), "{custom}");
         }
         for custom in ["", "-ar 44100", "-c:v copy", "-c:a aac", "-vf scale=640:-2", "-filter:v hqdn3d", "-an", "-cafoo copy"] {
             let s = EncodingSettings { custom_ffmpeg_args: custom.into(), ..settings(AudioMode::Convert, ContainerFormat::Avi) };
-            assert_eq!(encode_audio_filter(&s).0, ["-af", ENCODE_GAP_FILL], "{custom}");
+            assert_eq!(encode_audio_filter(&job_with_settings(s), None).0, ["-af", ENCODE_GAP_FILL], "{custom}");
         }
     }
 

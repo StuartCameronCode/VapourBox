@@ -1147,6 +1147,12 @@ class _OutputSettingsTabState extends State<_OutputSettingsTab> {
                       );
                     },
                   ),
+                  // Task #162: a sound that starts after its picture, which
+                  // this output will play early (advisory only).
+                  if (viewModel.lateSoundWarningText case final warning?) ...[
+                    const SizedBox(height: 12),
+                    WarningBanner(message: warning),
+                  ],
 
                   // Show codec and quality options when Convert is selected
                   if (settings.audioMode == AudioMode.convert) ...[
