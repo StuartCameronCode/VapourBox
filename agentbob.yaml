@@ -51,7 +51,6 @@ columns:
       Do not change any code: the only file you may create is {{artefacts_dir}}/plan.md, where
       you save the plan as markdown. Summarise the plan in your reply.
     next: Implement
-    agent: { options: { effort: high } } # per-column override (the session restarts with it)
 
   - name: Implement
     prompt: |
@@ -157,6 +156,7 @@ columns:
       merge commit, and whether the local <base> was updated.
     next: Done
     auto_advance: true
+    max_agents: 1
 
   - name: Done
 
