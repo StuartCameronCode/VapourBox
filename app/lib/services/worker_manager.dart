@@ -126,11 +126,17 @@ class WorkerManager implements JobRunner {
       );
 
 
-      // Listen to stdout for JSON messages
+      // Listen to stdout for JSON messages. The job's result is the
+      // `complete` line, so the exit handler waits for stdout to close
+      // before reading it (task #165).
+      final stdoutClosed = Completer<void>();
+      void closed([Object? _]) {
+        if (!stdoutClosed.isCompleted) stdoutClosed.complete();
+      }
       _stdoutSubscription = _process!.stdout
           .transform(utf8.decoder)
           .transform(const LineSplitter())
-          .listen(_handleStdoutLine);
+          .listen(_handleStdoutLine, onDone: closed, onError: closed);
 
       // Listen to stderr for error output
       _stderrSubscription = _process!.stderr
@@ -138,8 +144,8 @@ class WorkerManager implements JobRunner {
           .transform(const LineSplitter())
           .listen(_handleStderrLine);
 
-      // Wait for process to exit
-      _process!.exitCode.then((exitCode) {
+      // Wait for process to exit, and for the last of its stdout.
+      exitAfterOutput(_process!.exitCode, stdoutClosed.future).then((exitCode) {
         // Clean up config file — safe regardless of whose job this is.
         configFile.delete().catchError((_) => configFile);
         cancelFile.delete().catchError((_) => cancelFile);
@@ -668,6 +674,27 @@ class WorkerManager implements JobRunner {
     _process = null;
     _pendingCompletion = null;
     _lastErrorMessage = null;
+  }
+
+  /// How long [exitAfterOutput] waits for stdout to close after the worker
+  /// has exited. A grandchild that inherited the pipe can hold it open; the
+  /// result is then read from what arrived.
+  static const stdoutDrainLimit = Duration(seconds: 5);
+
+  /// The worker's exit code, once its stdout has closed too (or
+  /// [limit] after the exit, whichever is first).
+  ///
+  /// `Process.exitCode` does not wait for the stdout listener: it can
+  /// complete while the `complete` line is still in the pipe, and on Windows
+  /// it did, so a successful encode was reported as "Worker exited without
+  /// reporting a result" (task #165; the test harness hit it as "Worker
+  /// exited with code 0").
+  // Public so it can be unit-tested directly; not part of the intended API.
+  static Future<int> exitAfterOutput(Future<int> exitCode, Future<void> stdoutClosed,
+      {Duration limit = stdoutDrainLimit}) async {
+    final code = await exitCode;
+    await stdoutClosed.timeout(limit, onTimeout: () {});
+    return code;
   }
 
   /// Disposes of resources.

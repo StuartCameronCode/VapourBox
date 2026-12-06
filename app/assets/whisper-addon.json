@@ -14,7 +14,7 @@
         "url": "https://ghcr.io/v2/homebrew/core/whisper-cpp/blobs/sha256:e6c2f78cbc5d6b311dfe24d8c5d4ffc68a634465c5e35ed11746068583d273c4",
         "format": "homebrew-bottle",
         "executable": "whisper-cli",
-        "size": 3500000,
+        "size": 3416724,
         "sha256": "e6c2f78cbc5d6b311dfe24d8c5d4ffc68a634465c5e35ed11746068583d273c4"
       },
       "windows-x64": {

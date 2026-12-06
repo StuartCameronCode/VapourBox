@@ -182,4 +182,24 @@ void main() {
     // The mirror is keyed on the manifests, so a changed pin is a new entry.
     expect(yaml, contains("key: addon-mirror-v1-\${{ hashFiles('app/assets/addons/*.json') }}"));
   });
+
+  test('no workflow installs the Whisper engine from Homebrew (task #165)', () {
+    // `brew install whisper-cpp` follows Homebrew's bottle, not the engine the
+    // app ships (app/assets/whisper-addon.json): 1.9.6 made the subtitle cue
+    // test fail on every macOS arm64 nightly. The macOS legs install the
+    // manifest's engine with the app's installer (provision_whisper_test.dart).
+    final offenders = <String>[];
+    for (final f in Directory(p.join(root, '.github', 'workflows')).listSync()) {
+      if (f is! File || !f.path.endsWith('.yml')) continue;
+      final text = f.readAsStringSync();
+      if (RegExp(r'brew\s+install\b[^\n]*\bwhisper').hasMatch(text)) {
+        offenders.add(p.basename(f.path));
+      }
+    }
+    expect(offenders, isEmpty);
+    final yaml = File(p.join(root, '.github', 'workflows', 'nightly.yml'))
+        .readAsStringSync()
+        .replaceAll('\r\n', '\n');
+    expect(yaml, contains('flutter test --tags heavy test/provision_whisper_test.dart'));
+  });
 }

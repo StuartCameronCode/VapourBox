@@ -726,6 +726,12 @@ Use `run_job_and_verify` when you want to confirm specific VapourSynth function 
 1. Update `WorkerMessage` enum in both `worker/src/models/progress_info.rs` and `app/lib/models/progress_info.dart`
 2. Update JSON serialization to match
 3. Update `ProgressReporter` (Rust) and `WorkerManager` (Dart)
+4. **Read a job's result after the worker's stdout has closed, never at its
+   exit alone** (task #165). `Process.exitCode` does not wait for the stdout
+   listener, and on Windows it completed with the `complete` line still in
+   the pipe: a successful encode read as failed. `WorkerManager.exitAfterOutput`
+   (bounded) does it in the app, `WorkerHarness.runJob` in the tests
+   (`worker_exit_after_output_test.dart`).
 
 ---
 
@@ -3944,7 +3950,12 @@ else **downloads the deps release pinned in `app/assets/deps-version.json`**
 (opt out with `$VAPOURBOX_SKIP_DEPS_DOWNLOAD=1`), in the tier the app would
 pick (`$VAPOURBOX_DEPS_TIER` overrides it). The worker binary is found under
 `worker/target/{release,debug}` (CI's `cargo test`/`cargo build` produces debug).
-Subtitle heavy tests skip when the whisper add-on is absent.
+Subtitle heavy tests skip when the whisper add-on is absent. **The nightly
+installs the Whisper engine the app ships** (`app/assets/whisper-addon.json`,
+by `provision_whisper_test.dart` with `VAPOURBOX_PROVISION_WHISPER=1`, the
+app's own installer) on macOS, our pinned builds on Linux and Windows; never
+Homebrew's formula, which moved to 1.9.6 and failed the cue test on every
+macOS arm64 nightly (task #165; `addon_prefetch_test.dart` guards it).
 
 ```bash
 # Run the worker standalone (no test harness)

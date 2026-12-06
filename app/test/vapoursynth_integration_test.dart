@@ -1598,7 +1598,11 @@ Future<void> _runStressGraph(String vspipePath, String depsDir, String name,
   print('$label: ${(run.elapsed.inMilliseconds / 1000).toStringAsFixed(1)} s, '
       'exit ${r.exitCode}${run.exitStuck ? ' (stopped after its final line, task #122)' : ''}'
       '${run.outputSummary == null ? '' : '; ${run.outputSummary}'}');
-  expect(r.exitCode, 0,
+  // A run stuck in its exit is judged by its final line (task #165): an
+  // `Output N frames` line with no error before it means the graph ran to
+  // the end, so the race did not happen, even when the stuck process
+  // outlived its kill (task #159).
+  expect(run.ranToEnd, isTrue,
       reason: _stressFailure(name, r.exitCode, r.stderr.toString(), task));
 }
 

@@ -32,7 +32,7 @@ void main() {
     });
 
     test('the exit handler does nothing once a newer job has started', () {
-      final start = source.indexOf('_process!.exitCode.then(');
+      final start = source.indexOf('exitAfterOutput(_process!.exitCode');
       expect(start, greaterThan(-1), reason: 'exit handler not found');
       final body = source.substring(start, source.indexOf('} catch (e) {', start));
 
@@ -62,7 +62,7 @@ void main() {
       // matters here is that the handler actually routes through it and hands
       // over _cancelRequested — an earlier version computed the result inline
       // and put the cancelled flag in an unreachable branch.
-      final start = source.indexOf('_process!.exitCode.then(');
+      final start = source.indexOf('exitAfterOutput(_process!.exitCode');
       final body = source.substring(start, source.indexOf('} catch (e) {', start));
       expect(body, contains('completionFor('),
           reason: 'the exit handler must use the tested decision, not its own');
