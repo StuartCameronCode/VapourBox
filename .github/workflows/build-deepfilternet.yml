@@ -1,0 +1,215 @@
+name: Build DeepFilterNet
+
+# Builds deep-filter 0.5.6 (DeepFilterNet 3) from upstream's tag with one
+# change, Scripts/patches/deepfilternet-0.5.6-float-wav.patch: it writes its
+# output as 32-bit float WAV instead of 16-bit integer, which rounded the
+# quietest detail of the restored track to zero and clipped every peak over
+# 0 dBFS before loudness and the limiter could lower it (task #161,
+# docs/reports/task-161-deepfilternet-float-output). The patch also adds
+# "(VapourBox: 32-bit float WAV output, task #161)" to `--version`.
+#
+# Artifacts only: this workflow never creates or uploads to a release. The
+# files are hosted on the addon-models-v1 release beside their licence files
+# (docs/ADDONS.md, "Self-built helper programs"), and the deepfilternet
+# add-on manifest pins each binary by size and SHA-256.
+#
+# Pins: upstream's v0.5.6 commit, Rust 1.79.0 and the lock file as tagged
+# (`--locked`). 0.5.6 locks a `time` crate that does not compile on Rust 1.80
+# or later (E0282), so the toolchain is pinned rather than the lock updated.
+# The features are upstream's own release build's (its publish.yml).
+#
+# Runs on a dispatch, and on a push to any branch but main that changes this
+# file, the patch or the scripts it runs, so a branch can build before the
+# workflow exists on main.
+
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore:
+      - main
+    paths:
+      - .github/workflows/build-deepfilternet.yml
+      - Scripts/patches/deepfilternet-0.5.6-float-wav.patch
+      - Scripts/models/deepfilternet-third-party-licences.py
+      - Scripts/models/deepfilternet-selfcheck.py
+
+permissions:
+  contents: read
+
+env:
+  DFN_REPO: https://github.com/Rikorose/DeepFilterNet
+  DFN_COMMIT: 978576aa8400552a4ce9730838c635aa30db5e61
+  DFN_VERSION: 0.5.6
+  VB_BUILD: vb1
+  FEATURES: bin,tract,use-jemalloc,wav-utils,transforms,default-model
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-15
+            exe: ''
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+            exe: ''
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-22.04
+            exe: ''
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+            exe: ''
+          - target: x86_64-pc-windows-msvc
+            os: windows-2022
+            exe: '.exe'
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The add-on manifest's minOs on both Macs (upstream's builds target it).
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install musl tools
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          echo "CC_x86_64_unknown_linux_musl=musl-gcc" >> "$GITHUB_ENV"
+
+      # One Python everywhere: on the Windows runner `python3` can be the
+      # Microsoft Store stub, so the steps below call `python`.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Rust 1.79.0
+        uses: dtolnay/rust-toolchain@1.79.0
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Clone DeepFilterNet at the pinned commit
+        run: |
+          git init -q dfn
+          git -C dfn remote add origin "$DFN_REPO"
+          git -C dfn fetch -q --depth 1 origin "$DFN_COMMIT"
+          git -C dfn checkout -q FETCH_HEAD
+          head=$(git -C dfn rev-parse HEAD)
+          if [ "$head" != "$DFN_COMMIT" ]; then
+            echo "::error::HEAD is $head, not $DFN_COMMIT"
+            exit 1
+          fi
+
+      - name: Apply the float-output patch
+        run: git -C dfn apply --verbose "$GITHUB_WORKSPACE/Scripts/patches/deepfilternet-0.5.6-float-wav.patch"
+
+      - name: Build deep-filter
+        working-directory: dfn
+        run: |
+          rustc --version
+          cargo build --locked --profile=release --target "${{ matrix.target }}" --features "$FEATURES" -p deep_filter --bin deep-filter
+
+      - name: Name the binary
+        run: |
+          mkdir -p out
+          name="deep-filter-$DFN_VERSION-$VB_BUILD-${{ matrix.target }}${{ matrix.exe }}"
+          cp "dfn/target/${{ matrix.target }}/release/deep-filter${{ matrix.exe }}" "out/$name"
+          chmod +x "out/$name"
+          echo "BIN=out/$name" >> "$GITHUB_ENV"
+
+      - name: Check the deployment target
+        if: runner.os == 'macOS'
+        run: |
+          minos=$(otool -l "$BIN" | awk '/LC_BUILD_VERSION/{f=1} f && $1=="minos"{print $2; exit}')
+          echo "minos $minos"
+          if [ "$minos" != "13.0" ]; then
+            echo "::error::minos is $minos, the manifest says 13.0"
+            exit 1
+          fi
+
+      - name: Check the build writes float and keeps peaks over 0 dBFS
+        run: |
+          py=$(command -v python)
+          "$py" -I Scripts/models/deepfilternet-selfcheck.py "$BIN" "$RUNNER_TEMP/selfcheck"
+
+      - name: Third-party notices for this target
+        run: |
+          py=$(command -v python)
+          "$py" -I Scripts/models/deepfilternet-third-party-licences.py --manifest-path dfn/libDF/Cargo.toml --target "${{ matrix.target }}" --features "$FEATURES" --out "notices-${{ matrix.target }}.txt"
+
+      - name: Size and SHA-256
+        run: |
+          f=$(basename "$BIN")
+          if command -v sha256sum >/dev/null; then sum=$(sha256sum "$BIN" | cut -d' ' -f1); else sum=$(shasum -a 256 "$BIN" | cut -d' ' -f1); fi
+          size=$(wc -c < "$BIN" | tr -d ' ')
+          echo "$sum  $f" > "out/$f.sha256"
+          echo "$f size=$size sha256=$sum" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: deep-filter-${{ matrix.target }}
+          path: out/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: notices-${{ matrix.target }}
+          path: notices-${{ matrix.target }}.txt
+          if-no-files-found: error
+
+      - name: Upstream licence file
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          {
+            echo "deep-filter $DFN_VERSION (DeepFilterNet 3), built by VapourBox (task #161)"
+            echo "Source: $DFN_REPO at $DFN_COMMIT (tag v$DFN_VERSION)"
+            echo "Changed by VapourBox: deepfilternet-0.5.6-float-wav.patch (writes 32-bit float WAV;"
+            echo "adds a marker to --version). Third-party crates: LICENSE-DeepFilterNet-third-party.txt"
+            for f in LICENSE LICENSE-MIT LICENSE-APACHE; do
+              echo
+              echo "=============================================================================="
+              echo "$f"
+              echo "=============================================================================="
+              echo
+              cat "dfn/$f"
+            done
+          } > LICENSE-DeepFilterNet.txt
+
+      - uses: actions/upload-artifact@v5
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        with:
+          name: licence-upstream
+          path: LICENSE-DeepFilterNet.txt
+          if-no-files-found: error
+
+  addon-files:
+    name: licences and checksums
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          path: artifacts
+
+      - name: Merge the notices and collect the files to host
+        run: |
+          mkdir -p addon-files
+          python3 -I Scripts/models/deepfilternet-third-party-licences.py --merge artifacts/notices-*/notices-*.txt --out addon-files/LICENSE-DeepFilterNet-third-party.txt
+          cp artifacts/licence-upstream/LICENSE-DeepFilterNet.txt addon-files/
+          cp Scripts/patches/deepfilternet-0.5.6-float-wav.patch addon-files/
+          cat artifacts/deep-filter-*/*.sha256 | sort -k2 > addon-files/SHA256SUMS
+          cat addon-files/SHA256SUMS
+          ls -l addon-files artifacts/deep-filter-*
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: deepfilternet-addon-files
+          path: addon-files/
+          if-no-files-found: error

@@ -162,6 +162,62 @@ pub fn write_wav_f32(path: &Path, rate: u32, channels: u32, samples: &[f32]) -> 
     Ok(())
 }
 
+/// A WAV file's sample format, from its `fmt ` chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WavFormat {
+    /// 1 integer PCM, 3 IEEE float (the sub-format of `WAVE_FORMAT_EXTENSIBLE`).
+    pub tag: u16,
+    pub channels: u32,
+    pub rate: u32,
+    pub bits: u16,
+}
+
+impl WavFormat {
+    /// 16-bit integer PCM: what DeepFilterNet's stock 0.5.6 build writes
+    /// (task #161), rounding the quietest detail away and clipping above 0 dBFS.
+    pub fn is_int16(&self) -> bool {
+        self.tag == 1 && self.bits == 16
+    }
+}
+
+fn parse_fmt(body: &[u8]) -> Result<WavFormat> {
+    if body.len() < 16 {
+        bail!("short fmt chunk");
+    }
+    let u16_at = |i: usize| u16::from_le_bytes([body[i], body[i + 1]]);
+    let u32_at = |i: usize| u32::from_le_bytes([body[i], body[i + 1], body[i + 2], body[i + 3]]);
+    let mut tag = u16_at(0);
+    if tag == 0xFFFE {
+        if body.len() < 26 {
+            bail!("short extensible fmt chunk");
+        }
+        tag = u16_at(24);
+    }
+    Ok(WavFormat { tag, channels: u16_at(2) as u32, rate: u32_at(4), bits: u16_at(14) })
+}
+
+/// A WAV file's sample format, read from its header without reading its
+/// samples (chunks before `fmt ` are skipped by seeking).
+pub fn read_wav_format(path: &Path) -> Result<WavFormat> {
+    let mut f = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut head = [0u8; 12];
+    f.read_exact(&mut head).with_context(|| format!("read {}", path.display()))?;
+    if &head[..4] != b"RIFF" || &head[8..12] != b"WAVE" {
+        bail!("{} is not a RIFF/WAVE file", path.display());
+    }
+    loop {
+        let mut ch = [0u8; 8];
+        f.read_exact(&mut ch).with_context(|| format!("{} has no fmt chunk", path.display()))?;
+        let size = u32::from_le_bytes([ch[4], ch[5], ch[6], ch[7]]) as u64;
+        if &ch[..4] == b"fmt " {
+            let mut body = vec![0u8; size.min(64) as usize];
+            f.read_exact(&mut body).with_context(|| format!("read {}", path.display()))?;
+            return parse_fmt(&body).with_context(|| format!("read {}", path.display()));
+        }
+        f.seek(SeekFrom::Current((size + (size & 1)) as i64))?;
+    }
+}
+
 /// Read a WAV file of 16-bit integer or 32-bit float PCM (plain or
 /// `WAVE_FORMAT_EXTENSIBLE`), walking its chunks (`LIST` and the like are
 /// skipped, odd sizes padded). 16-bit is scaled by 1/32768, as FFmpeg reads
@@ -181,25 +237,19 @@ fn parse_wav_pcm(buf: &[u8]) -> Result<Pcm> {
         bail!("not a RIFF/WAVE file");
     }
     let mut pos = 12usize;
-    let mut fmt: Option<(u16, u32, u32, u16)> = None; // (kind 1 int / 3 float, channels, rate, bits)
+    let mut fmt: Option<WavFormat> = None;
     while pos + 8 <= buf.len() {
         let id = &buf[pos..pos + 4];
         let size = u32_at(pos + 4) as usize;
         let body = pos + 8;
         if id == b"fmt " {
-            if size < 16 || body + 16 > buf.len() {
-                bail!("short fmt chunk");
+            let end = (body + size).min(buf.len());
+            if size >= 2 && body + 2 <= buf.len() && u16_at(body) == 0xFFFE && size < 40 {
+                bail!("short extensible fmt chunk");
             }
-            let mut tag = u16_at(body);
-            if tag == 0xFFFE {
-                if size < 40 || body + 26 > buf.len() {
-                    bail!("short extensible fmt chunk");
-                }
-                tag = u16_at(body + 24);
-            }
-            fmt = Some((tag, u16_at(body + 2) as u32, u32_at(body + 4), u16_at(body + 14)));
+            fmt = Some(parse_fmt(&buf[body..end])?);
         } else if id == b"data" {
-            let (tag, channels, rate, bits) = fmt.context("data before fmt")?;
+            let WavFormat { tag, channels, rate, bits } = fmt.context("data before fmt")?;
             if body + size > buf.len() {
                 bail!("data chunk says {size} bytes, the file holds {}", buf.len() - body);
             }
@@ -554,6 +604,39 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_format_from_the_header_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.wav");
+        let s16 = [0u8; 8];
+        let list = [b"LIST".as_slice(), &3u32.to_le_bytes(), b"abc", &[0u8]].concat();
+        // A LIST chunk before fmt, as some writers put one.
+        let mut b = wav_bytes(&fmt(1, 2, 44_100, 16), &[], &s16, None);
+        b.splice(12..12, list.iter().copied());
+        std::fs::write(&p, &b).unwrap();
+        let f = read_wav_format(&p).unwrap();
+        assert_eq!(f, WavFormat { tag: 1, channels: 2, rate: 44_100, bits: 16 });
+        assert!(f.is_int16());
+
+        write_wav_f32(&p, 48_000, 2, &[1.5, -0.25]).unwrap();
+        let f = read_wav_format(&p).unwrap();
+        assert_eq!(f, WavFormat { tag: 3, channels: 2, rate: 48_000, bits: 32 });
+        assert!(!f.is_int16());
+
+        // WAVE_FORMAT_EXTENSIBLE with a 16-bit PCM sub-format counts as 16-bit.
+        let mut ext = fmt(0xFFFE, 1, 48_000, 16);
+        ext.extend_from_slice(&22u16.to_le_bytes());
+        ext.extend_from_slice(&16u16.to_le_bytes());
+        ext.extend_from_slice(&4u32.to_le_bytes());
+        ext.extend_from_slice(&1u16.to_le_bytes());
+        ext.extend_from_slice(&[0u8; 14]);
+        std::fs::write(&p, wav_bytes(&ext, &[], &s16[..4], None)).unwrap();
+        assert!(read_wav_format(&p).unwrap().is_int16());
+
+        std::fs::write(&p, b"RIFF\0\0\0\0WAVE").unwrap();
+        assert!(read_wav_format(&p).is_err());
+    }
+
+    #[test]
     fn a_truncated_or_unsupported_file_is_an_error() {
         let s16 = [0u8; 8];
         assert!(parse_wav_pcm(&wav_bytes(&fmt(1, 2, 48_000, 16), &[], &s16, Some(16))).is_err());
@@ -573,7 +656,8 @@ mod tests {
     }
 
     /// The driver against a stand-in helper that does what deep-filter -D
-    /// does to timing: 16-bit output, its tail dropped.
+    /// does to timing: its tail dropped, written 16-bit as the stock 0.5.6
+    /// build writes it (VapourBox's build writes float, task #161).
     fn fake_helper(tail: u64) -> impl FnMut(&Path, usize) -> Result<PathBuf> {
         move |inp, _k| {
             let pcm = read_wav_pcm(inp)?;
@@ -583,7 +667,7 @@ mod tests {
                 .iter()
                 .map(|s| ((s * 32767.0) as i16) as f32 / 32768.0)
                 .collect();
-            // Write as 16-bit, as deep-filter does.
+            // Write as 16-bit, as the stock deep-filter 0.5.6 does.
             let mut b = wav_bytes(
                 &fmt(1, pcm.channels as u16, pcm.rate, 16),
                 &[],

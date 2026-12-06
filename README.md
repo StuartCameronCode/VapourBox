@@ -314,7 +314,7 @@ VapourBox is a front end to other people's work. Thanks in particular to:
 - **Real-ESRGAN** general and x4plus/x2plus models by Xintao Wang, and **2xLiveActionV1_SPAN** by jcj83429 — upscaling models for real-world footage, optional downloads (BSD-3-Clause; Apache-2.0)
 - **whisper.cpp** by the ggml authors and OpenAI's **Whisper** models — speech recognition for subtitles, an optional download
 - **ONNX Runtime** by Microsoft Corporation, with **NumPy** by the NumPy Developers and, on Windows, Microsoft's **DirectML** — the AI runtime add-on that runs the optional AI models, an optional download
-- **DeepFilterNet** by Hendrik Schröter — speech enhancement for Audio Restoration, an optional download (MIT or Apache-2.0)
+- **DeepFilterNet** by Hendrik Schröter — speech enhancement for Audio Restoration, an optional download that VapourBox builds from its source so it writes 32-bit float sound (MIT or Apache-2.0)
 - **UVR-DeNoise-Lite** from Ultimate Vocal Remover's model repository (TRvlvr/model_repo) — soundtrack noise removal for Audio Restoration, an optional download whose model states no licence; its signal path is ported from **Ultimate Vocal Remover** (Anjok07, Aufr33), built on **vocal-remover** by tsurumeso, as copied in **python-audio-separator** by karaokenerds (MIT)
 - **cathar** by the cathar Authors — the adaptive de-hum behind Audio Restoration's tracking hum removal and the lag estimate behind its stereo alignment, ported into the worker (MIT or Apache-2.0)
 - **libdvdread** by VideoLAN — DVD reading

@@ -7545,7 +7545,8 @@ also refuses RF64 and anything past 4 GB.
   25–33 dB. A trim moves the start the same way.
 - **`-a` survives chunking**: it is a per-frame mix inside the model.
 - **Its output is 16-bit PCM at its input's rate**, not 48 kHz float, and
-  `-D` leaves each output 30 ms short.
+  `-D` leaves each output 30 ms short. (Upstream's build. From add-on 2.0.0
+  VapourBox builds its own, which writes float: task #161, below.)
 
 Five synthetic 10-minute programmes, one 8 GB M1; 60/120-minute one-run figures
 extrapolated, not run.
@@ -7636,3 +7637,38 @@ a timestamp jump, which a decode that counts samples ignores.
   in AVI, so it plays early by that much.
 
 Report: [docs/reports/task-160-convert-packet-gaps](reports/task-160-convert-packet-gaps/index.html).
+
+### DeepFilterNet wrote 16-bit sound: VapourBox builds it to write float (task #161, 2026-12-06)
+
+Upstream's `deep-filter` 0.5.6 is float inside, but `write_wav_arr2`
+(`libDF/src/wav_utils.rs`) hard-codes 16-bit integer: `(s * i16::MAX) as i16`,
+saturating and truncating toward zero, with no option to change it. In Audio
+Restoration that sits before loudness and the limiter, so:
+
+- **Peaks over 0 dBFS were clipped** before anything could lower them: speech
+  peaking at +4 dBFS came out with 45 samples pinned at full scale; the float
+  build keeps them (+1.86 dBFS).
+- **The quiet end was truncated**: in a fade the 16-bit output is 4–16 dB above
+  its own error at −80…−100 dBFS, and 44–100 % of its samples are exactly 0.
+  Inaudible alone; audible once loudness lifts a quiet capture.
+- **Headroom scaling is not neutral**: the input 6 dB down and doubled after
+  differs by 22.9 dB SDR (DeepFilterNet's output depends on level). **A 16-bit
+  round trip does nothing**: the loss is in the writer, and 16-bit input only
+  clips earlier.
+
+So the add-on (2.0.0) is VapourBox's build of 0.5.6 with
+`Scripts/patches/deepfilternet-0.5.6-float-wav.patch` (float writer, a marker
+in `--version`), built by `build-deepfilternet.yml` on five native runners and
+hosted on `addon-models-v1` with both licence files. Quantised as upstream's
+writer does, its output is upstream's (91 of 1.9 M samples one step off, a
+truncation boundary). Traps: 0.5.6's lock file needs **Rust ≤ 1.79** (`time`
+0.3.28, E0282 on 1.80+), and a local macOS build needs
+`MACOSX_DEPLOYMENT_TARGET=13.0` or its `minos` is the build machine's. The
+binary statically links 121–125 crates per target, all permissive; their
+notices ship as `LICENSE-DeepFilterNet-third-party.txt`. A 1.0.0 install
+is refused as out of date (the manifest bump); the worker also warns, never
+refuses, if a current install's program writes 16-bit anyway.
+
+Measured on macOS arm64, one speech clip and synthetic fades.
+
+Report: [docs/reports/task-161-deepfilternet-float-output](reports/task-161-deepfilternet-float-output/index.html).

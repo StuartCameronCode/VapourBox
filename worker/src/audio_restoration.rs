@@ -80,6 +80,13 @@
 //!    timing, so it sees the output's sound.
 //! 9. DeepFilterNet (a separate program, `-D` compensates its 30 ms delay;
 //!    a long track in overlapping chunks, one process each: `chunked_helper`).
+//!    The add-on is VapourBox's own build of deep-filter 0.5.6, which writes
+//!    32-bit float: the stock build writes 16-bit, rounding the quietest
+//!    detail to zero and clipping peaks over 0 dBFS before loudness and the
+//!    limiter could lower them (task #161). A 1.0.0 install (upstream's
+//!    build) is refused as out of date by `addons::require`; a 16-bit output
+//!    from a current one is warned about ([`DEEP_FILTER_16_BIT_WARNING`]),
+//!    never refused.
 //! 10. `loudnorm` (two passes, linear), `aresample` back from its 192 kHz.
 //! 11. `alimiter` with `latency=1` (otherwise it delays by its attack time)
 //!     and `level=0` (otherwise it normalises back up to 0 dBFS).
@@ -133,9 +140,16 @@ pub const UVR_MODEL_FILE: &str = "audio-uvr-denoise-lite.onnx";
 pub const UVR_SCRIPT: &str = "audio_uvr_denoise.py";
 
 /// The rate the rendered track has when DeepFilterNet runs. DeepFilterNet
-/// works at 48 kHz internally but writes 16-bit PCM at its *input's* rate;
-/// the finish run's `aresample` takes that to 48 kHz (task #156).
+/// works at 48 kHz internally but writes at its *input's* rate (32-bit float
+/// in VapourBox's build, task #161); the finish run's `aresample` takes that
+/// to 48 kHz (task #156).
 pub const DEEP_FILTER_RATE: u32 = 48_000;
+
+/// Logged once a job when DeepFilterNet wrote 16-bit sound: the installed
+/// program is not VapourBox's build (task #161). An install of add-on 1.0.0,
+/// upstream's build, never gets here: `addons::require` refuses it as out
+/// of date. This catches a program replaced by hand.
+pub const DEEP_FILTER_16_BIT_WARNING: &str = "DeepFilterNet wrote 16-bit sound: the installed program is not VapourBox's build of the add-on, which writes 32-bit float. Quiet passages lose detail and peaks above 0 dBFS were clipped before loudness and the limiter. Reinstall DeepFilterNet in Settings \u{2192} Add-ons.";
 
 /// DeepFilterNet runs on pieces of the track (task #156): `deep-filter` holds
 /// its whole input in memory (~69 MB a minute of 48 kHz stereo; ~8 GB for two
@@ -2063,6 +2077,7 @@ impl AudioRestorer {
             let out = work.join("dfn.f32");
             let dfn_dir = work.join("dfn");
             std::fs::create_dir_all(&dfn_dir)?;
+            let mut checked = false;
             crate::chunked_helper::run_chunked(
                 &current,
                 &out,
@@ -2077,6 +2092,10 @@ impl AudioRestorer {
                     let written = dfn_dir.join(wav.file_name().unwrap());
                     if !written.exists() {
                         bail!("DeepFilterNet wrote no output at {}", written.display());
+                    }
+                    if !checked {
+                        checked = true;
+                        self.check_deep_filter_output(&written);
                     }
                     Ok(written)
                 },
@@ -2097,6 +2116,7 @@ impl AudioRestorer {
             if !current.exists() {
                 bail!("DeepFilterNet wrote no output at {}", current.display());
             }
+            self.check_deep_filter_output(&current);
         }
         if !plan.single_pass() {
             let measured = match plan.measure_args(&current) {
@@ -2767,6 +2787,17 @@ impl AudioRestorer {
             bail!("exited with {status}:\n{}", last[last.len().saturating_sub(8)..].join("\n"));
         }
         Ok(())
+    }
+
+    /// Warn when DeepFilterNet's output is 16-bit integer (not VapourBox's
+    /// build, task #161). Never fails the job:
+    /// an unreadable header is left to the reader that follows.
+    fn check_deep_filter_output(&self, path: &Path) {
+        if let Ok(f) = crate::chunked_helper::read_wav_format(path) {
+            if f.is_int16() {
+                self.log(LogLevel::Warning, DEEP_FILTER_16_BIT_WARNING);
+            }
+        }
     }
 
     /// Run a helper program (DeepFilterNet) with indeterminate progress.

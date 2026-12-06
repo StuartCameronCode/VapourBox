@@ -94,10 +94,14 @@ DeepFilterNet — MIT OR Apache-2.0 (at your option)
   with the DeepFilterNet 3 model built in. The repository's code and model
   are dual-licensed under the MIT licence (LICENSE-MIT) or the Apache License
   2.0 (LICENSE-APACHE). NOT distributed with VapourBox: an optional add-on,
-  downloaded unmodified from the project's own v0.5.6 GitHub release only when
-  the user asks (Settings → Add-ons). The program statically includes the
-  Rust libraries it is built from (among them Sonos' tract), each under the
-  licence stated in its own crate.
+  downloaded only when the user asks (Settings → Add-ons). VapourBox builds
+  it from the project's v0.5.6 source with one change (it writes 32-bit float
+  WAV; the patch, Scripts/patches/deepfilternet-0.5.6-float-wav.patch, is
+  published beside the binaries) and hosts it on its addon-models-v1 release,
+  with the licence texts (LICENSE-DeepFilterNet.txt) and the notices of the
+  Rust libraries the program statically includes, among them Sonos' tract
+  (LICENSE-DeepFilterNet-third-party.txt), each under the licence stated in
+  its own crate.
 
 UVR-DeNoise-Lite model — No licence stated
   Published by TRvlvr/model_repo (Ultimate Vocal Remover's model repository)
