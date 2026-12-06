@@ -82,6 +82,12 @@ jobs:
           sudo apt-get install -y musl-tools
           echo "CC_x86_64_unknown_linux_musl=musl-gcc" >> "$GITHUB_ENV"
 
+      # One Python everywhere: on the Windows runner `python3` can be the
+      # Microsoft Store stub, so the steps below call `python`.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Install Rust 1.79.0
         uses: dtolnay/rust-toolchain@1.79.0
         with:
@@ -128,12 +134,12 @@ jobs:
 
       - name: Check the build writes float and keeps peaks over 0 dBFS
         run: |
-          py=$(command -v python3 || command -v python)
+          py=$(command -v python)
           "$py" -I Scripts/models/deepfilternet-selfcheck.py "$BIN" "$RUNNER_TEMP/selfcheck"
 
       - name: Third-party notices for this target
         run: |
-          py=$(command -v python3 || command -v python)
+          py=$(command -v python)
           "$py" -I Scripts/models/deepfilternet-third-party-licences.py --manifest-path dfn/libDF/Cargo.toml --target "${{ matrix.target }}" --features "$FEATURES" --out "notices-${{ matrix.target }}.txt"
 
       - name: Size and SHA-256
