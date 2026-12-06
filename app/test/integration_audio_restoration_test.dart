@@ -10,6 +10,7 @@
 @Tags(['heavy'])
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -772,6 +773,118 @@ void main() {
       expect(after.length, 8 * _rate);
     }, timeout: const Timeout(Duration(minutes: 25)));
   });
+
+  // Task #161: the add-on is VapourBox's build of deep-filter 0.5.6, which
+  // writes 32-bit float. Upstream's writes 16-bit integer: every sample on
+  // the 16-bit grid (the quietest detail truncated to zero) and every peak
+  // over 0 dBFS clipped before loudness and the limiter could lower it.
+  group('DeepFilterNet writes float (task #161)', () {
+    late String src;
+    late String plain;
+    setUpAll(() async {
+      final dir = await WorkerHarness.ensureAddon('deepfilternet');
+      final manifest = jsonDecode(
+          File(p.join(WorkerHarness.repoRoot, 'app', 'assets', 'addons', 'deepfilternet.json')).readAsStringSync());
+      final platform = WorkerHarness.platform;
+      final file = (manifest['files'] as List).firstWhere((f) => (f['platforms'] as List).contains(platform));
+      final r = await Process.run(p.join(dir.path, file['name'] as String), ['--version']);
+      expect(r.stdout as String, contains('(VapourBox: 32-bit float WAV output, task #161)'),
+          reason: 'the installed deep-filter is not VapourBox\'s build: ${r.stdout}${r.stderr}');
+      src = await _hotSpeechFadeFixture();
+      plain = await _encode(AudioFixtures.job(src, {'deepFilter': true}, label: 'deepfilternet_float_plain'),
+          timeout: const Duration(minutes: 8));
+    });
+
+    test('the quiet end keeps its low bits', () async {
+      // Loudness and limiter off: nothing after DeepFilterNet changes a
+      // sample (the rate is already 48 kHz), and the restored track is
+      // 24-bit FLAC. The last 3 s fade from 34 to 60 dB below the start.
+      final out = await AudioFixtures.decode(plain);
+      var nonZero = 0, onGrid = 0;
+      for (final ch in out) {
+        for (var i = 11 * _rate; i < 14 * _rate && i < ch.length; i++) {
+          final v = ch[i] * 32768;
+          if (v == 0) continue;
+          nonZero++;
+          if (v == v.roundToDouble()) onGrid++;
+        }
+      }
+      expect(nonZero, greaterThan(_rate), reason: 'DeepFilterNet left almost nothing of the fade to judge');
+      final share = onGrid / nonZero;
+      // 24-bit samples land on the 16-bit grid 1 time in 256: VapourBox's
+      // build measured 0.18%, upstream's 100% (with a third as many samples
+      // left non-zero; macOS arm64, docs/reports/task-161-deepfilternet-float-output).
+      expect(share, lessThan(0.05),
+          reason: '${(share * 100).toStringAsFixed(1)}% of the fade\'s samples are on the 16-bit grid');
+    }, timeout: const Timeout(Duration(minutes: 15)));
+
+    test('peaks over 0 dBFS reach loudness unclipped', () async {
+      // Loudness to -30 LUFS lowers the track by one gain (loudnorm's
+      // linear mode), so the peak over that gain is DeepFilterNet's own
+      // peak: +2.0 dBFS from VapourBox's build on this speech, 0.27 dBFS
+      // from upstream's (its clipped plateaus, rounded by the resampling
+      // around loudnorm; macOS arm64). Only the unfaded first 7 s are encoded:
+      // with the fade the loudness range exceeds LRA 11 and loudnorm falls
+      // back to its dynamic mode, which is not one gain. The gain is the
+      // level ratio to the plain track over the same 7 s, where the 24-bit
+      // plain track clips only DeepFilterNet's few dozen peaks.
+      final quiet = await _encode(
+          AudioFixtures.job(src, {'deepFilter': true, 'loudnessNormalize': true, 'loudnessTarget': -30.0},
+              label: 'deepfilternet_float_loudness',
+              extra: {'startFrame': 0, 'endFrame': 174, 'totalFrames': 175}),
+          timeout: const Duration(minutes: 8));
+      final a = await AudioFixtures.decode(plain, mono: true);
+      final b = await AudioFixtures.decode(quiet, mono: true);
+      double rms(Float32List x) {
+        var sum = 0.0;
+        for (var i = _rate ~/ 2; i < 6 * _rate; i++) {
+          sum += x[i] * x[i];
+        }
+        return math.sqrt(sum / (5.5 * _rate));
+      }
+      final gain = rms(b.first) / rms(a.first);
+      final stereo = await AudioFixtures.decode(quiet);
+      var peak = 0.0;
+      for (final ch in stereo) {
+        for (var i = 0; i < ch.length; i++) {
+          peak = math.max(peak, ch[i].abs());
+        }
+      }
+      final before = 20 * math.log(peak / gain) / math.ln10;
+      expect(gain, lessThan(0.5), reason: 'loudness did not lower the track (gain $gain)');
+      expect(before, greaterThan(0.8),
+          reason: 'DeepFilterNet\'s peak before loudness was ${before.toStringAsFixed(2)} dBFS: clipped at 0 dBFS?');
+    }, timeout: const Timeout(Duration(minutes: 15)));
+  });
+}
+
+/// Speech from small_clip.mp4 (5–19 s), the peak of its first 7 s at +4
+/// dBFS, over white hiss at about -57 dBFS RMS: 7 s as it is, then 7 s
+/// fading by 60 dB (task #161). Stored as float PCM in MKV, so the peaks
+/// over 0 dBFS reach the worker.
+Future<String> _hotSpeechFadeFixture() async {
+  final out = p.join(AudioFixtures.dir.path, 'hot_speech_fade.mkv');
+  if (File(out).existsSync()) return out;
+  final clip = p.join(WorkerHarness.repoRoot, 'Tests', 'TestResources', 'small_clip.mp4');
+  final speech = p.join(AudioFixtures.dir.path, 'hot_speech_fade_speech.wav');
+  await AudioFixtures.ffmpeg(
+      ['-ss', '5', '-t', '14', '-i', clip, '-vn', '-ac', '2', '-ar', '$_rate', '-c:a', 'pcm_f32le', speech]);
+  final r = await Process.run(WorkerHarness.ffmpegPath,
+      ['-hide_banner', '-nostats', '-t', '7', '-i', speech, '-af', 'volumedetect', '-f', 'null', '-'],
+      environment: WorkerHarness.ffmpegEnv);
+  final max = double.parse(RegExp(r'max_volume:\s*(-?[\d.]+) dB').firstMatch(r.stderr as String)!.group(1)!);
+  await AudioFixtures.ffmpeg([
+    '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=25:d=14',
+    '-i', speech,
+    '-filter_complex',
+    '[1:a]volume=${(4 - max).toStringAsFixed(2)}dB[s];'
+        'anoisesrc=c=white:a=0.0025:r=$_rate:d=14:seed=7,pan=stereo|c0=c0|c1=c0[n];'
+        "[s][n]amix=inputs=2:normalize=0,volume='pow(10\\,-3*max(0\\,t-7)/7)':eval=frame[a]",
+    '-map', '0:v', '-map', '[a]',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast',
+    '-c:a', 'pcm_f32le', '-t', '14', out,
+  ]);
+  return out;
 }
 
 /// Chunked vs one-run DeepFilterNet: the largest difference allowed, in

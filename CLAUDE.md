@@ -3245,7 +3245,8 @@ Rules, from docs/reports/2026-11-audio-restoration:
   (`restored_passthrough_codec`, which returns its own `RestoredTrackCodec`:
   `AudioCodec::Pcm` is the user's Convert choice and stays `pcm_s16le` on the
   wire; the per-container choice is the table's `restoredPassthrough`, see
-  "Output capabilities"). No restored track is 16-bit. The render is f32; ffmpeg's FLAC from it
+  "Output capabilities"). No restored track is 16-bit (before add-on 2.0.0,
+  upstream's DeepFilterNet build made one 16-bit, task #161). The render is f32; ffmpeg's FLAC from it
   is already 24-bit, and the same render as FLAC/MKV and 24-bit PCM in
   MOV/MKV/AVI decodes bit-identical. 24-bit PCM in AVI can only be
   `WAVE_FORMAT_EXTENSIBLE`; Video for Windows, DirectShow, Media Foundation
@@ -3301,12 +3302,46 @@ Rules, from docs/reports/2026-11-audio-restoration:
   - The network is trained on real sound: on synthetic tones over white
     hiss it removed ~1 dB. Its heavy tests use small_clip.mp4's speech and
     music (`integration_audio_restoration_test.dart`, group "UVR-DeNoise-Lite").
-- **DeepFilterNet is the `deepfilternet` manifest add-on** (upstream
-  deep-filter 0.5.6 binaries pinned by hash, MIT OR Apache-2.0, `minOs` 13.0
-  on macOS since upstream builds target it). The worker checks it in
+- **DeepFilterNet is the `deepfilternet` manifest add-on** (MIT OR
+  Apache-2.0, `minOs` 13.0 on macOS). The worker checks it in
   `AudioRestorer::plan` (`DEEP_FILTER_FEATURE`), **not** in
   `required_addons()`: that list gates the script generator, and a preview
   must never be refused for an audio add-on.
+- **The add-on is VapourBox's own build of deep-filter 0.5.6, which writes
+  32-bit float (task #161, add-on 2.0.0).** Upstream's writes 16-bit integer
+  (`write_wav_arr2`, no option), clipping every peak over 0 dBFS and
+  truncating the quiet end before loudness and the limiter. The rules:
+  - **Built by `.github/workflows/build-deepfilternet.yml`** from upstream's
+    commit `978576aa` (checked after the fetch) with
+    `Scripts/patches/deepfilternet-0.5.6-float-wav.patch` (the float writer
+    and `(VapourBox: 32-bit float WAV output, task #161)` in `--version`),
+    `--locked`, upstream's release features, on five native runners.
+    **Rust 1.79.0, pinned**: 0.5.6's locked `time` 0.3.28 fails on 1.80+
+    (E0282); never `cargo update` the lock instead. Both Macs build with
+    `MACOSX_DEPLOYMENT_TARGET=13.0` (checked), or `minos` is the build
+    machine's.
+  - **Artifacts only**: the workflow never touches a release. The binaries
+    (`deep-filter-0.5.6-vb1-<target>`), the patch, `LICENSE-DeepFilterNet.txt`
+    and `LICENSE-DeepFilterNet-third-party.txt` are uploaded to
+    `addon-models-v1` (never with `--clobber`) and the manifest pins each
+    binary by size and SHA-256. A rebuild is a new build number (`vb2`) and
+    a manifest `version` bump, never a replaced file.
+  - **Every runner self-checks** (`Scripts/models/deepfilternet-selfcheck.py`:
+    the marker, float output, a peak over 0 dBFS kept), and
+    `Scripts/models/deepfilternet-third-party-licences.py` writes the
+    statically linked crates' notices from `cargo tree`, failing on a licence
+    that is not permissive or a crate with no licence file (`crunchy` and
+    `realfft` are listed by hand).
+  - **Never scale around DeepFilterNet to make headroom**: its result depends
+    on level (22.9 dB SDR at −6 dB). A 16-bit round trip fixes nothing.
+  - **A 1.0.0 install (upstream's build) is refused as out of date** by
+    `addons::require`, like any manifest bump, and the app offers 2.0.0. A
+    current install whose program still writes 16-bit integer (replaced by
+    hand) is **warned about, never refused** (`DEEP_FILTER_16_BIT_WARNING`,
+    from `chunked_helper::read_wav_format`). `integration_audio_restoration_test.dart`'s
+    "DeepFilterNet writes float" group (heavy) checks the low bits of a fade
+    and the peak before loudness, and the installed program's marker
+    (docs/reports/task-161-deepfilternet-float-output).
 - **DeepFilterNet runs in chunks on a track longer than one (task #156)**:
   `deep-filter` holds its whole input (~69 MB a minute of 48 kHz stereo,
   ~8 GB for two hours) and reads WAV through hound (no RF64, nothing past
@@ -3322,8 +3357,9 @@ Rules, from docs/reports/2026-11-audio-restoration:
   start point (a trim too) gives a different trajectory; the warm-up brings
   a chunk to 43–66 dB SDR against the one-run output, with the same result
   against the clean programme. Don't shorten the warm-up to save time
-  without the report's probe re-run. `deep-filter` writes **16-bit PCM at
-  its input's rate** (not 48 kHz); the finish run's `aresample` follows.
+  without the report's probe re-run. `deep-filter` writes **at its input's
+  rate** (not 48 kHz; 32-bit float in our build, task #161); the finish
+  run's `aresample` follows.
   `VAPOURBOX_DFN_CHUNK_SECS` overrides the core for tests
   (docs/reports/task-156-deepfilternet-chunking).
 - **No built-in preset turns it on** (audited when it shipped): every step

@@ -96,8 +96,8 @@ A plain file (not an archive entry, not in a `python` add-on) marked
 `deep-filter` (`app/assets/addons/deepfilternet.json`) is the first. On install
 the app sets its executable bit (downloads have none) and, on macOS, signs it
 ad hoc when `codesign --verify` fails: Apple Silicon refuses to run an unsigned
-arm64 binary, and upstream builds are often unsigned (DeepFilterNet's Intel one
-is; its arm64 one is linker-signed and left alone). Quarantine is cleared with
+arm64 binary, and builds made elsewhere are often unsigned (upstream's Intel
+DeepFilterNet was; a Rust arm64 build is linker-signed and left alone). Quarantine is cleared with
 the rest of the install. Each platform's program can keep upstream's own file
 name: the worker finds it with `addons::Manifest::executable_for(platform)`.
 
@@ -179,6 +179,34 @@ VAPOURBOX_ADDON_MIRROR=$PWD/addon-staging \
 VAPOURBOX_DEPS_DIR=$PWD/deps/macos-arm64 \
   (cd app && flutter test test/integration_<feature>_test.dart)
 ```
+
+### Self-built helper programs
+
+A program upstream publishes, but not the way VapourBox needs it, is rebuilt
+from upstream's source with a committed patch and hosted beside the models.
+DeepFilterNet is the first (task #161): upstream's deep-filter 0.5.6 writes
+16-bit integer WAV, so `.github/workflows/build-deepfilternet.yml` builds it
+from the tag's commit with `Scripts/patches/deepfilternet-0.5.6-float-wav.patch`
+(32-bit float output, and a marker in `--version`). The rules:
+
+- **Pin everything that shapes the binary**: upstream's full commit (checked
+  after the fetch), the toolchain (Rust 1.79.0 for 0.5.6, whose locked `time`
+  crate does not compile on 1.80+), `--locked`, upstream's own release
+  features, and the macOS deployment target the manifest's `minOs` names
+  (without `MACOSX_DEPLOYMENT_TARGET` a local build says the build machine's
+  macOS).
+- **The workflow builds artifacts only**: names carrying our build number
+  (`deep-filter-0.5.6-vb1-<target>`), each checked by a committed script
+  (`Scripts/models/deepfilternet-selfcheck.py`: the marker, float output, a
+  peak above 0 dBFS kept) on its own runner. It never touches a release.
+- **Hosted on `addon-models-v1`** like a converted model, with the patch,
+  `LICENSE-DeepFilterNet.txt` (upstream's licence files) and
+  `LICENSE-DeepFilterNet-third-party.txt`: the statically linked crates'
+  licences and notices, written per target by
+  `Scripts/models/deepfilternet-third-party-licences.py`, which fails on a
+  crate whose licence is not permissive or that ships no licence file.
+- A manifest `version` bump makes every older install count as missing, so
+  the app offers the new build (DeepFilterNet's add-on went to 2.0.0).
 
 ### The conversion environment
 

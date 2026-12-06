@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepFilterNet Writes Float</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f3f0; --surface-1: #fcfcfb; --border: #dddcd7;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+    --code-bg: #efeeea; --best: #e3f1e6; --bad: #f6e3e1; --warn: #9a6700;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #121211; --surface-1: #1a1a19; --border: #34332f;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #96958c;
+      --code-bg: #242422; --best: #1d3324; --bad: #3a2321; --warn: #d9a400;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 44px 0 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+  .sub { color: var(--text-secondary); margin: 0 0 20px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  .limit { border-left: 3px solid var(--warn); padding: 6px 12px; margin: 12px 0; color: var(--text-secondary); }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; margin: 14px 0 22px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 4px 10px; text-align: right; }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+  tr.best td { background: var(--best); }
+  tr.bad td { background: var(--bad); }
+  figure { margin: 18px 0 26px; }
+  figure img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+  figcaption { color: var(--text-secondary); font-size: 13.5px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Task #161: DeepFilterNet wrote 16-bit sound — rebuild it to write float</h1>
+<p class="sub">2026-12-06 · task 161 (from task #156) · deep-filter 0.5.6 (the <code>deepfilternet</code>
+add-on, 1.0.0 upstream's build, 2.0.0 VapourBox's) · ffmpeg 9.0.2 · Apple M1, macOS arm64 · scripts in
+<code>scripts/</code> (<code>run.sh</code> reproduces every number and image in sections 2–5)</p>
+
+<div class="card">
+<p><b>Question.</b> Audio Restoration renders in 32-bit float from start to finish, except DeepFilterNet's
+step: upstream's <code>deep-filter</code> wrote its output as 16-bit integer WAV. Does that cost anything
+measurable, and how should it be fixed: an upstream switch, scaling around it, or a rebuilt program?</p>
+<p><b>Answer.</b> It costs two things, both before loudness and the limiter, which come after DeepFilterNet:
+<b>every peak above 0 dBFS was clipped</b> (45 samples pinned at full scale on speech peaking at +4 dBFS;
+the float build keeps them, up to +1.86 dBFS), and <b>the quiet end was truncated to the 16-bit grid</b>
+(in a fade, the 16-bit output is 4–16 dB above its own error at −80…−100 dBFS and exactly zero in
+44–100 % of samples). deep-filter 0.5.6 has no option for its output format; only its writer is 16-bit.
+Scaling the input to make headroom changes DeepFilterNet's result (22.9 dB SDR at −6 dB), and converting
+to 16-bit before it and back after changes nothing (or makes the clipping happen earlier).
+<b>VapourBox now builds deep-filter 0.5.6 from upstream's tag with a two-line patch to its writer</b> and
+hosts it as version 2.0.0 of the add-on. Quantised the way upstream quantises, its output is upstream's,
+sample for sample (91 of 1.9 M samples one step apart).</p>
+</div>
+
+<h2>1. What upstream does</h2>
+<p>At tag <code>v0.5.6</code> (commit <code>978576aa8400552a4ce9730838c635aa30db5e61</code>),
+<code>libDF/src/bin/enhance_wav.rs</code> reads any WAV through hound (float input stays float, values above
+1.0 included), resamples to 48 kHz if needed, runs the model, resamples back to the input's rate and calls
+<code>write_wav_arr2</code> in <code>libDF/src/wav_utils.rs</code>, which hard-codes the format:</p>
+<pre>bits_per_sample: 16,
+sample_format: hound::SampleFormat::Int,
+...
+writer.write_sample((s * i16::MAX as f32) as i16)?;</pre>
+<p>Rust's <code>as</code> saturates, so anything past ±1.0 becomes ±32767/−32768, and truncates toward zero,
+so the error is up to a whole step (not half) and undithered: everything smaller than 1/32767 becomes 0.
+<code>deep-filter --help</code> offers no output format, and nothing else in 0.5.6 writes float. Everything
+inside the program is <code>f32</code>; only the writer is 16-bit.</p>
+<p>The patch (<code>Scripts/patches/deepfilternet-0.5.6-float-wav.patch</code>) writes
+<code>bits_per_sample: 32</code>, <code>SampleFormat::Float</code>, <code>write_sample(*s)</code>, and adds
+<code>(VapourBox: 32-bit float WAV output, task #161)</code> to <code>--version</code>. hound writes float
+as <code>WAVE_FORMAT_EXTENSIBLE</code>, which the worker's reader (task #156) already reads.</p>
+
+<h2>2. Clipping: speech peaking at +4 dBFS</h2>
+<p>20 s of speech from <code>small_clip.mp4</code> (from 5 s; the rest of the clip is music), 48 kHz
+stereo, its peak at +4 dBFS (what a hot source, a channel fix or declipping can hand on), with hiss at
+−54 dBFS RMS. Both programs run as the worker runs them: <code>-D -a 100</code>, float WAV in.</p>
+<div class="tablewrap"><table>
+<caption>The same input through both builds</caption>
+<tr><th>Build</th><th>Output</th><th>Peak</th><th>Samples at or past full scale</th></tr>
+<tr class="bad"><td>upstream's (add-on 1.0.0)</td><td><code>pcm_s16le</code></td><td>0.00 dBFS</td><td>45 pinned at ±32767</td></tr>
+<tr class="best"><td>VapourBox's (add-on 2.0.0)</td><td><code>pcm_f32le</code></td><td>+1.86 dBFS</td><td>the same 45, kept above 0 dBFS</td></tr>
+</table></div>
+<figure><a href="img/1-clipped-peak.png"><img src="img/1-clipped-peak.png" alt="Waveform around the loudest sample"></a>
+<figcaption>Figure 1. 4 ms around the loudest sample of the left channel. The two builds agree everywhere
+except where the float output passes −1.0: there upstream's 16-bit output is flat at full scale.
+Loudness and the limiter, which come after DeepFilterNet, can lower the float peak; they could only
+lower the flat top.</figcaption></figure>
+<p><b>Only the writer changed.</b> Quantising the float build's output as upstream's writer does
+(<code>trunc(y × 32767)</code>, saturated) gives upstream's output exactly on the fade below, and on this
+input all but 91 of 1,917,120 samples, each one step off: a truncation boundary, where floating-point
+differences between the two compilers (Rust 1.79 here, upstream's own) land a sample on the other side.</p>
+
+<h2>3. The 16-bit floor: a fade</h2>
+<p>The same programme (speech peaking at −12 dBFS, with its hiss) fading by 60 dB over the 20 s, as a quiet
+ending on a tape. The SNR is upstream's 16-bit output against the float build's output, per 2 s window;
+the level is the float output's.</p>
+<figure><a href="img/2-fade-16-bit-snr.png"><img src="img/2-fade-16-bit-snr.png" alt="SNR of the 16-bit output by level"></a>
+<figcaption>Figure 2. Upstream's 16-bit output against the float output, by the window's level. About 1 dB
+of SNR per dB of level, as truncation predicts: 16 dB at −80 dBFS, 4 dB at −100. At the default
+<code>-a 100</code> DeepFilterNet itself pushes the end of the fade far below that (−114 dBFS and down),
+where the 16-bit output is all zeros (SNR 0 dB).</figcaption></figure>
+<div class="tablewrap"><table>
+<caption>The fade at <code>-a 24</code>: upstream's output against the float build's</caption>
+<tr><th>Window</th><th>Level (float)</th><th>16-bit SNR</th><th>16-bit samples exactly 0</th></tr>
+<tr><td>0–2 s</td><td>-62.1 dBFS</td><td>33.0 dB</td><td>7 %</td></tr>
+<tr><td>2–4 s</td><td>-43.5 dBFS</td><td>51.7 dB</td><td>15 %</td></tr>
+<tr><td>4–6 s</td><td>-82.2 dBFS</td><td>13.5 dB</td><td>44 %</td></tr>
+<tr><td>6–8 s</td><td>-92.7 dBFS</td><td>6.5 dB</td><td>85 %</td></tr>
+<tr><td>8–10 s</td><td>-89.1 dBFS</td><td>9.3 dB</td><td>77 %</td></tr>
+<tr><td>10–12 s</td><td>-85.4 dBFS</td><td>11.1 dB</td><td>56 %</td></tr>
+<tr><td>12–14 s</td><td>-90.9 dBFS</td><td>9.6 dB</td><td>84 %</td></tr>
+<tr><td>14–16 s</td><td>-99.8 dBFS</td><td>4.0 dB</td><td>96 %</td></tr>
+<tr><td>16–18 s</td><td>silent (DeepFilterNet wrote 0)</td><td>—</td><td>100 %</td></tr>
+<tr><td>18–20 s</td><td>silent (DeepFilterNet wrote 0)</td><td>—</td><td>100 %</td></tr>
+</table></div>
+<p class="limit"><b>What this does and doesn't show.</b> −80 dBFS is inaudible on its own. It matters when
+something raises it: loudness normalisation of a quiet capture (a 30 dB gain brings −90 dBFS to −60),
+or an editor's gain later. The renderer is float everywhere else and the restored track is 24-bit for
+this reason (docs/reports/2026-11-intermediate-pcm-depth). One speech clip and synthetic fades; the
+16-bit error does not depend on the material, only on level.</p>
+
+<h2>4. Alternatives measured and rejected</h2>
+<p><b>Scaling for headroom.</b> Turning the input down before DeepFilterNet and back up after would keep the
+peaks under 0 dBFS. But DeepFilterNet's result depends on level: the +4 dBFS input at −6 dB, doubled after,
+differs from the unscaled run by <b>22.9 dB SDR</b> (largest difference 2,849 16-bit steps),
+both through the float build, measured only where neither is near full scale. A per-file headroom would make
+the enhancement depend on the file's peak.
+<i>Correction:</i> the plan quoted 23.2 dB from upstream's 16-bit build; the float build gives 22.9 dB.</p>
+<p><b>16-bit before, float after.</b> deep-filter already takes float input; the loss is in its writer, so
+converting its input to 16-bit and its output back to float restores nothing:</p>
+<div class="tablewrap"><table>
+<caption>Upstream's build fed 16-bit input, against today's float input (reference: the float build)</caption>
+<tr><th>Input</th><th>Route</th><th>Pinned at full scale</th><th>Peak</th><th>Largest difference from the float build</th></tr>
+<tr><td>+4 dBFS speech, <code>-a 100</code></td><td>float in (today)</td><td>45</td><td>+0.00 dBFS</td><td>7,843 steps</td></tr>
+<tr><td>+4 dBFS speech, <code>-a 100</code></td><td>16-bit in, float after</td><td>0</td><td>-0.52 dBFS</td><td>11,290 steps</td></tr>
+<tr><td>the fade, <code>-a 24</code></td><td>float in (today)</td><td>0</td><td>-25.73 dBFS</td><td>1 steps</td></tr>
+<tr><td>the fade, <code>-a 24</code></td><td>16-bit in, float after</td><td>0</td><td>-25.73 dBFS</td><td>3 steps</td></tr>
+</table></div>
+<p>On the fade the two routes are the same to within 0.2 dB of SNR. On the hot speech the clip moves in front
+of DeepFilterNet: nothing in the output is pinned only because the input was flattened first, and the model
+enhances a clipped waveform, further from the float build than today's output.</p>
+<p><b>A guard only</b> (warn and do nothing else) fixes nothing; the worker does warn when the output is
+16-bit anyway (section 6).</p>
+
+<h2>5. Through the worker</h2>
+<p>The heavy tests in <code>integration_audio_restoration_test.dart</code> ("DeepFilterNet writes float")
+encode a 14 s fixture (the speech, its first 7 s peaking at +4 dBFS, then a 60 dB fade) with Speech
+enhancement on, into MKV (24-bit FLAC), and measure the output. Run on macOS arm64 with each build installed
+as the add-on:</p>
+<div class="tablewrap"><table>
+<caption>The encoded restored track</caption>
+<tr><th>Build</th><th>Last 3 s of the fade: non-zero samples on the 16-bit grid</th><th>Peak before loudness (−30 LUFS, limiter off)</th></tr>
+<tr class="bad"><td>upstream's</td><td>100 % (67,095 non-zero samples)</td><td>+0.27 dBFS (its flat tops, rounded by the resampling around <code>loudnorm</code>)</td></tr>
+<tr class="best"><td>VapourBox's</td><td>0.18 % (204,901 non-zero; 1 in 256 is chance at 24 bits)</td><td>+2.0 dBFS</td></tr>
+</table></div>
+<p>The tests require under 5 % and over +0.8 dBFS, and check the installed program's <code>--version</code>
+carries the marker. The loudness case encodes the unfaded 7 s only: with the fade the loudness range passes
+LRA 11 and <code>loudnorm</code> falls back to its dynamic mode, which is not one gain.</p>
+<p class="limit">With Loudness and Limiter both off, a restored track can still pass 0 dBFS, and the encoder
+clips it there (FLAC and PCM are integer formats), exactly as without DeepFilterNet. Not changed here.</p>
+
+<h2>6. The build, the hosting and the worker</h2>
+<ul>
+<li><b>Build:</b> <code>.github/workflows/build-deepfilternet.yml</code>, five native runners (macOS arm64 and
+x64, Linux x64 musl and arm64, Windows x64), upstream's commit checked after the fetch, the patch applied,
+<code>cargo build --locked</code> with upstream's release features. Artifacts only; it never touches a
+release.</li>
+<li><b>Build trap:</b> 0.5.6's lock file pins <code>time</code> 0.3.28, which does not compile on Rust 1.80
+or later (E0282, type annotations needed). The toolchain is pinned to 1.79.0 rather than the lock updated,
+so every crate is the one upstream released with.</li>
+<li><b>Deployment target:</b> without <code>MACOSX_DEPLOYMENT_TARGET=13.0</code> a local arm64 build's
+<code>minos</code> is the build machine's macOS (27.2 here); the workflow sets it and checks it, matching the
+manifest's <code>minOs</code>.</li>
+<li><b>Self-check</b> on every runner (<code>Scripts/models/deepfilternet-selfcheck.py</code>): the marker,
+32-bit float output, and a +3.5 dBFS chord at <code>-a 1</code> coming out with samples above 1.0 (upstream's
+build fails it on the marker; its output would fail the rest).</li>
+<li><b>Licences:</b> deep-filter is MIT OR Apache-2.0 (Hendrik Schröter), the model in its repository under
+the same; we ship both licence texts (<code>LICENSE-DeepFilterNet.txt</code>) and the patch (Apache-2.0's
+"state your changes"). The binary statically links 121–125 crates per target (132 across all five), every one
+permissive; <code>Scripts/models/deepfilternet-third-party-licences.py</code> writes their notices
+(<code>LICENSE-DeepFilterNet-third-party.txt</code>, ~1.4 MB) from <code>cargo tree</code> and fails on any
+other licence or a crate with no licence file (two, <code>crunchy</code> and <code>realfft</code>, publish
+none; both state MIT and are listed by hand). Upstream's own release ships no such notices.</li>
+<li><b>Hosting:</b> the <code>addon-models-v1</code> release, beside the models; the manifest pins each binary
+by size and SHA-256 and goes to version 2.0.0, so an install of upstream's build counts as missing and the app
+offers the new one.</li>
+<li><b>Worker:</b> nothing in the plan or its arguments changed. An install of add-on 1.0.0 (upstream's
+build) is refused as out of date, as for any manifest bump, and the app offers 2.0.0. After DeepFilterNet (one
+run, or the first chunk) the worker also reads the output's <code>fmt</code> chunk and, if it is 16-bit integer
+(a program replaced by hand), logs once that it is not VapourBox's build and how to reinstall it. Never a
+refusal.</li>
+</ul>
+
+<h2>7. Not tested, and decisions</h2>
+<ul>
+<li>Measured on macOS arm64 only (both builds, locally). The other four platforms' builds come from CI; each
+runs the self-check, not this report's comparison.</li>
+<li>One speech clip. The clipping depends on the material's peaks; the 16-bit floor only on level.</li>
+<li>Not changed: a 44.1 kHz source is still resampled 44.1 → 48 → 44.1 inside deep-filter and 44.1 → 48 by the
+finish run; feeding it 48 kHz would change every DeepFilterNet result and task #156's chunk geometry.
+A newer DeepFilterNet (0.5.7+) is a model change and its own probe.</li>
+<li><b>Decided:</b> rebuild and host (no upstream switch exists; scaling is not neutral; the round trip does
+nothing). The user agreed provided the licence permits, which it does, and chose the existing
+<code>addon-models-v1</code> release for hosting.</li>
+</ul>
+</main>
+</body>
+</html>

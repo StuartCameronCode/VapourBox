@@ -607,7 +607,7 @@ class _AboutDialogState extends State<AboutDialog> {
                         url: 'https://github.com/microsoft/DirectML',
                       ),
                       _ComponentTile(
-                        name: 'DeepFilterNet (optional download, speech enhancement add-on)',
+                        name: 'DeepFilterNet (optional download, speech enhancement add-on, built by VapourBox from its source)',
                         license: 'MIT OR Apache-2.0',
                         copyright: 'Hendrik Schröter',
                         url: 'https://github.com/Rikorose/DeepFilterNet',

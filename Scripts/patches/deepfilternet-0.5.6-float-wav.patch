@@ -1,0 +1,39 @@
+diff --git a/libDF/src/bin/enhance_wav.rs b/libDF/src/bin/enhance_wav.rs
+index 2a75018..1db52d0 100644
+--- a/libDF/src/bin/enhance_wav.rs
++++ b/libDF/src/bin/enhance_wav.rs
+@@ -19,7 +19,12 @@ static ALLOC: jemallocator::Jemalloc = jemallocator::Jemalloc;
+ 
+ /// Simple program to sample from a hd5 dataset directory
+ #[derive(Parser)]
+-#[command(author, version, about, long_about = None)]
++#[command(
++    author,
++    version = concat!(env!("CARGO_PKG_VERSION"), " (VapourBox: 32-bit float WAV output, task #161)"),
++    about,
++    long_about = None
++)]
+ struct Args {
+     /// Path to model tar.gz
+     #[arg(short, long, value_hint = ValueHint::FilePath)]
+diff --git a/libDF/src/wav_utils.rs b/libDF/src/wav_utils.rs
+index 99e2cbc..036d940 100644
+--- a/libDF/src/wav_utils.rs
++++ b/libDF/src/wav_utils.rs
+@@ -147,13 +147,13 @@ pub fn write_wav_arr2(path: &str, x: ArrayView2<f32>, sr: u32) -> Result<(), Wav
+     let spec = hound::WavSpec {
+         channels: x.len_of(Axis(0)) as u16,
+         sample_rate: sr,
+-        bits_per_sample: 16,
+-        sample_format: hound::SampleFormat::Int,
++        bits_per_sample: 32,
++        sample_format: hound::SampleFormat::Float,
+     };
+     let mut writer = WavWriter::create(path, spec)?;
+     for xt in x.axis_iter(Axis(1)) {
+         for s in xt.iter() {
+-            writer.write_sample((s * i16::MAX as f32) as i16)?;
++            writer.write_sample(*s)?;
+         }
+     }
+     Ok(writer.finalize()?)
