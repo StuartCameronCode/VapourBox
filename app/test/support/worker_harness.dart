@@ -264,9 +264,14 @@ class WorkerHarness {
   static bool get whisperAvailable {
     final dir = _addonsDir;
     if (dir == null) return false;
-    final cli = p.join(dir, 'whisper', 'whisper-cli$_ext');
-    return File(cli).existsSync() ||
-        File(p.join(dir, 'whisper', 'whisper-cli')).existsSync();
+    // Where the app's installer puts it (and DependencyLocator::whisper_path
+    // looks): whisper/whisper-cli.exe on Windows, whisper/bin/whisper-cli
+    // elsewhere. Checking whisper/whisper-cli on macOS/Linux skipped the
+    // subtitle smoke test there with the add-on installed (task #165 review).
+    final cli = Platform.isWindows
+        ? p.join(dir, 'whisper', 'whisper-cli.exe')
+        : p.join(dir, 'whisper', 'bin', 'whisper-cli');
+    return File(cli).existsSync();
   }
 
   // ---------------------------------------------------------------------------
