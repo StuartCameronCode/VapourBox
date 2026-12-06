@@ -7623,7 +7623,8 @@ a timestamp jump, which a decode that counts samples ignores.
   its priming seek lands every click within a sample.
 - **The rule changed, deliberately**: "the encode never filters audio" is
   now "the encode's only audio filter is the gap fill" (the user's decision).
-  Custom FFmpeg Arguments that filter or copy the audio skip it, logged.
+  Custom FFmpeg Arguments that filter or copy the audio, or set a complex
+  filtergraph, skip it, logged.
 - **Copies are a documented limit** (the user's decision): a gapped sound
   copied into AVI, or PCM copied into MP4/MOV, still plays early.
 - **The matrix's `gap-ts` source** checks both. It adds 74 cases, 522 in all,

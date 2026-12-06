@@ -3114,7 +3114,8 @@ Rules, from docs/reports/2026-11-audio-restoration:
   `-af aresample=async=1:min_hard_comp=0.01` (`ENCODE_GAP_FILL`, the
   render's threshold; `async=1`, not `first_pts`, keeps the start; no gap,
   bit-identical). Custom FFmpeg Arguments that filter or copy the audio
-  leave it out, with a log note. **Passthrough can't fill a gap**: a gapped
+  (or set any `-filter_complex` / `-lavfi`, which ffmpeg refuses beside
+  `-af`) leave it out, with a log note. **Passthrough can't fill a gap**: a gapped
   sound copied into AVI, or PCM copied into MP4/MOV, plays early after the
   loss, a documented limit (Convert or MKV keeps it). The matrix's `gap-ts`
   source asserts both (docs/reports/task-160-convert-packet-gaps).

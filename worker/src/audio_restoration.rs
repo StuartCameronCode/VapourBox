@@ -630,8 +630,9 @@ pub const ENCODE_GAP_FILL: &str = "aresample=async=1:min_hard_comp=0.01";
 
 /// The encoder's audio filter ([`ENCODE_GAP_FILL`]) for a Convert, and a note
 /// for the job log when Custom FFmpeg Arguments leave it out: their own audio
-/// filter replaces it (ffmpeg keeps the last `-af`), and their audio copy
-/// cannot be filtered at all (ffmpeg refuses the output). Passthrough copies
+/// filter replaces it (ffmpeg keeps the last `-af`), their audio copy cannot
+/// be filtered at all, and a complex filtergraph that may feed the audio
+/// can't share a stream with `-af` (ffmpeg refuses the output either way). Passthrough copies
 /// and None filter nothing: a copy's gap can't be filled (a documented
 /// limit), and only the restored track is new audio, rendered already padded.
 pub fn encode_audio_filter(settings: &EncodingSettings) -> (Vec<String>, Option<&'static str>) {
@@ -642,8 +643,8 @@ pub fn encode_audio_filter(settings: &EncodingSettings) -> (Vec<String>, Option<
         return (
             Vec::new(),
             Some(
-                "A Custom FFmpeg Argument sets the audio filter or copies the audio, so the converted sound's \
-                 gaps (lost packets) are not filled with silence; the sound after one may play early.",
+                "A Custom FFmpeg Argument sets the audio filter, a complex filtergraph or an audio copy, so the \
+                 converted sound's gaps (lost packets) are not filled with silence; the sound after one may play early.",
             ),
         );
     }
@@ -651,15 +652,16 @@ pub fn encode_audio_filter(settings: &EncodingSettings) -> (Vec<String>, Option<
 }
 
 /// Whether Custom FFmpeg Arguments filter the audio themselves (`-af`,
-/// `-filter`, `-filter:a…`) or copy it (`-c copy`, `-c:a… copy`,
-/// `-acodec copy`, `-codec[:a…] copy`).
+/// `-filter`, `-filter:a…`, or any complex filtergraph: `-filter_complex…`,
+/// `-lavfi`, which ffmpeg refuses beside `-af` on a stream it feeds) or copy
+/// it (`-c copy`, `-c:a… copy`, `-acodec copy`, `-codec[:a…] copy`).
 fn custom_args_own_audio(custom: &str) -> bool {
     let args: Vec<&str> = custom.split_whitespace().collect();
     let audio_spec = |opt: &str, name: &str| {
         opt == name || opt.strip_prefix(name).and_then(|s| s.strip_prefix(':')).is_some_and(|s| s.starts_with('a'))
     };
     args.iter().enumerate().any(|(i, a)| {
-        let filter = *a == "-af" || audio_spec(a, "-filter");
+        let filter = *a == "-af" || audio_spec(a, "-filter") || a.starts_with("-filter_complex") || *a == "-lavfi";
         let copy = (*a == "-acodec" || audio_spec(a, "-c") || audio_spec(a, "-codec"))
             && args.get(i + 1) == Some(&"copy");
         filter || copy
@@ -3731,7 +3733,8 @@ mod tests {
         for custom in [
             "-af volume=2", "-filter:a volume=2", "-filter:a:0 volume=2", "-filter volume=2",
             "-c:a copy", "-c:a:1 copy", "-acodec copy", "-codec:a copy", "-c copy", "-codec copy",
-            "-ar 44100 -af loudnorm",
+            "-ar 44100 -af loudnorm", "-filter_complex [1:a]volume=2[a] -map [a]", "-filter_complex_script g.txt",
+            "-lavfi [1:a]volume=2[a]",
         ] {
             let s = EncodingSettings { custom_ffmpeg_args: custom.into(), ..settings(AudioMode::Convert, ContainerFormat::Avi) };
             let (args, note) = encode_audio_filter(&s);

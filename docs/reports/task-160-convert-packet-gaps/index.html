@@ -209,13 +209,17 @@ without and with the fill:</p>
 <li><code>-af ENCODE_GAP_FILL</code> for Convert, in both encoder builders;</li>
 <li>nothing for Passthrough and None.</li>
 </ul>
-<p>Custom FFmpeg Arguments that set an audio filter (<code>-af</code>, <code>-filter[:a…]</code>) or copy
+<p>Custom FFmpeg Arguments that set an audio filter (<code>-af</code>, <code>-filter[:a…]</code>), a complex filtergraph
+(<code>-filter_complex…</code>, <code>-lavfi</code>) or copy
 the audio (<code>-c[:a…] copy</code>, <code>-acodec copy</code>, <code>-codec[:a…] copy</code>) leave it
 out, and the job log says so:</p>
 <ul>
 <li>ffmpeg keeps only the last <code>-af</code>, so theirs replaces ours;</li>
 <li>ffmpeg refuses a filter on a copied stream ("Filtering and streamcopy cannot be used
-together").</li>
+together");</li>
+<li>ffmpeg refuses <code>-af</code> on a stream a complex filtergraph feeds ("Simple and
+complex filtering cannot be used together"), checked with the bundled FFmpeg 9.0.2 in review;
+a complex filtergraph that feeds only the picture loses the fill too, and is logged the same way.</li>
 </ul>
 <p><code>-an</code> beside the fill is harmless.</p>
 <p>The conformance matrix gets a fifth source class, <code>gap-ts</code> (<code>conf_gap.ts</code>:
@@ -253,7 +257,7 @@ copied into MP4/MOV, plays early after the loss by the loss. A copy that keeps t
 restored track, writes the gap into the samples.</li>
 <li>A gap under 10 ms is still spliced, and timestamp jitter over 10 ms would be read as a gap (task
 #154's threshold, chosen there).</li>
-<li>Custom FFmpeg Arguments with their own audio filter or audio copy skip the fill (logged).</li>
+<li>Custom FFmpeg Arguments with their own audio filter, a complex filtergraph or an audio copy skip the fill (logged).</li>
 <li>Only synthetic losses (<code>noise=drop</code>) were measured, on macOS arm64 only. swresample's
 compensation is plain C, the same on every platform.</li>
 <li>Not in scope, filed as task #162: a source whose sound starts after its picture plays that sound
