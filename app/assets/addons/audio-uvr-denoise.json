@@ -1,0 +1,54 @@
+{
+  "id": "audio-uvr-denoise",
+  "version": "1.0.0",
+  "name": "UVR-DeNoise-Lite soundtrack noise removal",
+  "feature": "Audio restoration",
+  "description": "Removes hiss and steady room noise under speech and music, leaving music largely as it was. Audio Restoration's Soundtrack noise removal uses it. Ultimate Vocal Remover's UVR-DeNoise-Lite network converted to ONNX (about 18 MB); it runs on the AI runtime.",
+  "licence": "No licence stated",
+  "licenceUrl": "https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models",
+  "credit": "TRvlvr/model_repo (Ultimate Vocal Remover's model repository)",
+  "noticeName": "UVR-DeNoise-Lite model",
+  "homepage": "https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models",
+  "components": [
+    {
+      "noticeName": "Ultimate Vocal Remover (ported code)",
+      "licence": "MIT",
+      "licenceUrl": "https://github.com/Anjok07/ultimatevocalremovergui/blob/ca61edf1c0766267d5498f9a5bc704f19e394478/LICENSE",
+      "credit": "Anjok07, Aufr33",
+      "homepage": "https://github.com/Anjok07/ultimatevocalremovergui"
+    },
+    {
+      "noticeName": "vocal-remover (ported code)",
+      "licence": "MIT",
+      "licenceUrl": "https://github.com/tsurumeso/vocal-remover/blob/develop/LICENSE",
+      "credit": "tsurumeso",
+      "homepage": "https://github.com/tsurumeso/vocal-remover"
+    },
+    {
+      "noticeName": "python-audio-separator (ported code)",
+      "licence": "MIT",
+      "licenceUrl": "https://github.com/nomadkaraoke/python-audio-separator/blob/main/LICENSE",
+      "credit": "karaokenerds",
+      "homepage": "https://github.com/nomadkaraoke/python-audio-separator"
+    }
+  ],
+  "requires": [
+    "ai-runtime"
+  ],
+  "kind": "files",
+  "platforms": {
+    "macos-arm64": { "minOs": "14.0" },
+    "macos-x64": { "minOs": "13.0" },
+    "windows-x64": {},
+    "linux-x64": {},
+    "linux-arm64": {}
+  },
+  "files": [
+    {
+      "name": "audio-uvr-denoise-lite.onnx",
+      "url": "https://github.com/StuartCameronCode/VapourBox/releases/download/addon-models-v1/audio-uvr-denoise-lite.onnx",
+      "size": 17681621,
+      "sha256": "8817e505644061f13297e4491906db34a71ac4ba855a28f9205077db3fb50f1a"
+    }
+  ]
+}

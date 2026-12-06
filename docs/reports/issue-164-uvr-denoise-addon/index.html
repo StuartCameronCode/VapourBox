@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Issue #164: UVR-DeNoise-Lite add-on: the x86 speed gate and the step as built (task #155)</title>
+<style>
+body { font: 15px/1.5 -apple-system, "Segoe UI", sans-serif; max-width: 1100px; margin: 2em auto; padding: 0 1em; color: #222; }
+h1 { font-size: 1.5em; } h2 { margin-top: 2em; border-bottom: 1px solid #ddd; }
+table { border-collapse: collapse; font-size: 13px; margin: 1em 0; }
+td, th { border: 1px solid #ccc; padding: 3px 7px; text-align: left; vertical-align: top; }
+th { background: #f3f3f3; }
+tr.fail td { background: #fde8e8; } tr.pass td { background: #e8f6e8; }
+.box { border-left: 4px solid #c33; background: #fbf3f3; padding: .6em 1em; margin: 1em 0; }
+.box.ok { border-left-color: #2a8a2a; background: #f2f9f2; }
+svg { margin-right: 1em; }
+code { background: #f4f4f4; padding: 0 3px; }
+</style></head><body>
+<h1>UVR-DeNoise-Lite as a soundtrack denoiser: the x86 speed gate, and the step as built (issue #164, task #155)</h1>
+<p>Gate: 2026-12-05; the step as built: 2026-12-06. Follow-up to task #153's probe,
+<a href="../issue-164-uvr-rnnoise-addons/index.html">issue-164-uvr-rnnoise-addons</a>, which found
+UVR-DeNoise-Lite clearly better than DeepFilterNet on speech under hiss and room noise, and left one condition
+before building it as an add-on: <b>measure its CPU speed on x86 Linux, Windows and the Intel Mac first</b>
+(it had only been timed on an M1), and stop below 10× real time.</p>
+
+<div class="box"><b>Verdict: FAIL.</b> The plan's rule, stated before measuring:
+<i>median ≥ 10× real time with the CPU provider, chunked (60 s pieces, 2 s cross-fades), at 10 minutes, on each
+of the three x86 runners.</i> Below it: macos-x64 run 47492387822: 8.9×, macos-x64 run 47492664353: 7.7×. Linux passed (13.6× and 19.0×, two different CPUs), Windows
+barely (10.3×, two physical cores). Work stopped there, as the plan required, and the user chose to
+<b>build it anyway</b>, telling Intel Mac users that it runs at about 8× real time there (§5).</div>
+
+<div class="box ok"><b>As built</b> (§6–§8, the worker's own render on an M1): the shipped step is
+28.9 dB SI-SDR from UVR's own one-piece shape; the default limit is <b>9 dB</b>, chosen by the
+rule stated in the plan; at it, speech pauses lose 8.6–8.7 dB of noise and quiet speech is never
+taken down more than that; the step runs at 9–14× real time on an M1's CPU and 13–38× with Core ML from 1 to 60 minutes, and its memory does not grow with the length.</div>
+
+<h2>1. What was measured</h2>
+<p>Exactly what a user would wait for, in the shape the add-on would run (the plan's Phase 2), with the deps
+bundle's own Python and FFmpeg (deps 1.18.0) and the <code>ai-runtime</code> add-on's pinned wheels for each
+platform (ONNX Runtime 1.31.1 on Linux and macOS arm64, onnxruntime-directml 1.24.4 on Windows, 1.23.2 on Intel
+Macs; NumPy 2.5.4), installed from the manifest and checked by SHA-256
+(<code>scripts/install_ai_runtime.py</code>). Each run, in fresh processes, timed whole
+(<code>scripts/speed_probe.py</code>):</p>
+<ol>
+<li>FFmpeg: the 48 kHz stereo fixture → <code>aresample=44100</code> → raw <code>f32le</code>;</li>
+<li>the deps Python running <code>scripts/audio_uvr_denoise.py</code>, the step the worker would have run:
+session creation, a first pass for the whole input's largest magnitude (UVR's scale), then the network over
+60 s pieces with 2 s cross-fades, written as it goes (<code>--piece 60 --overlap 2</code>, “chunked”), or as one
+piece (“whole”, UVR's own shape, memory grows with length);</li>
+<li>FFmpeg: back to 48 kHz WAV.</li>
+</ol>
+<p>× real time = programme seconds ÷ wall-clock seconds of the three. Three repeats per case; the median
+decides. Peak RSS is step 2's. The fixture is synthetic (pink noise and three tones with a slow tremolo,
+FFmpeg lavfi): the network's cost does not depend on the content, as every window has the same shape. The
+model: <code>Scripts/models/make_audio_uvr_denoise.py --hosted</code> on the CI Linux runner, from
+<code>UVR-DeNoise-Lite.pth</code> (SHA-256 0023492f…, TRvlvr/model_repo) — the same graph as #153's export, though
+not byte-identical to it (§4). Workflow: <code>.github/workflows/probe-uvr-speed.yml</code>, runs
+47492387822 and 47492664353 (on branch <code>stuart/155-probe-uvr-speed</code>; the first run's Windows leg
+failed on a relative add-on path, fixed for the second).</p>
+
+<h2>2. The gate</h2>
+<table><tr><th>Platform</th><th>Machine</th><th>CPU (logical / physical)</th><th>Run</th><th>Minutes</th><th>Shape</th><th>Provider asked → used</th><th>× real time, 3 runs</th><th>Median</th><th>Step's share</th><th>Peak RSS</th></tr>
+<tr class="pass"><td>linux-x64</td><td>ubuntu-24.04</td><td>Intel(R) Xeon(R) 6975P-C (4 / ?)</td><td>47492387822</td><td>10</td><td>chunked</td><td>cpu → CPU</td><td>19.1, 18.9, 19.0</td><td><b>19.0</b></td><td>98%</td><td>1478 MB</td></tr>
+<tr class="pass"><td>linux-x64</td><td>ubuntu-24.04</td><td>AMD EPYC 7763 64-Core Processor (4 / ?)</td><td>47492664353</td><td>10</td><td>chunked</td><td>cpu → CPU</td><td>13.6, 13.5, 13.7</td><td><b>13.6</b></td><td>98%</td><td>1486 MB</td></tr>
+<tr class="fail"><td>macos-x64</td><td>macos-15-intel</td><td>Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz (4 / 4)</td><td>47492387822</td><td>10</td><td>chunked</td><td>cpu → CPU</td><td>8.4, 9.5, 8.9</td><td><b>8.9</b></td><td>98%</td><td>1535 MB</td></tr>
+<tr class="fail"><td>macos-x64</td><td>macos-15-intel</td><td>Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz (4 / 4)</td><td>47492664353</td><td>10</td><td>chunked</td><td>cpu → CPU</td><td>7.9, 7.7, 7.2</td><td><b>7.7</b></td><td>98%</td><td>1536 MB</td></tr>
+<tr class="pass"><td>windows-x64</td><td>windows-latest</td><td>INTEL(R) XEON(R) PLATINUM 8573C (4 / 2)</td><td>47492664353</td><td>10</td><td>chunked</td><td>cpu → CPU</td><td>10.0, 10.3, 10.3</td><td><b>10.3</b></td><td>98%</td><td>1435 MB</td></tr>
+</table>
+<p><b>Limits.</b> Hosted runners are virtual machines with 2–4 cores, shared hardware and noisy neighbours: the
+same Intel Mac image gave 8.9× and 7.7×, Linux 13.6× (AMD EPYC 7763) and 19.0× (Xeon 6975P-C) on two draws. A
+user's desktop with more cores would be faster, an older Intel Mac slower; the i7-8700B runner (a 2018 Mac mini,
+4 of its 6 cores) is newer than many Intel Macs still in use. The gate was meant to be conservative and is
+applied as stated.</p>
+
+<h2>3. Where the time goes</h2>
+<p>On the M1 (<code>scripts/profile_step.py</code>, one minute of stereo, 60 s pieces):</p>
+<pre>process 6.96 s, network 6.35 s (91%), stft 0.055 s, istft 0.108 s per minute of stereo</pre>
+<p>The network is ~90 % of the step. The plan allowed one speed-up of the NumPy side before judging (the
+inverse STFT's overlap-add is already two slices rather than #153's Python loop, and the STFT a strided view):
+even a free NumPy path would lift the Intel Mac's 8.9× to under 10×. The rest is ONNX Runtime running the
+network (4.4 M parameters, but convolutions over a 2 × 1025 × 512 spectrogram window per call, batch 1); ONNX Runtime already uses every core by
+default.</p>
+
+<h2>4. Everything else measured</h2>
+<table><tr><th>Platform</th><th>Machine</th><th>CPU (logical / physical)</th><th>Run</th><th>Minutes</th><th>Shape</th><th>Provider asked → used</th><th>× real time, 3 runs</th><th>Median</th><th>Step's share</th><th>Peak RSS</th></tr>
+<tr><td>linux-x64</td><td>ubuntu-24.04</td><td>Intel(R) Xeon(R) 6975P-C (4 / ?)</td><td>47492387822</td><td>1</td><td>chunked</td><td>cpu → CPU</td><td>16.8, 10.8, 11.0</td><td><b>11.0</b></td><td>98%</td><td>1030 MB</td></tr>
+<tr><td>linux-x64</td><td>ubuntu-24.04</td><td>Intel(R) Xeon(R) 6975P-C (4 / ?)</td><td>47492387822</td><td>1</td><td>whole</td><td>cpu → CPU</td><td>17.8, 17.9, 17.8</td><td><b>17.8</b></td><td>98%</td><td>1029 MB</td></tr>
+<tr class="pass"><td>linux-x64</td><td>ubuntu-24.04</td><td>Intel(R) Xeon(R) 6975P-C (4 / ?)</td><td>47492387822</td><td>10</td><td>chunked</td><td>cpu → CPU</td><td>19.1, 18.9, 19.0</td><td><b>19.0</b></td><td>98%</td><td>1478 MB</td></tr>
+<tr><td>linux-x64</td><td>ubuntu-24.04</td><td>Intel(R) Xeon(R) 6975P-C (4 / ?)</td><td>47492387822</td><td>10</td><td>whole</td><td>cpu → CPU</td><td>19.8, 12.7, 11.9</td><td><b>12.7</b></td><td>98%</td><td>3508 MB</td></tr>
+<tr><td>linux-x64</td><td>ubuntu-24.04</td><td>AMD EPYC 7763 64-Core Processor (4 / ?)</td><td>47492664353</td><td>1</td><td>chunked</td><td>cpu → CPU</td><td>12.2, 12.9, 13.0</td><td><b>12.9</b></td><td>98%</td><td>1038 MB</td></tr>
+<tr><td>linux-x64</td><td>ubuntu-24.04</td><td>AMD EPYC 7763 64-Core Processor (4 / ?)</td><td>47492664353</td><td>1</td><td>whole</td><td>cpu → CPU</td><td>13.1, 12.9, 12.0</td><td><b>12.9</b></td><td>98%</td><td>1035 MB</td></tr>
+<tr class="pass"><td>linux-x64</td><td>ubuntu-24.04</td><td>AMD EPYC 7763 64-Core Processor (4 / ?)</td><td>47492664353</td><td>10</td><td>chunked</td><td>cpu → CPU</td><td>13.6, 13.5, 13.7</td><td><b>13.6</b></td><td>98%</td><td>1486 MB</td></tr>
+<tr><td>linux-x64</td><td>ubuntu-24.04</td><td>AMD EPYC 7763 64-Core Processor (4 / ?)</td><td>47492664353</td><td>10</td><td>whole</td><td>cpu → CPU</td><td>14.6, 14.6, 14.6</td><td><b>14.6</b></td><td>98%</td><td>3517 MB</td></tr>
+<tr><td>macos-arm64-m1</td><td>MacBook (M1), local</td><td>Apple M1 (8 / 8)</td><td>local</td><td>10</td><td>chunked</td><td>auto → CoreML</td><td>22.8, 20.7, 21.1</td><td><b>21.1</b></td><td>92%</td><td>1137 MB</td></tr>
+<tr><td>macos-arm64-m1</td><td>MacBook (M1), local</td><td>Apple M1 (8 / 8)</td><td>local</td><td>10</td><td>chunked</td><td>cpu → CPU</td><td>10.2, 11.3, 6.6</td><td><b>10.2</b></td><td>98%</td><td>1178 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492387822</td><td>1</td><td>chunked</td><td>auto → CoreML</td><td>8.2, 8.1, 8.8</td><td><b>8.2</b></td><td>97%</td><td>1403 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492387822</td><td>1</td><td>chunked</td><td>cpu → CPU</td><td>5.3, 5.5, 5.8</td><td><b>5.5</b></td><td>98%</td><td>1110 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492387822</td><td>1</td><td>whole</td><td>auto → CoreML</td><td>8.5, 11.4, 13.5</td><td><b>11.4</b></td><td>97%</td><td>1418 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492387822</td><td>1</td><td>whole</td><td>cpu → CPU</td><td>6.0, 6.1, 5.1</td><td><b>6.0</b></td><td>98%</td><td>1102 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492387822</td><td>10</td><td>chunked</td><td>auto → CoreML</td><td>11.3, 13.5, 15.2</td><td><b>13.5</b></td><td>97%</td><td>1940 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492387822</td><td>10</td><td>chunked</td><td>cpu → CPU</td><td>4.8, 5.3, 5.6</td><td><b>5.3</b></td><td>99%</td><td>1660 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492387822</td><td>10</td><td>whole</td><td>auto → CoreML</td><td>13.4, 14.9, 13.0</td><td><b>13.4</b></td><td>96%</td><td>3517 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492387822</td><td>10</td><td>whole</td><td>cpu → CPU</td><td>5.3, 6.0, 5.5</td><td><b>5.5</b></td><td>99%</td><td>3523 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492664353</td><td>1</td><td>chunked</td><td>auto → CoreML</td><td>9.3, 9.7, 11.9</td><td><b>9.7</b></td><td>96%</td><td>1411 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492664353</td><td>1</td><td>chunked</td><td>cpu → CPU</td><td>4.7, 5.4, 6.3</td><td><b>5.4</b></td><td>98%</td><td>1102 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492664353</td><td>1</td><td>whole</td><td>auto → CoreML</td><td>13.7, 11.6, 13.8</td><td><b>13.7</b></td><td>96%</td><td>1412 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492664353</td><td>1</td><td>whole</td><td>cpu → CPU</td><td>4.5, 4.5, 4.2</td><td><b>4.5</b></td><td>98%</td><td>1102 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492664353</td><td>10</td><td>chunked</td><td>auto → CoreML</td><td>11.2, 14.2, 12.2</td><td><b>12.2</b></td><td>97%</td><td>1936 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492664353</td><td>10</td><td>chunked</td><td>cpu → CPU</td><td>5.6, 6.6, 5.8</td><td><b>5.8</b></td><td>99%</td><td>1642 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492664353</td><td>10</td><td>whole</td><td>auto → CoreML</td><td>11.9, 14.9, 16.9</td><td><b>14.9</b></td><td>96%</td><td>3469 MB</td></tr>
+<tr><td>macos-arm64</td><td>macos-15</td><td>Apple M1 (Virtual) (3 / 3)</td><td>47492664353</td><td>10</td><td>whole</td><td>cpu → CPU</td><td>5.7, 5.8, 5.8</td><td><b>5.8</b></td><td>99%</td><td>3544 MB</td></tr>
+<tr><td>macos-x64</td><td>macos-15-intel</td><td>Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz (4 / 4)</td><td>47492387822</td><td>1</td><td>chunked</td><td>cpu → CPU</td><td>7.3, 7.9, 7.2</td><td><b>7.3</b></td><td>98%</td><td>1097 MB</td></tr>
+<tr><td>macos-x64</td><td>macos-15-intel</td><td>Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz (4 / 4)</td><td>47492387822</td><td>1</td><td>whole</td><td>cpu → CPU</td><td>7.2, 7.7, 8.5</td><td><b>7.7</b></td><td>98%</td><td>1089 MB</td></tr>
+<tr class="fail"><td>macos-x64</td><td>macos-15-intel</td><td>Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz (4 / 4)</td><td>47492387822</td><td>10</td><td>chunked</td><td>cpu → CPU</td><td>8.4, 9.5, 8.9</td><td><b>8.9</b></td><td>98%</td><td>1535 MB</td></tr>
+<tr><td>macos-x64</td><td>macos-15-intel</td><td>Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz (4 / 4)</td><td>47492387822</td><td>10</td><td>whole</td><td>cpu → CPU</td><td>4.7, 7.1, 8.1</td><td><b>7.1</b></td><td>98%</td><td>3626 MB</td></tr>
+<tr><td>macos-x64</td><td>macos-15-intel</td><td>Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz (4 / 4)</td><td>47492664353</td><td>1</td><td>chunked</td><td>cpu → CPU</td><td>2.0, 4.7, 6.5</td><td><b>4.7</b></td><td>98%</td><td>1100 MB</td></tr>
+<tr><td>macos-x64</td><td>macos-15-intel</td><td>Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz (4 / 4)</td><td>47492664353</td><td>1</td><td>whole</td><td>cpu → CPU</td><td>5.1, 6.1, 6.9</td><td><b>6.1</b></td><td>98%</td><td>1089 MB</td></tr>
+<tr class="fail"><td>macos-x64</td><td>macos-15-intel</td><td>Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz (4 / 4)</td><td>47492664353</td><td>10</td><td>chunked</td><td>cpu → CPU</td><td>7.9, 7.7, 7.2</td><td><b>7.7</b></td><td>98%</td><td>1536 MB</td></tr>
+<tr><td>macos-x64</td><td>macos-15-intel</td><td>Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz (4 / 4)</td><td>47492664353</td><td>10</td><td>whole</td><td>cpu → CPU</td><td>6.8, 10.1, 10.3</td><td><b>10.1</b></td><td>98%</td><td>3625 MB</td></tr>
+<tr><td>windows-x64</td><td>windows-latest</td><td>INTEL(R) XEON(R) PLATINUM 8573C (4 / 2)</td><td>47492664353</td><td>1</td><td>chunked</td><td>auto → CPU</td><td>9.3, 9.5, 9.5</td><td><b>9.5</b></td><td>97%</td><td>732 MB</td></tr>
+<tr><td>windows-x64</td><td>windows-latest</td><td>INTEL(R) XEON(R) PLATINUM 8573C (4 / 2)</td><td>47492664353</td><td>1</td><td>chunked</td><td>cpu → CPU</td><td>8.5, 9.8, 9.3</td><td><b>9.3</b></td><td>97%</td><td>1017 MB</td></tr>
+<tr><td>windows-x64</td><td>windows-latest</td><td>INTEL(R) XEON(R) PLATINUM 8573C (4 / 2)</td><td>47492664353</td><td>1</td><td>whole</td><td>auto → CPU</td><td>9.3, 9.4, 9.6</td><td><b>9.4</b></td><td>97%</td><td>732 MB</td></tr>
+<tr><td>windows-x64</td><td>windows-latest</td><td>INTEL(R) XEON(R) PLATINUM 8573C (4 / 2)</td><td>47492664353</td><td>1</td><td>whole</td><td>cpu → CPU</td><td>9.5, 9.1, 9.2</td><td><b>9.2</b></td><td>97%</td><td>1016 MB</td></tr>
+<tr><td>windows-x64</td><td>windows-latest</td><td>INTEL(R) XEON(R) PLATINUM 8573C (4 / 2)</td><td>47492664353</td><td>10</td><td>chunked</td><td>auto → CPU</td><td>8.4, 10.2, 10.1</td><td><b>10.1</b></td><td>97%</td><td>1153 MB</td></tr>
+<tr class="pass"><td>windows-x64</td><td>windows-latest</td><td>INTEL(R) XEON(R) PLATINUM 8573C (4 / 2)</td><td>47492664353</td><td>10</td><td>chunked</td><td>cpu → CPU</td><td>10.0, 10.3, 10.3</td><td><b>10.3</b></td><td>98%</td><td>1435 MB</td></tr>
+<tr><td>windows-x64</td><td>windows-latest</td><td>INTEL(R) XEON(R) PLATINUM 8573C (4 / 2)</td><td>47492664353</td><td>10</td><td>whole</td><td>auto → CPU</td><td>10.9, 10.5, 10.8</td><td><b>10.8</b></td><td>98%</td><td>3546 MB</td></tr>
+<tr><td>windows-x64</td><td>windows-latest</td><td>INTEL(R) XEON(R) PLATINUM 8573C (4 / 2)</td><td>47492664353</td><td>10</td><td>whole</td><td>cpu → CPU</td><td>10.9, 11.0, 9.8</td><td><b>10.9</b></td><td>98%</td><td>3492 MB</td></tr>
+</table>
+<ul>
+<li><b>Windows: DirectML fell back to the CPU</b> on the GPU-less runner (“auto → CPU”): the session failed on
+DirectML and <code>ai_runtime.session()</code> retried on the CPU, at the same speed. A real GPU was not
+measured.</li>
+<li><b>The hosted Apple Silicon runner is slow on the CPU</b> (5.3–5.8× at 10 min; Core ML 12–13.5×), against
+12–17× on a real M1 in #153 (10.2× CPU and 21.1× Core ML on the local M1 here, a laptop doing other work): a 3-core VM. Apple Silicon is not gated (Core ML is
+what it would use).</li>
+<li><b>Memory.</b> Chunked peak RSS was 1.0–1.1 GB at 1 minute and 1.4–1.9 GB at 10; whole-file 3.5 GB at 10.
+The growth in the chunked rows is the input and output memory maps (file-backed pages, ~0.2 GB each at 10
+minutes, counted in RSS but reclaimable); the shipped step maps one piece at a time instead (§8).
+ONNX Runtime's working memory is the ~1 GB floor.</li>
+<li><b>The step is UVR's path.</b> As one piece it matches #153's NumPy port of UVR (126–143 dB from UVR's own
+PyTorch output) to <b>142.9 dB</b> SI-SDR; chunked with the whole input's scale it is
+<b>38.7 dB</b> from one piece (#153's per-piece scaling: 27–29 dB); two runs byte-identical:
+yes (<code>scripts/parity_step.py</code>, #153's speech + room-noise fixture tiled to 70 s; SI-SDR
+against the port, not against a clean reference).</li>
+<li><b>The ONNX export is not byte-identical across PyTorch builds</b>: 8817e505… on macOS arm64 (#153's,
+torch 2.15.0) and 4934cd99… from the Linux CPU wheel of the same version, from the same checkpoint. A hosted
+file's hash must be the uploaded file's; the conversion script now says so.</li>
+<li>The ONNX file (opset 17, IR 8) loads and runs in ONNX Runtime 1.23.2 (the Intel Mac rows), the oldest the
+<code>ai-runtime</code> add-on installs.</li>
+</ul>
+
+<h2>5. The decision</h2>
+<p>The gate failed on the Intel Mac only, so work stopped and three options went to the user: (a) build it
+anyway, saying that Intel Macs run it at ~8× (a 2-hour film's soundtrack in ~15 minutes, beside a picture
+pipeline that is usually far slower); (b) offer it only where it passes; (c) RNNoise <code>std.rnnn</code>
+through FFmpeg's <code>arnndn</code>, #153's fallback (~110× real time, BSD-3, but much less noise removed and
+music treated as noise). <b>The user chose (a).</b> The add-on is <code>audio-uvr-denoise</code>; the step is
+<code>worker/templates/audio_uvr_denoise.py</code> (the gate's copy, <code>scripts/audio_uvr_denoise.py</code>,
+is kept as what was measured above); the job log on an Intel Mac says how long to expect.</p>
+
+<h2>6. The shipped step against UVR</h2>
+<p>From here on every number is the worker's own render (<code>scripts/worker_measure.py</code>): a source file
+is made from the fixture, <code>vapourbox-worker --audio-plan</code> prints the job's argument lists, and they
+are run in order (the first ffmpeg run, <code>uvrIn</code>, the step, <code>uvrOut</code>, the finish), so the
+output is the <code>restored.wav</code> the encoder maps. Measures are #153's (<code>quality.measure</code>:
+SI-SDR against the clean reference, noise removed in the frames the reference marks quiet, programme deviation
+in the loud ones, and the quiet-programme figures), on #147's fixtures (small_clip.mp4's speech and music at
+−23 dBFS) under #153's hiss (−43 dBFS) and room noise (−40 dBFS, wandering ±6 dB).</p>
+<p>A 182 s programme whose loudness changes from piece to piece (14 s segments of speech, music,
+speech 12 dB down, room noise alone, music 10 dB down, speech 6 dB down, repeated) under room noise, at
+A = 100 (no limit), in three shapes:</p>
+<table><tr><th>Shape</th><th>SI-SDR from one piece</th><th>SI-SDR vs clean (input → output)</th><th>Noise removed (pauses)</th><th>Programme deviation</th><th>Quiet programme: median, gated</th><th>Lag, length</th></tr>
+<tr><td>shipped (60 s pieces, whole input&#x27;s scale)</td><td>28.9 dB</td><td>13.52 → <b>12.39</b> dB</td><td>56.7 dB</td><td>5.44 dB</td><td>-5.1 dB, 40%</td><td>0, 0</td></tr>
+<tr><td>one piece (UVR&#x27;s shape)</td><td>– dB</td><td>13.52 → <b>12.35</b> dB</td><td>58.4 dB</td><td>5.47 dB</td><td>-5.3 dB, 41%</td><td>0, 0</td></tr>
+<tr><td>60 s pieces, each its own scale (#153)</td><td>23.0 dB</td><td>13.52 → <b>13.18</b> dB</td><td>54.2 dB</td><td>4.82 dB</td><td>-3.0 dB, 35%</td><td>0, 0</td></tr>
+</table>
+<p>The shipped step (60 s pieces scaled by the whole input's largest magnitude, as UVR scales) is
+28.9 dB from UVR's one piece; #153's per-piece scaling is 23.0 dB from it. That is the
+reason for the whole input's scale: a piece's output does not depend on where the boundaries fall. It is not
+a quality argument: on this programme the per-piece version was slightly gentler (more SI-SDR, fewer quiet
+windows gated). At A = 100 all three cost SI-SDR here: 35–41 % of the quiet-but-audible windows are
+taken more than 10 dB down, #153's finding that UVR is a noise gate, which is what the limit (§7) is for. The
+noise removed is large because one segment in six is noise alone.</p>
+
+<h2>7. Strength and the default</h2>
+<p>The step's output is <code>x + m (y − x)</code> with <code>m = 1 − 10<sup>−A/20</sup></code>: wherever the
+model gates, the sound falls by at most A dB (A = 100 means no limit). The plan stated the rule for the default
+before measuring: <i>the largest A in {6, 9, 12, 15, 18, 24, 30} whose share of quiet speech windows gated
+(more than 10 dB down) is at most 10 % under both noises while removing at least 6 dB in the pauses; if none,
+12.</i> Passing: 9; <b>the default is 9 dB</b> (highlighted).</p>
+<figure><svg width="420" height="240" viewBox="0 0 420 240" role="img" aria-label="Noise removed in speech pauses (dB)"><line x1="44" y1="196" x2="376" y2="196" stroke="#999"/><line x1="44" y1="44" x2="44" y2="196" stroke="#999"/><text x="210.0" y="16" text-anchor="middle" font-size="13">Noise removed in speech pauses (dB)</text><text x="38" y="200.0" text-anchor="end" font-size="11">0</text><text x="38" y="162.0" text-anchor="end" font-size="11">6</text><text x="38" y="124.0" text-anchor="end" font-size="11">12</text><text x="38" y="86.0" text-anchor="end" font-size="11">19</text><text x="38" y="48.0" text-anchor="end" font-size="11">25</text><text x="44.0" y="212" text-anchor="middle" font-size="11">6</text><text x="91.4" y="212" text-anchor="middle" font-size="11">9</text><text x="138.9" y="212" text-anchor="middle" font-size="11">12</text><text x="186.3" y="212" text-anchor="middle" font-size="11">15</text><text x="233.7" y="212" text-anchor="middle" font-size="11">18</text><text x="281.1" y="212" text-anchor="middle" font-size="11">24</text><text x="328.6" y="212" text-anchor="middle" font-size="11">30</text><text x="376.0" y="212" text-anchor="middle" font-size="11">100</text><text x="210.0" y="234" text-anchor="middle" font-size="11">A, noise removed limit (dB)</text><line x1="91.4" y1="44" x2="91.4" y2="196" stroke="#2a8a2a" stroke-dasharray="4 3"/><polyline fill="none" stroke="#3b6fb6" stroke-width="2" points="44.0,160.5 91.4,143.5 138.9,127.5 186.3,112.9 233.7,100.6 281.1,84.5 328.6,77.8 376.0,74.5"/><text x="52" y="58" font-size="11" fill="#3b6fb6">speech + hiss</text><polyline fill="none" stroke="#c2571a" stroke-width="2" points="44.0,160.6 91.4,143.3 138.9,126.7 186.3,111.2 233.7,97.4 281.1,77.4 328.6,68.0 376.0,62.8"/><text x="52" y="72" font-size="11" fill="#c2571a">speech + room</text></svg><svg width="420" height="240" viewBox="0 0 420 240" role="img" aria-label="Quiet speech gated, &gt; 10 dB down (%)"><line x1="44" y1="196" x2="376" y2="196" stroke="#999"/><line x1="44" y1="44" x2="44" y2="196" stroke="#999"/><text x="210.0" y="16" text-anchor="middle" font-size="13">Quiet speech gated, &gt; 10 dB down (%)</text><text x="38" y="200.0" text-anchor="end" font-size="11">0</text><text x="38" y="162.0" text-anchor="end" font-size="11">25</text><text x="38" y="124.0" text-anchor="end" font-size="11">50</text><text x="38" y="86.0" text-anchor="end" font-size="11">75</text><text x="38" y="48.0" text-anchor="end" font-size="11">100</text><text x="44.0" y="212" text-anchor="middle" font-size="11">6</text><text x="91.4" y="212" text-anchor="middle" font-size="11">9</text><text x="138.9" y="212" text-anchor="middle" font-size="11">12</text><text x="186.3" y="212" text-anchor="middle" font-size="11">15</text><text x="233.7" y="212" text-anchor="middle" font-size="11">18</text><text x="281.1" y="212" text-anchor="middle" font-size="11">24</text><text x="328.6" y="212" text-anchor="middle" font-size="11">30</text><text x="376.0" y="212" text-anchor="middle" font-size="11">100</text><text x="210.0" y="234" text-anchor="middle" font-size="11">A, noise removed limit (dB)</text><line x1="91.4" y1="44" x2="91.4" y2="196" stroke="#2a8a2a" stroke-dasharray="4 3"/><polyline fill="none" stroke="#3b6fb6" stroke-width="2" points="44.0,196.0 91.4,196.0 138.9,129.4 186.3,108.6 233.7,104.8 281.1,102.8 328.6,102.8 376.0,102.8"/><text x="52" y="58" font-size="11" fill="#3b6fb6">speech + hiss</text><polyline fill="none" stroke="#c2571a" stroke-width="2" points="44.0,196.0 91.4,196.0 138.9,159.4 186.3,130.5 233.7,127.9 281.1,122.6 328.6,122.6 376.0,122.6"/><text x="52" y="72" font-size="11" fill="#c2571a">speech + room</text></svg>
+<figcaption>Speech under hiss and room noise, the worker's render at each limit. Left: noise removed in the
+pauses (the reference's quietest fifth of 20 ms frames). Right: quiet-but-audible speech windows taken more
+than 10 dB down. The dashed line is the default.</figcaption></figure>
+<table><tr><th>Programme</th><th>Noise</th><th>A (dB)</th><th>SI-SDR in → out</th><th>ΔSDR</th><th>Noise removed (pauses)</th><th>Programme deviation</th><th>Quiet programme median</th><th>Quiet windows gated (&gt; 10 dB down)</th></tr>
+<tr><td>speech</td><td>hiss</td><td>6</td><td>20.0 → 20.4</td><td>+0.4</td><td>5.8 dB</td><td>2.01 dB</td><td>-4.5 dB</td><td>0%</td></tr>
+<tr class="pass"><td>speech</td><td>hiss</td><td>9</td><td>20.0 → 19.3</td><td>-0.7</td><td>8.6 dB</td><td>2.16 dB</td><td>-7.2 dB</td><td>0%</td></tr>
+<tr><td>speech</td><td>hiss</td><td>12</td><td>20.0 → 18.4</td><td>-1.6</td><td>11.3 dB</td><td>2.37 dB</td><td>-9.4 dB</td><td>44%</td></tr>
+<tr><td>speech</td><td>hiss</td><td>15</td><td>20.0 → 17.7</td><td>-2.3</td><td>13.7 dB</td><td>2.61 dB</td><td>-11.1 dB</td><td>57%</td></tr>
+<tr><td>speech</td><td>hiss</td><td>18</td><td>20.0 → 17.3</td><td>-2.7</td><td>15.7 dB</td><td>2.85 dB</td><td>-12.4 dB</td><td>60%</td></tr>
+<tr><td>speech</td><td>hiss</td><td>24</td><td>20.0 → 16.8</td><td>-3.2</td><td>18.3 dB</td><td>3.28 dB</td><td>-13.8 dB</td><td>61%</td></tr>
+<tr><td>speech</td><td>hiss</td><td>30</td><td>20.0 → 16.5</td><td>-3.5</td><td>19.4 dB</td><td>3.61 dB</td><td>-14.4 dB</td><td>61%</td></tr>
+<tr><td>speech</td><td>hiss</td><td>100</td><td>20.0 → 16.2</td><td>-3.8</td><td>20.0 dB</td><td>4.20 dB</td><td>-14.8 dB</td><td>61%</td></tr>
+<tr><td>speech</td><td>room</td><td>6</td><td>17.0 → 19.0</td><td>+2.0</td><td>5.8 dB</td><td>2.16 dB</td><td>-4.1 dB</td><td>0%</td></tr>
+<tr class="pass"><td>speech</td><td>room</td><td>9</td><td>17.0 → 18.5</td><td>+1.5</td><td>8.7 dB</td><td>2.21 dB</td><td>-6.0 dB</td><td>0%</td></tr>
+<tr><td>speech</td><td>room</td><td>12</td><td>17.0 → 17.9</td><td>+0.9</td><td>11.4 dB</td><td>2.33 dB</td><td>-7.3 dB</td><td>24%</td></tr>
+<tr><td>speech</td><td>room</td><td>15</td><td>17.0 → 17.4</td><td>+0.4</td><td>13.9 dB</td><td>2.48 dB</td><td>-8.2 dB</td><td>43%</td></tr>
+<tr><td>speech</td><td>room</td><td>18</td><td>17.0 → 17.0</td><td>+0.0</td><td>16.2 dB</td><td>2.67 dB</td><td>-8.8 dB</td><td>45%</td></tr>
+<tr><td>speech</td><td>room</td><td>24</td><td>17.0 → 16.5</td><td>-0.5</td><td>19.5 dB</td><td>3.04 dB</td><td>-9.5 dB</td><td>48%</td></tr>
+<tr><td>speech</td><td>room</td><td>30</td><td>17.0 → 16.3</td><td>-0.7</td><td>21.1 dB</td><td>3.36 dB</td><td>-9.7 dB</td><td>48%</td></tr>
+<tr><td>speech</td><td>room</td><td>100</td><td>17.0 → 16.0</td><td>-1.0</td><td>21.9 dB</td><td>4.26 dB</td><td>-9.9 dB</td><td>48%</td></tr>
+<tr><td>music</td><td>hiss</td><td>6</td><td>20.0 → 20.4</td><td>+0.4</td><td>0.1 dB</td><td>1.63 dB</td><td>– dB</td><td>–</td></tr>
+<tr class="pass"><td>music</td><td>hiss</td><td>9</td><td>20.0 → 19.7</td><td>-0.3</td><td>0.1 dB</td><td>1.65 dB</td><td>– dB</td><td>–</td></tr>
+<tr><td>music</td><td>hiss</td><td>12</td><td>20.0 → 19.1</td><td>-0.9</td><td>0.1 dB</td><td>1.67 dB</td><td>– dB</td><td>–</td></tr>
+<tr><td>music</td><td>hiss</td><td>15</td><td>20.0 → 18.7</td><td>-1.3</td><td>0.1 dB</td><td>1.69 dB</td><td>– dB</td><td>–</td></tr>
+<tr><td>music</td><td>hiss</td><td>18</td><td>20.0 → 18.4</td><td>-1.6</td><td>0.1 dB</td><td>1.71 dB</td><td>– dB</td><td>–</td></tr>
+<tr><td>music</td><td>hiss</td><td>24</td><td>20.0 → 18.0</td><td>-2.0</td><td>0.1 dB</td><td>1.74 dB</td><td>– dB</td><td>–</td></tr>
+<tr><td>music</td><td>hiss</td><td>30</td><td>20.0 → 17.8</td><td>-2.2</td><td>0.1 dB</td><td>1.76 dB</td><td>– dB</td><td>–</td></tr>
+<tr><td>music</td><td>hiss</td><td>100</td><td>20.0 → 17.6</td><td>-2.4</td><td>0.1 dB</td><td>1.78 dB</td><td>– dB</td><td>–</td></tr>
+<tr><td>music</td><td>room</td><td>6</td><td>17.0 → 18.3</td><td>+1.3</td><td>0.1 dB</td><td>1.68 dB</td><td>– dB</td><td>–</td></tr>
+<tr class="pass"><td>music</td><td>room</td><td>9</td><td>17.0 → 18.2</td><td>+1.2</td><td>0.1 dB</td><td>1.71 dB</td><td>– dB</td><td>–</td></tr>
+<tr><td>music</td><td>room</td><td>12</td><td>17.0 → 17.9</td><td>+0.9</td><td>0.1 dB</td><td>1.73 dB</td><td>– dB</td><td>–</td></tr>
+<tr><td>music</td><td>room</td><td>15</td><td>17.0 → 17.6</td><td>+0.6</td><td>0.1 dB</td><td>1.75 dB</td><td>– dB</td><td>–</td></tr>
+<tr><td>music</td><td>room</td><td>18</td><td>17.0 → 17.4</td><td>+0.4</td><td>0.1 dB</td><td>1.77 dB</td><td>– dB</td><td>–</td></tr>
+<tr><td>music</td><td>room</td><td>24</td><td>17.0 → 17.2</td><td>+0.2</td><td>0.1 dB</td><td>1.80 dB</td><td>– dB</td><td>–</td></tr>
+<tr><td>music</td><td>room</td><td>30</td><td>17.0 → 17.0</td><td>+0.0</td><td>0.1 dB</td><td>1.81 dB</td><td>– dB</td><td>–</td></tr>
+<tr><td>music</td><td>room</td><td>100</td><td>17.0 → 16.9</td><td>-0.1</td><td>0.2 dB</td><td>1.83 dB</td><td>– dB</td><td>–</td></tr>
+</table>
+<p><b>Limits of the rule.</b> "Gated" counts windows more than 10 dB down, so at A ≤ 10 nothing can be gated
+by construction, and the rule in effect picks the largest step below 10 dB. The quiet-programme figures need
+programme quieter than −30 dBFS and 3 dB above the noise; the music fixture has none ("–"), and its noise
+removed is near 0 because its quietest frames are still music. Music loses SI-SDR as A rises (−2.4 dB at
+A = 100 under hiss): the model takes some of it for noise. Synthetic noise on one clip's speech and music;
+no listening test.</p>
+
+<h2>8. Cost of the worker's step</h2>
+<p>The speech + room fixture looped to 1, 10 and 60 minutes, at the default, on a local M1 MacBook
+(8 cores, doing other work), one run each; every run of the render timed, and the step's peak
+RSS:</p>
+<table><tr><th>Minutes</th><th>Provider asked → used</th><th>restore</th><th>uvrIn</th><th>uvrStep</th><th>uvrOut</th><th>finish</th><th>Total</th><th>× real time</th><th>Step's share</th><th>Step's peak RSS</th></tr>
+<tr><td>1</td><td>cpu → CPU</td><td>0.05 s</td><td>0.09 s</td><td>4.80 s</td><td>0.07 s</td><td>0.04 s</td><td>5.0 s</td><td><b>11.9</b></td><td>95%</td><td>922 MB</td></tr>
+<tr><td>1</td><td>auto → CoreML</td><td>0.04 s</td><td>0.08 s</td><td>4.24 s</td><td>0.22 s</td><td>0.06 s</td><td>4.6 s</td><td><b>12.9</b></td><td>91%</td><td>870 MB</td></tr>
+<tr><td>10</td><td>cpu → CPU</td><td>0.48 s</td><td>1.78 s</td><td>40.98 s</td><td>0.45 s</td><td>0.16 s</td><td>43.9 s</td><td><b>13.7</b></td><td>93%</td><td>1199 MB</td></tr>
+<tr><td>10</td><td>auto → CoreML</td><td>0.14 s</td><td>0.51 s</td><td>20.00 s</td><td>0.49 s</td><td>0.14 s</td><td>21.3 s</td><td><b>28.2</b></td><td>94%</td><td>966 MB</td></tr>
+<tr><td>60</td><td>cpu → CPU</td><td>2.15 s</td><td>3.72 s</td><td>393.95 s</td><td>2.74 s</td><td>1.47 s</td><td>404.0 s</td><td><b>8.9</b></td><td>98%</td><td>1028 MB</td></tr>
+<tr><td>60</td><td>auto → CoreML</td><td>3.18 s</td><td>3.60 s</td><td>81.66 s</td><td>3.10 s</td><td>2.59 s</td><td>94.1 s</td><td><b>38.2</b></td><td>87%</td><td>929 MB</td></tr>
+</table>
+<p>The step is 87–98 % of the render; the four ffmpeg runs take seconds even at 60 minutes. Its peak RSS stays between 870 and 1199 MB from 1 to 60 minutes (ONNX Runtime's working memory; the gate's copy, which mapped whole files, grew by about 0.2 GB per file every 10 minutes). The output of the one-piece-at-a-time mapping is byte-identical to the whole-file mapping's. × real time 8.9–38.2 on this machine; x86 speeds are the gate's (§2).</p>
+<p><b>Limits.</b> One run per case on a laptop doing other work: the CPU's 8.9× at 60 minutes against 13.7× at 10
+is that machine under seven minutes of full load, not the step slowing with length (the step's work per
+second of sound is the same in every piece). Core ML gets faster with length because its one-off model
+compile is spread over more sound.</p>
+
+<h2>9. Not tested</h2>
+<ul>
+<li>A real capture with real noise (#153's condition 3): the repository has no source with sound but
+small_clip.mp4, so every fixture is synthetic noise over its speech and music.</li>
+<li>Listening tests.</li>
+<li>Real Intel Mac hardware (only CI's i7-8700B VM), a Windows machine with a GPU (DirectML), desktop CPUs with
+more than 4 cores, and the step's speed on x86 beyond the gate's runs.</li>
+<li>Surround: 5.1 runs as three stereo pairs (FL+FR, FC+LFE, SL+SR), checked for layout and length in the heavy
+test, never for quality; LFE through a stereo speech model is not what it was trained on.</li>
+</ul>
+
+<h2>Reproducing</h2>
+<pre>
+# CI (all four platforms): push a change to the workflow on a stuart/155-probe-* branch, or dispatch it.
+#   gh run download &lt;run&gt; -n speed-&lt;platform&gt;  →  data/speed-&lt;platform&gt;-run&lt;run&gt;.json
+# Local, with a deps bundle and the ai-runtime add-on installed:
+&lt;deps&gt;/python/bin/python3.12 scripts/speed_probe.py --python &lt;deps&gt;/python/bin/python3.12 \
+    --ffmpeg &lt;deps&gt;/ffmpeg/ffmpeg --model audio-uvr-denoise-lite.onnx --ai-runtime &lt;addons&gt;/ai-runtime \
+    --label macos-arm64-m1 --minutes 10 --shapes chunked --providers cpu,auto --out data/speed-macos-arm64-m1-local.json
+&lt;deps&gt;/python/bin/python3.12 scripts/profile_step.py &lt;addons&gt;/ai-runtime audio-uvr-denoise-lite.onnx &gt; data/profile_m1.txt
+python scripts/parity_step.py &lt;#153's sh44.wav&gt; audio-uvr-denoise-lite.onnx   # #153's venv
+# The step as built (§6-§8): the debug worker built, deps/&lt;platform&gt; and the two add-ons in &lt;repo&gt;/addons,
+# #147's fixtures (its scripts/fixtures.py) and #153's room noise (its scripts/fixtures_noise.py) in $WORK/fx:
+WORK=&lt;scratch&gt; FFMPEG=&lt;deps&gt;/ffmpeg/ffmpeg REPO=&lt;repo&gt; PYTHONPATH=&lt;repo&gt;/addons/ai-runtime/site-packages \
+    &lt;deps&gt;/python/bin/python3 scripts/worker_measure.py sweep parity cost
+python3 scripts/summarise.py &amp;&amp; python3 scripts/render.py
+</pre>
+</body></html>

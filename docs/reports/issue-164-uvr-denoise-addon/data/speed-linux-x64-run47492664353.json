@@ -1,0 +1,156 @@
+{
+ "label": "linux-x64",
+ "machine": {
+  "machine": "x86_64",
+  "system": "Linux",
+  "release": "7.0.0-1020-azure",
+  "logical_cpus": 4,
+  "cpu": "AMD EPYC 7763 64-Core Processor"
+ },
+ "runs": [
+  {
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 0,
+   "seconds": 4.938737955999983,
+   "step_seconds": 4.839432525999996,
+   "ffmpeg_seconds": 0.09930542999998693,
+   "x_realtime": 12.148852709852138,
+   "peak_rss_mb": 1038.328125,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 1,
+   "seconds": 4.635582026999998,
+   "step_seconds": 4.536525310000002,
+   "ffmpeg_seconds": 0.0990567169999963,
+   "x_realtime": 12.943358493179357,
+   "peak_rss_mb": 1037.109375,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 2,
+   "seconds": 4.611201369000014,
+   "step_seconds": 4.509056496999989,
+   "ffmpeg_seconds": 0.10214487200002509,
+   "x_realtime": 13.011793499925078,
+   "peak_rss_mb": 1037.06640625,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 0,
+   "seconds": 4.58120324500004,
+   "step_seconds": 4.482046956000005,
+   "ffmpeg_seconds": 0.09915628900003526,
+   "x_realtime": 13.096995874497482,
+   "peak_rss_mb": 1033.24609375,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 1,
+   "seconds": 4.658849561000011,
+   "step_seconds": 4.559688655000002,
+   "ffmpeg_seconds": 0.09916090600000871,
+   "x_realtime": 12.878715917824387,
+   "peak_rss_mb": 1035.35546875,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 1.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 2,
+   "seconds": 5.008938116999985,
+   "step_seconds": 4.909209093999976,
+   "ffmpeg_seconds": 0.09972902300000897,
+   "x_realtime": 11.978586797941105,
+   "peak_rss_mb": 1033.17578125,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 0,
+   "seconds": 44.146518402,
+   "step_seconds": 43.39513901800001,
+   "ffmpeg_seconds": 0.7513793839999892,
+   "x_realtime": 13.591105747827621,
+   "peak_rss_mb": 1486.171875,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 1,
+   "seconds": 44.42228560900003,
+   "step_seconds": 43.66188303500002,
+   "ffmpeg_seconds": 0.7604025740000111,
+   "x_realtime": 13.506734103713903,
+   "peak_rss_mb": 1486.25,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "chunked",
+   "provider": "cpu",
+   "repeat": 2,
+   "seconds": 43.94054971600002,
+   "step_seconds": 43.18418626800002,
+   "ffmpeg_seconds": 0.7563634480000019,
+   "x_realtime": 13.654813239205396,
+   "peak_rss_mb": 1486.109375,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 0,
+   "seconds": 41.22014524700006,
+   "step_seconds": 40.47693178000003,
+   "ffmpeg_seconds": 0.7432134670000323,
+   "x_realtime": 14.555989465943647,
+   "peak_rss_mb": 3517.21875,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 1,
+   "seconds": 41.117109699000025,
+   "step_seconds": 40.384179587999995,
+   "ffmpeg_seconds": 0.7329301110000301,
+   "x_realtime": 14.592465384661804,
+   "peak_rss_mb": 3515.38671875,
+   "provider_used": "CPUExecutionProvider"
+  },
+  {
+   "minutes": 10.0,
+   "shape": "whole",
+   "provider": "cpu",
+   "repeat": 2,
+   "seconds": 41.01189257699997,
+   "step_seconds": 40.25798489800002,
+   "ffmpeg_seconds": 0.7539076789999513,
+   "x_realtime": 14.629902750122978,
+   "peak_rss_mb": 3513.42578125,
+   "provider_used": "CPUExecutionProvider"
+  }
+ ]
+}

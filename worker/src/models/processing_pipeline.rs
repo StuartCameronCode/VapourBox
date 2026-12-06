@@ -1231,6 +1231,23 @@ impl ProcessingPipeline {
 mod tests {
     use super::*;
 
+    /// The audio add-ons are checked by `AudioRestorer::plan`, never here:
+    /// this list gates the script generator, so a preview (picture only)
+    /// would be refused for a sound add-on.
+    #[test]
+    fn audio_addons_never_gate_the_script() {
+        let p = ProcessingPipeline {
+            audio: crate::models::AudioRestorationParameters {
+                enabled: true,
+                uvr_denoise: true,
+                deep_filter: true,
+                ..Default::default()
+            },
+            ..ProcessingPipeline::default()
+        };
+        assert!(p.required_addons().is_empty());
+    }
+
     #[test]
     fn test_output_aspect_carries_the_source_sar_through() {
         let p = ProcessingPipeline::default();

@@ -1,0 +1,103 @@
+{
+ "cpu_count": 8,
+ "machine": "arm64",
+ "rows": [
+  {
+   "minutes": 1,
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "runs": {
+    "finish": 0.038,
+    "restore": 0.05,
+    "uvrIn": 0.087,
+    "uvrOut": 0.068,
+    "uvrStep": 4.801
+   },
+   "step_rss_mb": 922,
+   "step_share": 0.952,
+   "total_secs": 5.04,
+   "x_realtime": 11.9
+  },
+  {
+   "minutes": 1,
+   "provider": "auto",
+   "provider_used": "CoreMLExecutionProvider",
+   "runs": {
+    "finish": 0.062,
+    "restore": 0.039,
+    "uvrIn": 0.08,
+    "uvrOut": 0.217,
+    "uvrStep": 4.242
+   },
+   "step_rss_mb": 870,
+   "step_share": 0.914,
+   "total_secs": 4.64,
+   "x_realtime": 12.9
+  },
+  {
+   "minutes": 10,
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "runs": {
+    "finish": 0.164,
+    "restore": 0.482,
+    "uvrIn": 1.78,
+    "uvrOut": 0.447,
+    "uvrStep": 40.982
+   },
+   "step_rss_mb": 1199,
+   "step_share": 0.934,
+   "total_secs": 43.85,
+   "x_realtime": 13.7
+  },
+  {
+   "minutes": 10,
+   "provider": "auto",
+   "provider_used": "CoreMLExecutionProvider",
+   "runs": {
+    "finish": 0.143,
+    "restore": 0.135,
+    "uvrIn": 0.51,
+    "uvrOut": 0.486,
+    "uvrStep": 20.004
+   },
+   "step_rss_mb": 966,
+   "step_share": 0.94,
+   "total_secs": 21.28,
+   "x_realtime": 28.2
+  },
+  {
+   "minutes": 60,
+   "provider": "cpu",
+   "provider_used": "CPUExecutionProvider",
+   "runs": {
+    "finish": 1.469,
+    "restore": 2.152,
+    "uvrIn": 3.72,
+    "uvrOut": 2.744,
+    "uvrStep": 393.949
+   },
+   "step_rss_mb": 1028,
+   "step_share": 0.975,
+   "total_secs": 404.03,
+   "x_realtime": 8.9
+  },
+  {
+   "minutes": 60,
+   "provider": "auto",
+   "provider_used": "CoreMLExecutionProvider",
+   "runs": {
+    "finish": 2.59,
+    "restore": 3.18,
+    "uvrIn": 3.605,
+    "uvrOut": 3.102,
+    "uvrStep": 81.655
+   },
+   "step_rss_mb": 929,
+   "step_share": 0.867,
+   "total_secs": 94.13,
+   "x_realtime": 38.2
+  }
+ ],
+ "system": "Darwin"
+}

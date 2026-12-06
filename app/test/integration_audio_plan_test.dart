@@ -351,4 +351,36 @@ void main() {
     expect(af(finish), 'aresample=48000,apad=whole_len=3072000,atrim=end_sample=3072000');
     expect(plan['notes'], contains(contains('32 pieces of 2 s')));
   });
+
+  test('UVR-DeNoise-Lite needs its add-on and the AI runtime, and resamples around its step', () async {
+    final job = AudioFixtures.job(deadRightHum, {'uvrDenoise': true, 'uvrDenoiseAttenuation': 12});
+    final plan = await AudioFixtures.plan(job);
+    final manifests = AddonManifest.loadDirectory(
+        Directory(p.join(WorkerHarness.repoRoot, 'app', 'assets', 'addons')));
+    final installed = ['audio-uvr-denoise', 'ai-runtime'].every((id) =>
+        ManifestAddonInstaller(manifests.firstWhere((m) => m.id == id), WorkerHarness.platform)
+            .isInstalled(WorkerHarness.addonsDirectory));
+    if (!installed) {
+      expect(plan['error'],
+          allOf(contains('Soundtrack noise removal (UVR-DeNoise-Lite)'), contains('Settings → Add-ons')));
+      return;
+    }
+    expect(plan['uvrDenoise'], {
+      'attenuationDb': 12,
+      'mix': closeTo(1 - 0.2511886, 1e-6),
+      'rate': 48000,
+      'channels': 2,
+      'channelLayout': 'stereo',
+    });
+    // The first run writes the window's length; the step goes to 44.1 kHz
+    // raw float and back; the finish fixes the length again.
+    expect(af(plan['restore'] as List), endsWith('apad=whole_len=288000,atrim=end_sample=288000'));
+    expect(af(plan['uvrIn'] as List), 'aresample=44100');
+    expect(plan['uvrIn'], containsAllInOrder(['-f', 'f32le', 'uvr_in.f32']));
+    expect(plan['uvrStep'], containsAllInOrder(['--channels', '2', '--mix', '0.748811357', '--piece', '60']));
+    expect(af(plan['uvrOut'] as List), 'aresample=48000');
+    expect(plan['uvrOut'], containsAllInOrder(['-ar', '44100', '-i', 'uvr_out.f32']));
+    expect(af(plan['finish'] as List), 'aresample=48000,apad=whole_len=288000,atrim=end_sample=288000');
+    expect(plan['notes'], contains(contains('up to 12 dB')));
+  });
 }

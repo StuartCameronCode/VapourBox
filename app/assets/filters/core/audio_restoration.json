@@ -13,7 +13,7 @@
     {
       "id": "restore",
       "name": "Restore",
-      "description": "FFmpeg's audio filters, and DeepFilterNet for speech",
+      "description": "FFmpeg's audio filters, UVR-DeNoise-Lite for noise under speech and music, and DeepFilterNet for speech",
       "function": "custom",
       "parameters": [
         "stereoAlign",
@@ -34,6 +34,8 @@
         "denoiseStrength",
         "deepFilter",
         "deepFilterAttenuation",
+        "uvrDenoise",
+        "uvrDenoiseAttenuation",
         "loudnessNormalize",
         "loudnessTarget",
         "limiter",
@@ -73,6 +75,11 @@
       "function": "-ss",
       "role": "start the sound with the picture: drop the sound before the first picture",
       "activeWhen": { "startWithPicture": true }
+    },
+    {
+      "function": "UVR-DeNoise-Lite (ONNX Runtime, audio_uvr_denoise.py)",
+      "role": "soundtrack noise removal: hiss and steady noise under speech and music, before DeepFilterNet",
+      "activeWhen": { "uvrDenoise": true }
     },
     {
       "function": "deep-filter (DeepFilterNet)",
@@ -307,6 +314,30 @@
         "visibleWhen": { "deepFilter": true }
       }
     },
+    "uvrDenoise": {
+      "type": "boolean",
+      "default": false,
+      "sinceAppVersion": "1.9.0",
+      "ui": {
+        "label": "Soundtrack noise removal (UVR-DeNoise-Lite)",
+        "description": "A neural network that removes hiss and steady room noise under speech and music, and keeps music largely as it was. Like any denoiser it can turn very quiet passages down with the noise; the slider below limits how far. A separate download (about 18 MB, plus the AI runtime); its model states no licence. On an Intel Mac it runs at about 8 times real time (a 2-hour soundtrack in about 15 minutes). Speech enhancement after it is rarely needed.",
+        "widget": "checkbox"
+      }
+    },
+    "uvrDenoiseAttenuation": {
+      "type": "integer",
+      "default": 9,
+      "min": 3,
+      "max": 100,
+      "step": 1,
+      "sinceAppVersion": "1.9.0",
+      "ui": {
+        "label": "Noise removed (dB)",
+        "description": "How far UVR-DeNoise-Lite may turn the sound down where it finds only noise. Lower keeps more of the room and of very quiet passages; 100 removes all it can.",
+        "widget": "slider",
+        "visibleWhen": { "uvrDenoise": true }
+      }
+    },
     "loudnessNormalize": {
       "type": "boolean",
       "default": false,
@@ -379,7 +410,7 @@
       },
       {
         "title": "Noise",
-        "parameters": ["denoise", "denoiseStrength", "deepFilter", "deepFilterAttenuation"],
+        "parameters": ["denoise", "denoiseStrength", "deepFilter", "deepFilterAttenuation", "uvrDenoise", "uvrDenoiseAttenuation"],
         "expanded": true
       },
       {

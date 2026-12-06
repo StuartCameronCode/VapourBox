@@ -35,6 +35,8 @@ const _everything = AudioRestorationParameters(
   denoiseStrength: 18,
   deepFilter: true,
   deepFilterAttenuation: 30,
+  uvrDenoise: true,
+  uvrDenoiseAttenuation: 18,
   loudnessNormalize: true,
   loudnessTarget: -23,
   limiter: true,
@@ -51,12 +53,17 @@ void main() {
     expect(json['offsetMs'], -120);
     expect(json['startWithPicture'], true);
     expect(json['deepFilterAttenuation'], 30);
+    expect(json['uvrDenoise'], true);
+    expect(json['uvrDenoiseAttenuation'], 18);
+    // A pipeline saved before UVR-DeNoise existed does not run it.
+    expect(AudioRestorationParameters.fromJson(const {'enabled': true}).uvrDenoise, isFalse);
     expect(json.keys.toSet(), {
       'enabled', 'streamIndex', 'channelFix', 'stereoAlign', 'offsetMs', 'startWithPicture',
       'driftCorrection',
       'driftMaxPercent', 'declip', 'declick', 'declickThreshold', 'humRemoval',
       'humFrequency', 'humMethod', 'rumbleFilter', 'rumbleCutoffHz', 'denoise',
       'denoiseStrength', 'deepFilter', 'deepFilterAttenuation',
+      'uvrDenoise', 'uvrDenoiseAttenuation',
       'loudnessNormalize', 'loudnessTarget', 'limiter', 'limiterCeilingDb',
     });
     for (final fix in ChannelFix.values) {
@@ -118,7 +125,9 @@ void main() {
     expect(const AudioRestorationParameters().summary, 'Off');
     expect(on.copyWith(offsetMs: 40).hasEffect, isTrue);
     expect(on.copyWith(offsetMs: 40).summary, 'Sync +40 ms');
-    expect(_everything.summary, 'Align channels, Channels +11');
+    expect(_everything.summary, 'Align channels, Channels +12');
+    expect(on.copyWith(uvrDenoise: true).hasEffect, isTrue);
+    expect(on.copyWith(uvrDenoise: true).summary, 'UVR-DeNoise');
     expect(on.copyWith(stereoAlign: true).hasEffect, isTrue);
   });
 
@@ -155,6 +164,31 @@ void main() {
     expect(deepFilterChosen('noise_reduction', {}, {'deepFilter': true}), isFalse);
     expect(deepFilterNetAddonId, 'deepfilternet');
     expect(File('assets/addons/$deepFilterNetAddonId.json').existsSync(), isTrue);
+  });
+
+  test('UVR-DeNoise-Lite is offered when soundtrack noise removal is switched on', () {
+    expect(uvrDenoiseChosen('audio_restoration', {'uvrDenoise': false}, {'uvrDenoise': true}), isTrue);
+    expect(uvrDenoiseChosen('audio_restoration', {'uvrDenoise': true}, {'uvrDenoise': true}), isFalse);
+    expect(uvrDenoiseChosen('audio_restoration', {}, {'deepFilter': true}), isFalse);
+    expect(uvrDenoiseChosen('noise_reduction', {}, {'uvrDenoise': true}), isFalse);
+    expect(uvrDenoiseAddonId, 'audio-uvr-denoise');
+    final manifest = jsonDecode(File('assets/addons/$uvrDenoiseAddonId.json').readAsStringSync())
+        as Map<String, dynamic>;
+    // The prompt installs the AI runtime first, through `requires`.
+    expect(manifest['requires'], ['ai-runtime']);
+    // The model's default limit is the worker's, and no preset ticks it.
+    final rust = File('../worker/src/models/audio_restoration_parameters.rs').readAsStringSync();
+    final workerDefault =
+        int.parse(RegExp(r'UVR_DENOISE_DEFAULT_ATTENUATION: u32 = (\d+);').firstMatch(rust)!.group(1)!);
+    expect(workerDefault, 9, reason: 'the measured default (docs/reports/issue-164-uvr-denoise-addon)');
+    expect(const AudioRestorationParameters().uvrDenoiseAttenuation, workerDefault);
+    final schema = FilterSchema.fromJson(
+        jsonDecode(File('assets/filters/core/audio_restoration.json').readAsStringSync()));
+    expect(schema.parameters['uvrDenoiseAttenuation']!.defaultValue, workerDefault);
+    expect(schema.parameters['uvrDenoise']!.defaultValue, false);
+    for (final preset in ProcessingPreset.builtInPresets()) {
+      expect(preset.pipeline.audio.uvrDenoise, isFalse, reason: preset.name);
+    }
   });
 
   test('the audio phase is its own progress phase', () {

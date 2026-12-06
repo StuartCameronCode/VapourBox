@@ -2,8 +2,16 @@
 """Convert UVR-DeNoise and UVR-DeNoise-Lite (TRvlvr/model_repo, release
 all_public_uvr_models) to ONNX, network only.
 
-A probe artefact of task #153 (docs/reports/issue-164-uvr-rnnoise-addons):
-it converts and checks; no manifest uses its output, and nothing is hosted.
+Written for task #153's probe (docs/reports/issue-164-uvr-rnnoise-addons);
+task #155 added `--hosted`, which writes only the Lite model, as
+audio-uvr-denoise-lite.onnx: the file the `audio-uvr-denoise` add-on
+(app/assets/addons/audio-uvr-denoise.json) downloads from addon-models-v1.
+The export is not byte-identical across PyTorch builds (same graph; macOS
+arm64 torch 2.15.0 gives 8817e505..., the Linux CI wheel 4934cd99...), so
+the manifest's hash is the uploaded file's: the one made on macOS arm64
+(docs/reports/issue-164-uvr-denoise-addon). The checkpoint is pinned below by
+URL and SHA-256. ONNX opset 17 (IR version 8 with onnx 1.23.2), loadable by
+ONNX Runtime 1.23.2, the oldest the ai-runtime add-on installs (Intel Macs).
 
 What the models are: Ultimate Vocal Remover's VR-architecture v5.1 networks
 (CascadedNet: three cascaded U-Nets with ASPP and a bidirectional LSTM,
@@ -37,19 +45,23 @@ axis (the same operation), because Core ML refuses the AveragePool it
 otherwise becomes. The parity check compares the export with the network as
 UVR builds it, unmodified. Everything around
 the network (band split, STFT, windowing, aggression, inverse STFT) is NumPy
-code: docs/reports/issue-164-uvr-rnnoise-addons/scripts/uvr_numpy.py.
+code: worker/templates/audio_uvr_denoise.py (the Lite model's path, which
+the add-on runs), ported from docs/reports/issue-164-uvr-rnnoise-addons/scripts/uvr_numpy.py.
 
 Licence: the weights state none (the repository has no licence file and an
-empty README); per CLAUDE.md "Attribution" they could only ever be a
+empty README); per CLAUDE.md "Attribution" they are offered only as a
 user-chosen add-on, credited as "no licence stated". The network code is MIT.
 
 Usage (a venv with torch, onnx, onnxruntime and audio-separator==0.49.1):
 
-    python Scripts/models/make_audio_uvr_denoise.py <dir with the .pth files> <out dir>
+    python Scripts/models/make_audio_uvr_denoise.py <dir with the .pth files> <out dir> [--hosted]
 
 Writes uvr-denoise.onnx, uvr-denoise-lite.onnx and conversion.json (hashes,
 opset, and PyTorch-vs-ONNX Runtime agreement on random and spectrogram-like
-input).
+input); with --hosted, only audio-uvr-denoise-lite.onnx and conversion.json.
+The checkpoints: TRvlvr/model_repo's release all_public_uvr_models
+(https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/<file>),
+each checked against the SHA-256 below.
 """
 import hashlib
 import json
@@ -75,6 +87,7 @@ MODELS = {
         "out": "uvr-denoise-lite.onnx",
     },
 }
+HOSTED_OUT = "audio-uvr-denoise-lite.onnx"
 WINDOW = 512
 OPSET = 17
 # audio-separator's VRSeparator picks nn_arch_size as the nearest of these to
@@ -163,12 +176,18 @@ def main():
     import onnxruntime as ort
     import torch
 
-    src, out = sys.argv[1], sys.argv[2]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    hosted = "--hosted" in sys.argv[1:]
+    src, out = args[0], args[1]
     os.makedirs(out, exist_ok=True)
     report = {"opset": OPSET, "window": WINDOW, "torch": torch.__version__, "onnx": onnx.__version__,
               "onnxruntime": ort.__version__, "models": {}}
     rng = np.random.default_rng(153)
     for name, spec in MODELS.items():
+        if hosted:
+            if name != "UVR-DeNoise-Lite":
+                continue
+            spec = dict(spec, out=HOSTED_OUT)
         path = os.path.join(src, spec["file"])
         assert sha256(path) == spec["sha256"], f"{path}: unexpected SHA-256"
         assert uvr_hash(path) == spec["uvr_hash"], f"{path}: not the file UVR's table describes"

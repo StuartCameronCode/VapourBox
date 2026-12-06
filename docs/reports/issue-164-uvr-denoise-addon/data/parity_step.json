@@ -1,0 +1,7 @@
+{
+ "whole_vs_port_sisdr_db": 142.9,
+ "whole_vs_port_max_abs": 8.940696716308594e-08,
+ "chunked_vs_whole_sisdr_db": 38.7,
+ "deterministic": true,
+ "mono_finite": true
+}

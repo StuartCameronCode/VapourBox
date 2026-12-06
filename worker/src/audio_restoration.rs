@@ -71,6 +71,13 @@
 //!    so resampling restores the original pitch as well as the length. Then
 //!    a silent lead (`adelay`) where a positive offset reaches before the
 //!    start; a negative one just reads later.
+//! 9a. UVR-DeNoise-Lite (task #155, an add-on on the AI runtime): the first
+//!    run's track resampled to 44.1 kHz into raw float (`uvr_in.f32`), the
+//!    deps Python runs `templates/audio_uvr_denoise.py` over it in 60 s
+//!    pieces (`uvr_out.f32`, as many frames), and ffmpeg takes it back to
+//!    the track's rate and layout (`uvr.wav`, or `uvr.f32` when DeepFilterNet
+//!    runs in chunks). The broader denoiser, so before DeepFilterNet; after
+//!    timing, so it sees the output's sound.
 //! 9. DeepFilterNet (a separate program, `-D` compensates its 30 ms delay;
 //!    a long track in overlapping chunks, one process each: `chunked_helper`).
 //! 10. `loudnorm` (two passes, linear), `aresample` back from its 192 kHz.
@@ -109,6 +116,21 @@ pub fn dfn_chunk_secs() -> u32 {
 
 /// The feature name the DeepFilterNet add-on refusal starts with.
 pub const DEEP_FILTER_FEATURE: &str = "Speech enhancement (DeepFilterNet)";
+
+/// The feature name the UVR-DeNoise-Lite add-on refusal starts with.
+pub const UVR_DENOISE_FEATURE: &str = "Soundtrack noise removal (UVR-DeNoise-Lite)";
+
+/// UVR-DeNoise-Lite's sample rate: its network was trained on a 2048-point
+/// STFT at 44.1 kHz.
+pub const UVR_RATE: u32 = 44_100;
+
+/// The step's pieces and their cross-fades (docs/reports/issue-164-uvr-denoise-addon).
+pub const UVR_PIECE_SECONDS: f64 = 60.0;
+pub const UVR_OVERLAP_SECONDS: f64 = 2.0;
+
+/// The model file in the add-on, and the step's script in `templates/`.
+pub const UVR_MODEL_FILE: &str = "audio-uvr-denoise-lite.onnx";
+pub const UVR_SCRIPT: &str = "audio_uvr_denoise.py";
 
 /// The rate the rendered track has when DeepFilterNet runs. DeepFilterNet
 /// works at 48 kHz internally but writes 16-bit PCM at its *input's* rate;
@@ -496,6 +518,21 @@ pub struct DeepFilterChunks {
     pub channel_layout: String,
 }
 
+/// Step 9a, soundtrack noise removal with UVR-DeNoise-Lite: what its three
+/// runs are given.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UvrDenoisePlan {
+    /// How far the sound may be turned down (dB, 3–100; 100 is no limit), and the
+    /// dry/wet mix that sets it.
+    pub attenuation_db: u32,
+    pub mix: f64,
+    /// The track's rate, before and after the step.
+    pub rate: u32,
+    /// The first run's track layout, which the step keeps.
+    pub channels: u32,
+    pub channel_layout: String,
+}
+
 impl DeepFilterChunks {
     /// The chunks for a track of `total` samples at `rate`, or `None` when it
     /// fits in one chunk with its warm-up (then DeepFilterNet runs once, on
@@ -548,6 +585,8 @@ pub struct AudioPlan {
     /// Stereo alignment (step 1b), when chosen and measured. The first run
     /// splits at [`StereoAlignPlan::split`], before any hum split.
     pub stereo_align: Option<StereoAlignPlan>,
+    /// UVR-DeNoise-Lite (step 9a), when chosen.
+    pub uvr_denoise: Option<UvrDenoisePlan>,
     /// DeepFilterNet's attenuation limit, when it runs.
     pub deep_filter: Option<u32>,
     /// DeepFilterNet in chunks, for a track longer than one (task #156). The
@@ -761,7 +800,34 @@ impl AudioPlan {
             );
         }
 
-        // 9–12.
+        // 9a–12.
+        // The first run's track: what the Rust and Python stages read.
+        let pan = pan_filter(fix).is_some() && source.channels == 2;
+        let (channels, channel_layout) = restored_layout(pan, source);
+        let uvr_denoise = p.uvr_denoise.then(|| {
+            let attenuation_db = p.uvr_denoise_attenuation.clamp(3, 100);
+            notes.push(if attenuation_db >= 100 {
+                "Soundtrack noise removal (UVR-DeNoise-Lite): no limit on how far noise is turned down.".to_string()
+            } else {
+                format!("Soundtrack noise removal (UVR-DeNoise-Lite): noise turned down by up to {attenuation_db} dB.")
+            });
+            match channels {
+                1 => notes.push("UVR-DeNoise-Lite: a mono track runs through the stereo model as a pair of itself.".into()),
+                2 => {}
+                n => notes.push(format!(
+                    "UVR-DeNoise-Lite: {n} channels run through the stereo model in {} pairs, about {} times as long as a stereo track.",
+                    n.div_ceil(2),
+                    n.div_ceil(2)
+                )),
+            }
+            UvrDenoisePlan {
+                attenuation_db,
+                mix: p.uvr_denoise_mix(),
+                rate,
+                channels,
+                channel_layout: channel_layout.clone(),
+            }
+        });
         let deep_filter = p.deep_filter.then(|| p.deep_filter_attenuation.clamp(1, 100));
         let loudness_target = p.loudness_normalize.then(|| p.loudness_target.clamp(-70.0, -5.0));
         let out_rate = if deep_filter.is_some() { DEEP_FILTER_RATE } else { rate };
@@ -775,15 +841,13 @@ impl AudioPlan {
             finish.extend(length_filters(n));
         }
         // With nothing after the first run, it writes the final track itself.
-        if deep_filter.is_none() && loudness_target.is_none() {
+        if deep_filter.is_none() && loudness_target.is_none() && uvr_denoise.is_none() {
             f.append(&mut finish);
         } else if let Some(d) = window.duration {
             // The input to DeepFilterNet / loudness already has its length.
             f.extend(length_filters((d * rate as f64).round() as u64));
         }
 
-        let pan = pan_filter(fix).is_some() && source.channels == 2;
-        let (channels, channel_layout) = restored_layout(pan, source);
         let hum_tracking = hum_split.map(|split| HumTrackingPlan {
             base_hz: match p.hum_frequency {
                 HumFrequency::Auto => 0.0,
@@ -826,6 +890,7 @@ impl AudioPlan {
             restore_filters: f,
             hum_tracking,
             stereo_align,
+            uvr_denoise,
             deep_filter,
             deep_filter_chunks,
             loudness_target,
@@ -838,7 +903,7 @@ impl AudioPlan {
 
     /// Whether the first ffmpeg run writes the finished track.
     pub fn single_pass(&self) -> bool {
-        self.deep_filter.is_none() && self.loudness_target.is_none()
+        self.deep_filter.is_none() && self.loudness_target.is_none() && self.uvr_denoise.is_none()
     }
 
     /// The first run: the source's chosen stream through the restore chain.
@@ -934,6 +999,61 @@ impl AudioPlan {
         args.extend(["-af".into(), chain(&self.restore_filters[h.split..])]);
         args.extend(self.track_output_args(output));
         Some(args)
+    }
+
+    /// Step 9a, run 1: the first run's track (a WAV, or raw float when
+    /// DeepFilterNet runs in chunks) to 44.1 kHz raw float for the model
+    /// (`anull` when it is at 44.1 kHz already).
+    pub fn uvr_in_args(&self, input: &Path, output: &Path) -> Option<Vec<String>> {
+        let u = self.uvr_denoise.as_ref()?;
+        let mut args = quiet_args();
+        args.extend(self.track_input_args(input));
+        args.extend(["-af".into(), resample_or_null(u.rate, UVR_RATE)]);
+        args.extend(raw_output_args(output));
+        Some(args)
+    }
+
+    /// Step 9a, run 2: the deps Python's arguments for the step's script.
+    pub fn uvr_step_args(&self, script: &Path, model: &Path, ai_runtime: &Path, input: &Path, output: &Path) -> Option<Vec<String>> {
+        let u = self.uvr_denoise.as_ref()?;
+        let path = |p: &Path| p.to_string_lossy().to_string();
+        Some(vec![
+            path(script),
+            "--model".into(),
+            path(model),
+            "--ai-runtime".into(),
+            path(ai_runtime),
+            "--in".into(),
+            path(input),
+            "--out".into(),
+            path(output),
+            "--channels".into(),
+            u.channels.to_string(),
+            "--mix".into(),
+            num_precise(u.mix),
+            "--piece".into(),
+            num(UVR_PIECE_SECONDS),
+            "--overlap".into(),
+            num(UVR_OVERLAP_SECONDS),
+        ])
+    }
+
+    /// Step 9a, run 3: the model's raw float back to the track's rate and
+    /// layout, as the first run wrote it ([`AudioPlan::uvr_output_name`]).
+    pub fn uvr_out_args(&self, input: &Path, output: &Path) -> Option<Vec<String>> {
+        let u = self.uvr_denoise.as_ref()?;
+        let mut args = quiet_args();
+        args.extend(raw_input_args(UVR_RATE, &u.channel_layout));
+        args.extend(["-i".into(), input.to_string_lossy().to_string()]);
+        args.extend(["-af".into(), resample_or_null(UVR_RATE, u.rate)]);
+        args.extend(self.track_output_args(output));
+        Some(args)
+    }
+
+    /// Step 9a's output file name in the work directory: raw float when
+    /// DeepFilterNet runs in chunks after it (as the first run's is), else a WAV.
+    pub fn uvr_output_name(&self) -> &'static str {
+        if self.deep_filter_chunks.is_some() { "uvr.f32" } else { "uvr.wav" }
     }
 
     /// DeepFilterNet on the first run's output, into `out_dir` (it keeps the
@@ -1076,6 +1196,11 @@ fn default_layout(channels: u32) -> String {
         2 => "stereo".into(),
         n => format!("{n}c"),
     }
+}
+
+/// `aresample` between two rates, or `anull` when they are the same.
+fn resample_or_null(from: u32, to: u32) -> String {
+    if from == to { "anull".into() } else { format!("aresample={to}") }
 }
 
 /// One `-af` value; `anull` when a half has no filters of its own.
@@ -1710,6 +1835,27 @@ pub fn deep_filter_binary(addons_root: &Path, platform: &str) -> Result<PathBuf>
     Ok(crate::addons::addon_dir(addons_root, crate::addons::DEEPFILTERNET).join(name))
 }
 
+/// Said in the job log on an Intel Mac, where the model runs on the CPU at
+/// about 8x real time (docs/reports/issue-164-uvr-denoise-addon, §1): under
+/// the 10x the step was meant to reach, which the user accepted.
+pub const INTEL_MAC_UVR_NOTE: &str = "UVR-DeNoise-Lite runs on the CPU on an Intel Mac, at about 8 times real time: \
+     a 2-hour soundtrack takes about 15 minutes.";
+
+/// Where the UVR-DeNoise-Lite add-on keeps its model, which the step's
+/// `--model` names.
+pub fn uvr_model_path(addons_root: &Path) -> PathBuf {
+    crate::addons::addon_dir(addons_root, crate::addons::AUDIO_UVR_DENOISE).join(UVR_MODEL_FILE)
+}
+
+/// One `UVR_PROGRESS <done> <total>` line of the step's stdout, as a
+/// percentage.
+pub fn parse_uvr_progress(line: &str) -> Option<i32> {
+    let mut it = line.strip_prefix("UVR_PROGRESS ")?.split_whitespace();
+    let done: u64 = it.next()?.parse().ok()?;
+    let total: u64 = it.next()?.parse().ok()?;
+    Some(if total == 0 { 100 } else { (done.min(total) * 100 / total) as i32 })
+}
+
 /// Probes the source, plans and renders. Owns nothing but its helpers.
 pub struct AudioRestorer {
     reporter: ProgressReporter,
@@ -1738,6 +1884,11 @@ impl AudioRestorer {
             // Refused before anything runs, with the add-on refusal every
             // feature gives (the app offers the download when it is chosen).
             self.deps.require_addons(&[crate::addons::DEEPFILTERNET], DEEP_FILTER_FEATURE)?;
+        }
+        if p.uses_uvr_denoise() {
+            // The AI runtime too, through the add-on's `requires`. Here, not
+            // in `required_addons()`: a preview never waits on the sound.
+            self.deps.require_addons(&[crate::addons::AUDIO_UVR_DENOISE], UVR_DENOISE_FEATURE)?;
         }
         if job.encoding_settings.audio_mode == AudioMode::None {
             self.log(LogLevel::Warning, "Audio restoration is on, but the output has no audio (Output → Audio is off); skipping it.");
@@ -1798,6 +1949,9 @@ impl AudioRestorer {
             None
         };
         let mut plan = AudioPlan::with_chunk_secs(&p, &source, window, &analysis, drift, dfn_chunk_secs());
+        if plan.uvr_denoise.is_some() && self.deps.platform_suffix() == "macos-x64" {
+            plan.notes.push(INTEL_MAC_UVR_NOTE.into());
+        }
         if p.start_with_picture {
             plan.notes.push(start_with_picture_note(job.video_start()));
         }
@@ -1847,6 +2001,9 @@ impl AudioRestorer {
         }
 
         let mut current = first;
+        if plan.uvr_denoise.is_some() {
+            current = self.uvr_denoise(&ffmpeg, &plan, &work, &current, total, &on_cancel)?;
+        }
         if let Some(chunks) = &plan.deep_filter_chunks {
             let bin = deep_filter_binary(&self.deps.addons_dir(), self.deps.platform_suffix())?;
             let n = chunks.geometry.count();
@@ -2451,6 +2608,115 @@ impl AudioRestorer {
         Ok(())
     }
 
+    /// Step 9a: `input` through UVR-DeNoise-Lite, into `uvr.wav` (or `uvr.f32`) in `work`.
+    /// Each intermediate is removed once read (raw float, ~21 MB a minute of
+    /// stereo).
+    fn uvr_denoise<F: Fn() -> bool>(
+        &self,
+        ffmpeg: &Path,
+        plan: &AudioPlan,
+        work: &Path,
+        input: &Path,
+        total: Option<f64>,
+        on_cancel: &F,
+    ) -> Result<PathBuf> {
+        let raw_in = work.join("uvr_in.f32");
+        let raw_out = work.join("uvr_out.f32");
+        let out = work.join(plan.uvr_output_name());
+        self.log(LogLevel::Info, "Running UVR-DeNoise-Lite soundtrack noise removal...");
+        let args = plan.uvr_in_args(input, &raw_in).context("no UVR-DeNoise-Lite step planned")?;
+        self.run_ffmpeg(ffmpeg, &args, total, on_cancel).context("UVR-DeNoise-Lite failed (its input)")?;
+        let _ = std::fs::remove_file(input);
+
+        let python = self.deps.python_executable()?;
+        let script = crate::script_generator::ScriptGenerator::pipe_source_dir()?.join(UVR_SCRIPT);
+        if !script.exists() {
+            bail!("UVR-DeNoise-Lite's script is missing: {}", script.display());
+        }
+        let addons = self.deps.addons_dir();
+        let args = plan
+            .uvr_step_args(
+                &script,
+                &uvr_model_path(&addons),
+                &crate::addons::addon_dir(&addons, crate::addons::AI_RUNTIME),
+                &raw_in,
+                &raw_out,
+            )
+            .context("no UVR-DeNoise-Lite step planned")?;
+        self.run_uvr_step(&python, &args, on_cancel).context("UVR-DeNoise-Lite failed")?;
+        let _ = std::fs::remove_file(&raw_in);
+
+        let args = plan.uvr_out_args(&raw_out, &out).context("no UVR-DeNoise-Lite step planned")?;
+        self.run_ffmpeg(ffmpeg, &args, total, on_cancel).context("UVR-DeNoise-Lite failed (its output)")?;
+        let _ = std::fs::remove_file(&raw_out);
+        Ok(out)
+    }
+
+    /// The step's Python: its `UVR_PROGRESS` lines are the audio phase's
+    /// progress, its `UVR_PROVIDER` line goes to the log, and on failure the
+    /// last lines of its traceback are the error.
+    fn run_uvr_step<F: Fn() -> bool>(&self, python: &Path, args: &[String], on_cancel: &F) -> Result<()> {
+        self.log(LogLevel::Debug, &format!("{}: {:?}", python.display(), args));
+        let mut child = Command::new(python)
+            .args(args)
+            .envs(self.deps.build_environment())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("Failed to start {}", python.display()))?;
+        let pct = Arc::new(AtomicI64::new(0));
+        let provider = Arc::new(Mutex::new(None::<String>));
+        let stdout = child.stdout.take().context("stdout")?;
+        let (pct2, provider2) = (pct.clone(), provider.clone());
+        let lines = thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Some(v) = parse_uvr_progress(&line) {
+                    pct2.store(v as i64, Ordering::Relaxed);
+                } else if let Some(p) = line.strip_prefix("UVR_PROVIDER ") {
+                    *provider2.lock().unwrap() = Some(p.trim().to_string());
+                }
+            }
+        });
+        let mut stderr = child.stderr.take().context("stderr")?;
+        let errs = thread::spawn(move || {
+            let mut s = String::new();
+            let _ = stderr.read_to_string(&mut s);
+            s
+        });
+        let mut logged = false;
+        let status = loop {
+            if on_cancel() {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!("Job cancelled");
+            }
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if !logged {
+                if let Some(p) = provider.lock().unwrap().clone() {
+                    self.log(LogLevel::Info, &format!("UVR-DeNoise-Lite runs on {p}."));
+                    logged = true;
+                }
+            }
+            let v = pct.load(Ordering::Relaxed) as i32;
+            self.reporter.send_progress_phase(&ProgressInfo::new(v, 100, 0.0, 0.0), "audio");
+            thread::sleep(Duration::from_millis(250));
+        };
+        let _ = lines.join();
+        if !logged {
+            if let Some(p) = provider.lock().unwrap().clone() {
+                self.log(LogLevel::Info, &format!("UVR-DeNoise-Lite runs on {p}."));
+            }
+        }
+        let stderr = errs.join().unwrap_or_default();
+        if !status.success() {
+            let last: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+            bail!("exited with {status}:\n{}", last[last.len().saturating_sub(8)..].join("\n"));
+        }
+        Ok(())
+    }
+
     /// Run a helper program (DeepFilterNet) with indeterminate progress.
     fn run_quiet<F: Fn() -> bool>(&self, bin: &Path, args: &[String], on_cancel: &F) -> Result<()> {
         self.run_helper(bin, args, on_cancel, true)
@@ -2614,8 +2880,8 @@ mod tests {
             "asetpts", "asetrate", "adelay", "alimiter", "apad",
         ];
         let rank = |n: &str| order.iter().position(|o| *o == n).unwrap_or_else(|| panic!("unexpected filter {n}"));
-        // 11 toggles → 2048 combinations, each with and without a negative offset.
-        for mask in 0u32..2048 {
+        // 12 toggles → 4096 combinations, each with and without a negative offset.
+        for mask in 0u32..4096 {
             for (offset, delayed) in [(0, false), (250, false), (-250, false), (0, true), (-250, true)] {
                 let p = AudioRestorationParameters {
                     enabled: true,
@@ -2631,6 +2897,7 @@ mod tests {
                     loudness_normalize: mask & 128 != 0,
                     limiter: mask & 256 != 0,
                     stereo_align: mask & 1024 != 0,
+                    uvr_denoise: mask & 2048 != 0,
                     offset_ms: offset,
                     ..Default::default()
                 };
@@ -2722,6 +2989,26 @@ mod tests {
                 } else {
                     assert!(plan.after_align_args(Path::new("b.wav")).is_none());
                 }
+                // UVR-DeNoise-Lite (step 9a): two ffmpeg runs of one -af each
+                // around the Python, and never a single pass.
+                assert_eq!(plan.uvr_denoise.is_some(), mask & 2048 != 0, "mask {mask}");
+                match &plan.uvr_denoise {
+                    Some(u) => {
+                        assert!(!plan.single_pass());
+                        assert_eq!(u.rate, 48_000);
+                        assert_eq!(u.channels, 2);
+                        let a = plan.uvr_in_args(Path::new("a.wav"), Path::new("u.f32")).unwrap();
+                        let b = plan.uvr_out_args(Path::new("v.f32"), Path::new("b.wav")).unwrap();
+                        assert_eq!((af_count(&a), af_count(&b)), (1, 1), "{a:?} {b:?}");
+                        // The first run's track has the window's length.
+                        assert!(plan.restore_filters.join(",").ends_with(&format!("apad=whole_len={n},atrim=end_sample={n}", n = 30 * 48_000)));
+                    }
+                    None => {
+                        assert!(plan.uvr_in_args(Path::new("a.wav"), Path::new("u.f32")).is_none());
+                        assert!(plan.uvr_step_args(Path::new("s"), Path::new("m"), Path::new("r"), Path::new("i"), Path::new("o")).is_none());
+                        assert!(plan.uvr_out_args(Path::new("v.f32"), Path::new("b.wav")).is_none());
+                    }
+                }
                 if !plan.single_pass() {
                     let finish = plan.finish_args(Path::new("a.wav"), Path::new("b.wav"), None);
                     assert_eq!(af_count(&finish), 1, "{finish:?}");
@@ -2774,6 +3061,115 @@ mod tests {
              measured_thresh=-37.5:offset=0.2:linear=true:print_format=summary,aresample=48000,\
              alimiter=limit=0.8913:level=0:latency=1,apad=whole_len=480000,atrim=end_sample=480000"
         );
+    }
+
+    /// Step 9a's three runs: to 44.1 kHz raw float, the Python step, and
+    /// back to the track's rate as a WAV; DeepFilterNet's rate unchanged.
+    #[test]
+    fn uvr_denoise_runs_resample_around_the_python_step() {
+        let p = AudioRestorationParameters { uvr_denoise: true, uvr_denoise_attenuation: 12, ..on() };
+        let plan = AudioPlan::new(&p, &stereo48(), window(0.0, 10.0), &Analysis::default(), None);
+        assert!(!plan.single_pass());
+        assert_eq!(plan.out_rate, 48_000);
+        assert_eq!(
+            plan.restore_filters,
+            vec![RENDER_RESAMPLE, "apad=whole_len=480000", "atrim=end_sample=480000"]
+        );
+        let u = plan.uvr_denoise.clone().unwrap();
+        assert_eq!((u.attenuation_db, u.channels, u.channel_layout.as_str()), (12, 2, "stereo"));
+        assert_eq!(
+            plan.uvr_in_args(Path::new("w/restore.wav"), Path::new("w/uvr_in.f32")).unwrap().join(" "),
+            "-hide_banner -nostdin -nostats -y -i w/restore.wav -af aresample=44100 \
+             -vn -sn -dn -map_metadata -1 -c:a pcm_f32le -f f32le w/uvr_in.f32"
+        );
+        let step = plan
+            .uvr_step_args(Path::new("t/audio_uvr_denoise.py"), Path::new("m.onnx"), Path::new("rt"), Path::new("i.f32"), Path::new("o.f32"))
+            .unwrap();
+        assert_eq!(
+            step.join(" "),
+            "t/audio_uvr_denoise.py --model m.onnx --ai-runtime rt --in i.f32 --out o.f32 \
+             --channels 2 --mix 0.748811357 --piece 60 --overlap 2"
+        );
+        assert_eq!(
+            plan.uvr_out_args(Path::new("w/uvr_out.f32"), Path::new("w/uvr.wav")).unwrap().join(" "),
+            "-hide_banner -nostdin -nostats -y -f f32le -ar 44100 -ch_layout stereo -i w/uvr_out.f32 \
+             -af aresample=48000 -vn -sn -dn -map_metadata -1 -c:a pcm_f32le -rf64 auto -f wav w/uvr.wav"
+        );
+        // The finish run takes it to the picture's length at the track's rate.
+        assert!(plan.finish_filter_chain(None).ends_with("aresample=48000,apad=whole_len=480000,atrim=end_sample=480000"));
+        assert!(plan.notes.iter().any(|n| n.contains("up to 12 dB")), "{:?}", plan.notes);
+
+        // No limit is a mix of 1.
+        let all = AudioRestorationParameters { uvr_denoise_attenuation: 100, ..p.clone() };
+        let plan = AudioPlan::new(&all, &stereo48(), window(0.0, 10.0), &Analysis::default(), None);
+        let step = plan.uvr_step_args(Path::new("s"), Path::new("m"), Path::new("r"), Path::new("i"), Path::new("o")).unwrap();
+        assert_eq!(step[step.iter().position(|a| a == "--mix").unwrap() + 1], "1");
+
+        // A 44.1 kHz track is not resampled either side.
+        let cd = SourceAudio { sample_rate: 44_100, ..stereo48() };
+        let plan = AudioPlan::new(&p, &cd, window(0.0, 10.0), &Analysis::default(), None);
+        let a = plan.uvr_in_args(Path::new("a"), Path::new("b")).unwrap();
+        let b = plan.uvr_out_args(Path::new("c"), Path::new("d")).unwrap();
+        assert_eq!(a[a.iter().position(|x| x == "-af").unwrap() + 1], "anull");
+        assert_eq!(b[b.iter().position(|x| x == "-af").unwrap() + 1], "anull");
+
+        // With DeepFilterNet after it, the output is DeepFilterNet's 48 kHz
+        // and the step still returns the track's own rate.
+        let both = AudioRestorationParameters { deep_filter: true, ..p.clone() };
+        let plan = AudioPlan::new(&both, &cd, window(0.0, 10.0), &Analysis::default(), None);
+        assert_eq!((plan.out_rate, plan.uvr_denoise.as_ref().unwrap().rate), (DEEP_FILTER_RATE, 44_100));
+    }
+
+    /// Mono and 5.1 keep their layout through the step; the log says how
+    /// they go through the stereo model.
+    #[test]
+    fn uvr_denoise_keeps_mono_and_surround_layouts() {
+        let p = AudioRestorationParameters { uvr_denoise: true, ..on() };
+        let mono = SourceAudio { channels: 1, channel_layout: Some("mono".into()), ..stereo48() };
+        let plan = AudioPlan::new(&p, &mono, window(0.0, 10.0), &Analysis::default(), None);
+        let u = plan.uvr_denoise.clone().unwrap();
+        assert_eq!((u.channels, u.channel_layout.as_str()), (1, "mono"));
+        assert!(plan.notes.iter().any(|n| n.contains("pair of itself")), "{:?}", plan.notes);
+        let out = plan.uvr_out_args(Path::new("a"), Path::new("b")).unwrap();
+        assert!(out.windows(2).any(|w| w == ["-ch_layout", "mono"]));
+
+        let surround = SourceAudio { channels: 6, channel_layout: Some("5.1(side)".into()), ..stereo48() };
+        let plan = AudioPlan::new(&p, &surround, window(0.0, 10.0), &Analysis::default(), None);
+        let u = plan.uvr_denoise.clone().unwrap();
+        assert_eq!((u.channels, u.channel_layout.as_str()), (6, "5.1(side)"));
+        assert!(plan.notes.iter().any(|n| n.contains("6 channels") && n.contains("3 pairs")), "{:?}", plan.notes);
+        let step = plan.uvr_step_args(Path::new("s"), Path::new("m"), Path::new("r"), Path::new("i"), Path::new("o")).unwrap();
+        assert!(step.windows(2).any(|w| w == ["--channels", "6"]));
+
+        // A channel fix makes the track stereo first.
+        let fixed = AudioRestorationParameters { channel_fix: ChannelFix::LeftOnly, ..p.clone() };
+        let plan = AudioPlan::new(&fixed, &stereo48(), window(0.0, 10.0), &Analysis::default(), None);
+        assert_eq!(plan.uvr_denoise.unwrap().channel_layout, "stereo");
+    }
+
+    /// A pipeline saved before the step existed plans exactly as one with it
+    /// off.
+    #[test]
+    fn a_pipeline_without_uvr_denoise_plans_as_before() {
+        let json = serde_json::to_value(everything()).unwrap();
+        let mut old = json.as_object().unwrap().clone();
+        old.remove("uvrDenoise");
+        old.remove("uvrDenoiseAttenuation");
+        let old: AudioRestorationParameters = serde_json::from_value(serde_json::Value::Object(old)).unwrap();
+        assert!(!old.uvr_denoise);
+        let a = AudioPlan::new(&old, &stereo48(), window(1.0, 10.0), &Analysis::default(), Some(1.001));
+        let b = AudioPlan::new(&everything(), &stereo48(), window(1.0, 10.0), &Analysis::default(), Some(1.001));
+        assert_eq!(a, b);
+        assert!(a.uvr_denoise.is_none());
+    }
+
+    #[test]
+    fn uvr_progress_lines_are_percentages() {
+        assert_eq!(parse_uvr_progress("UVR_PROGRESS 50 200"), Some(25));
+        assert_eq!(parse_uvr_progress("UVR_PROGRESS 300 200"), Some(100));
+        assert_eq!(parse_uvr_progress("UVR_PROGRESS 0 0"), Some(100));
+        assert_eq!(parse_uvr_progress("UVR_PROVIDER CPUExecutionProvider"), None);
+        assert_eq!(parse_uvr_progress("UVR_PROGRESS x 2"), None);
     }
 
     /// afftdn's delay is trimmed in samples at the source's own rate.
@@ -3778,6 +4174,25 @@ mod tests {
         assert_eq!(&r[r.len() - 12..], ["-vn", "-sn", "-dn", "-map_metadata", "-1", "-c:a", "pcm_f32le", "-rf64", "auto", "-f", "wav", "w/restore.wav"]);
         assert_eq!(&short.measure_args(Path::new("b.wav")).unwrap()[4..6], ["-i", "b.wav"]);
         assert_eq!(&short.finish_args(Path::new("b.wav"), Path::new("o.wav"), None)[4..6], ["-i", "b.wav"]);
+    }
+
+    /// UVR-DeNoise-Lite before a chunked DeepFilterNet (task #156): the
+    /// track around the step stays raw float at the track's rate, so the
+    /// chunks read what the step writes.
+    #[test]
+    fn uvr_denoise_before_a_chunked_deep_filter_keeps_raw_float() {
+        let p = AudioRestorationParameters { uvr_denoise: true, deep_filter: true, ..on() };
+        let plan = AudioPlan::new(&p, &stereo48(), window(0.0, 3600.0), &Analysis::default(), None);
+        assert!(plan.deep_filter_chunks.is_some() && plan.uvr_denoise.is_some());
+        assert_eq!((plan.first_output_name(), plan.uvr_output_name()), ("restore.f32", "uvr.f32"));
+        let a = plan.uvr_in_args(Path::new("w/restore.f32"), Path::new("w/uvr_in.f32")).unwrap();
+        assert_eq!(&a[4..11], ["-f", "f32le", "-ar", "48000", "-ch_layout", "stereo", "-i"]);
+        let b = plan.uvr_out_args(Path::new("w/uvr_out.f32"), Path::new("w/uvr.f32")).unwrap();
+        assert_eq!(&b[b.len() - 3..], ["-f", "f32le", "w/uvr.f32"]);
+        // Without chunks, WAV either side, as before.
+        let short = AudioPlan::new(&p, &stereo48(), window(0.0, 10.0), &Analysis::default(), None);
+        assert_eq!(short.uvr_output_name(), "uvr.wav");
+        assert_eq!(&short.uvr_in_args(Path::new("a.wav"), Path::new("u.f32")).unwrap()[4..6], ["-i", "a.wav"]);
     }
 
     #[test]

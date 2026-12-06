@@ -28,6 +28,10 @@ pub const AI_RUNTIME: &str = "ai-runtime";
 /// enhancement (`audio_restoration.rs`).
 pub const DEEPFILTERNET: &str = "deepfilternet";
 
+/// UVR-DeNoise-Lite's ONNX model, for audio restoration's soundtrack noise
+/// removal (`audio_restoration.rs`, `templates/audio_uvr_denoise.py`).
+pub const AUDIO_UVR_DENOISE: &str = "audio-uvr-denoise";
+
 /// Where in the add-ons UI to install them — named in every refusal.
 const WHERE: &str = "Settings → Add-ons";
 
@@ -413,6 +417,27 @@ mod tests {
         }
         // Nothing else is marked executable.
         assert!(manifest(AI_RUNTIME).unwrap().files.iter().all(|f| !f.executable));
+    }
+
+    /// UVR-DeNoise-Lite: one model file, on the AI runtime, wherever the AI
+    /// runtime installs; refused with both named when neither is there.
+    #[test]
+    fn uvr_denoise_needs_the_ai_runtime_where_it_runs() {
+        let m = manifest(AUDIO_UVR_DENOISE).unwrap();
+        let rt = manifest(AI_RUNTIME).unwrap();
+        assert_eq!(m.requires, vec![AI_RUNTIME.to_string()]);
+        for p in PLATFORMS {
+            assert_eq!(m.supports(p), rt.supports(p), "{p}");
+            assert_eq!(m.expected_paths(p), vec![crate::audio_restoration::UVR_MODEL_FILE.to_string()], "{p}");
+        }
+        assert!(m.files.iter().all(|f| !f.executable));
+        let root = tmp("uvr");
+        let err = require(&root, &[AUDIO_UVR_DENOISE], "Soundtrack noise removal (UVR-DeNoise-Lite)", "linux-x64")
+            .unwrap_err()
+            .to_string();
+        assert!(err.starts_with("Soundtrack noise removal (UVR-DeNoise-Lite) needs these add-ons"), "{err}");
+        assert!(err.contains(&rt.name) && err.contains(&m.name), "{err}");
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

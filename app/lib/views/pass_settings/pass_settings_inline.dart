@@ -535,6 +535,17 @@ class PassSettingsInline extends StatelessWidget {
       );
       if (!ready) return;
     }
+    // So is UVR-DeNoise-Lite, with the AI runtime it needs (installed first).
+    if (uvrDenoiseChosen(filterId, oldParams.values, newParams.values) &&
+        newParams.enabled) {
+      if (!context.mounted) return;
+      final ready = await AddonPrompt.ensure(
+        context,
+        [uvrDenoiseAddonId],
+        reason: 'Soundtrack noise removal needs the UVR-DeNoise-Lite model.',
+      );
+      if (!ready) return;
+    }
     viewModel.updateDynamicParams(filterId, newParams);
   }
 

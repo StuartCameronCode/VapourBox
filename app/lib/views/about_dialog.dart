@@ -613,6 +613,31 @@ class _AboutDialogState extends State<AboutDialog> {
                         url: 'https://github.com/Rikorose/DeepFilterNet',
                       ),
                       _ComponentTile(
+                        name: 'UVR-DeNoise-Lite model (optional download, soundtrack noise removal add-on)',
+                        license: 'No licence stated',
+                        copyright: 'TRvlvr/model_repo (Ultimate Vocal Remover\'s model repository)',
+                        url: 'https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models',
+                      ),
+                      _ComponentTile(
+                        name: 'Ultimate Vocal Remover (ported code)',
+                        license: 'MIT',
+                        copyright: 'Anjok07, Aufr33; its VR signal path ported for the '
+                            'UVR-DeNoise-Lite add-on',
+                        url: 'https://github.com/Anjok07/ultimatevocalremovergui',
+                      ),
+                      _ComponentTile(
+                        name: 'vocal-remover (ported code)',
+                        license: 'MIT',
+                        copyright: 'tsurumeso',
+                        url: 'https://github.com/tsurumeso/vocal-remover',
+                      ),
+                      _ComponentTile(
+                        name: 'python-audio-separator (ported code)',
+                        license: 'MIT',
+                        copyright: 'karaokenerds',
+                        url: 'https://github.com/nomadkaraoke/python-audio-separator',
+                      ),
+                      _ComponentTile(
                         name: 'cathar (ported code)',
                         license: 'MIT OR Apache-2.0',
                         copyright: 'The cathar Authors; its adaptive de-hum and '

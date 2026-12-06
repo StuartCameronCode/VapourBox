@@ -1,0 +1,51 @@
+{
+ "rows": [
+  {
+   "lag": 0,
+   "length": 0,
+   "noise_removed_db": 56.74,
+   "programme_dev_db": 5.44,
+   "quiet_gated_share": 0.399,
+   "quiet_gated_share_in": 0.0,
+   "quiet_level_db": -5.06,
+   "quiet_level_in_db": 0.4,
+   "quiet_window_share": 0.283,
+   "sdr": 12.39,
+   "sdr_in": 13.52,
+   "shape": "shipped (60 s pieces, whole input's scale)",
+   "vs_one_piece_sdr": 28.88
+  },
+  {
+   "lag": 0,
+   "length": 0,
+   "noise_removed_db": 58.36,
+   "programme_dev_db": 5.47,
+   "quiet_gated_share": 0.41,
+   "quiet_gated_share_in": 0.0,
+   "quiet_level_db": -5.28,
+   "quiet_level_in_db": 0.4,
+   "quiet_window_share": 0.283,
+   "sdr": 12.35,
+   "sdr_in": 13.52,
+   "shape": "one piece (UVR's shape)",
+   "vs_one_piece_sdr": null
+  },
+  {
+   "lag": 0,
+   "length": 0,
+   "noise_removed_db": 54.2,
+   "programme_dev_db": 4.82,
+   "quiet_gated_share": 0.349,
+   "quiet_gated_share_in": 0.0,
+   "quiet_level_db": -3.04,
+   "quiet_level_in_db": 0.4,
+   "quiet_window_share": 0.283,
+   "sdr": 13.18,
+   "sdr_in": 13.52,
+   "shape": "60 s pieces, each its own scale (#153)",
+   "vs_one_piece_sdr": 22.96
+  }
+ ],
+ "seconds": 182,
+ "segment_seconds": 14.0
+}
