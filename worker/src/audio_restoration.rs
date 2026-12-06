@@ -1841,8 +1841,8 @@ pub fn deep_filter_binary(addons_root: &Path, platform: &str) -> Result<PathBuf>
 pub const INTEL_MAC_UVR_NOTE: &str = "UVR-DeNoise-Lite runs on the CPU on an Intel Mac, at about 8 times real time: \
      a 2-hour soundtrack takes about 15 minutes.";
 
-/// The deps Python's `audio_uvr_denoise.py` arguments, the model and the AI
-/// runtime's directory from the add-ons.
+/// Where the UVR-DeNoise-Lite add-on keeps its model, which the step's
+/// `--model` names.
 pub fn uvr_model_path(addons_root: &Path) -> PathBuf {
     crate::addons::addon_dir(addons_root, crate::addons::AUDIO_UVR_DENOISE).join(UVR_MODEL_FILE)
 }
