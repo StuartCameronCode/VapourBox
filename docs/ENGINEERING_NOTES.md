@@ -7638,6 +7638,41 @@ a timestamp jump, which a decode that counts samples ignores.
 
 Report: [docs/reports/task-160-convert-packet-gaps](reports/task-160-convert-packet-gaps/index.html).
 
+### AVI output pads a sound that starts after its picture; a compressed copy can't (task #162, 2026-12-06)
+
+AVI stores no stream start: every stream plays from the first picture. A
+source whose sound starts after its picture (a capture whose audio began a
+moment late, an edit's cut) therefore played early by the gap in every AVI
+output, Convert and copy alike (137–160 ms for a 0.16 s gap, the AAC copy
+less by its 21 ms priming, which plays as sound). A trim whose in-point fell
+before the sound's start left the rest of the gap. Found while planning task
+#160, whose `async=1` gap fill deliberately leaves the head alone.
+
+- **One decision, `audio_restoration::late_sound_actions`** (with
+  `VideoJob::late_sound_secs`): each source stream the encode carries, its
+  start against the output's first picture (the model's `startTime` less
+  `containerStart` less `source_audio_start()`), late past 0.5 ms, only where
+  the container can't store a start.
+- **Convert pads**: the one `-af` becomes
+  `aresample=async=1:min_hard_comp=0.01:first_pts=0`
+  (`ENCODE_GAP_FILL_PADDED`), only when a stream is late. `first_pts` is what
+  #160 avoided everywhere else, because elsewhere a container stores the
+  later start.
+- **A PCM copy pads**: it is re-written in its own codec (task #24's
+  `EXACT_PCM_CODECS`), so `-filter:a:N aresample=first_pts=0` gives exact
+  zeros and then the source's samples bit for bit.
+- **A compressed copy can't**: the job log warns, and Settings shows an
+  advisory banner before the run (`late_sound.dart`, the user's decision
+  over re-encoding it automatically). Restore already pads (its render), so
+  it is never warned about.
+- **Transcription pads too** (`AudioWindow::pad_late_start`): Whisper counts
+  samples, so the cues after a late start were early by the gap in every
+  container.
+- Every job without a late sound keeps its arguments byte for byte. The
+  matrix's `late-sound` source holds both behaviours (74 cases, 596).
+
+Report: [docs/reports/task-162-avi-late-sound](reports/task-162-avi-late-sound/index.html).
+
 ### DeepFilterNet wrote 16-bit sound: VapourBox builds it to write float (task #161, 2026-12-06)
 
 Upstream's `deep-filter` 0.5.6 is float inside, but `write_wav_arr2`

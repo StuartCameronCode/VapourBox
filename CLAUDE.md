@@ -171,7 +171,7 @@ VapourBox/
 | `worker/src/chunked_helper.rs` | Running a helper program over a long track in overlapping chunks: `ChunkGeometry`, WAV read/write, the streaming `Stitcher`, `run_chunked` (DeepFilterNet, task #156; see "Audio Restoration") |
 | `worker/src/hum_tracking.rs` | Tracking hum removal: cathar's adaptive de-hum, decided over the whole track (`HumAnalyser`) and cancelled in blocks (`cancel_blocks`) (see "Audio Restoration") |
 | `worker/templates/audio_uvr_denoise.py` | Audio Restoration's soundtrack noise removal (step 9a): UVR-DeNoise-Lite over raw f32 at 44.1 kHz, the whole input's scale, 60 s pieces mapped one at a time, the dry/wet limit (see "Audio Restoration") |
-| `worker/src/audio_restoration.rs` | Audio restoration: probes, the one `AudioPlan` (every `-af` filter, in order), the render before the encode, and the encoder's audio map/codec args, including the NUT sound copy, the AVI copy cut (`SoundCut`, trimmed or a primed head: `sound_cut_applies`) the encoder priming for Convert into AVI (`EncoderPriming`) and Convert's gap fill (`encode_audio_filter`, task #160) (see "Audio Restoration", "Source Frame Size") |
+| `worker/src/audio_restoration.rs` | Audio restoration: probes, the one `AudioPlan` (every `-af` filter, in order), the render before the encode, and the encoder's audio map/codec args, including the NUT sound copy, the AVI copy cut (`SoundCut`, trimmed or a primed head: `sound_cut_applies`) the encoder priming for Convert into AVI (`EncoderPriming`) and Convert's gap fill (`encode_audio_filter`, task #160), and a late sound padded into AVI (`late_sound_actions`, `late_sound_notes`, task #162) (see "Audio Restoration", "Source Frame Size") |
 | `Tests/TestResources/output_capabilities.json` | What each container holds and how it times it: video codec verdicts, Convert and copied audio codecs, the container traits; compiled into the worker (`worker/src/models/output_capabilities.rs`) and generated into the app (`app/lib/models/output_capabilities_table.dart`) (see "Output capabilities: one table") |
 | `worker/src/avi_header.rs` | An AVI output's AAC block size raised to its largest packet after the encode (task #41; see "Source Frame Size") |
 | `worker/templates/pipeline_template.vpy` | The one VapourSynth script template, for the encode and the preview (see "One script template") |
@@ -883,7 +883,9 @@ sample for sample — trimmed, offset, drift-corrected — so cues follow any
 retiming by construction (`integration_audio_restoration_test.dart` checks a
 2 s offset moves the cues ~2 s). Without it, transcription reads the same
 trimmed window the encode uses (`extract_audio_range`), or cues drift by exactly
-the trimmed-off head; that is safe because nothing *else* retimes audio (IVTC
+the trimmed-off head; a sound that starts after the picture is padded to its
+place (`AudioWindow::pad_late_start`, task #162), or every cue is early by
+the gap. That is safe because nothing *else* retimes audio (IVTC
 and frame-rate conversion change the video timeline only). Any new step that
 moves audio in time belongs in `audio_restoration`, never in the encode.
 (The encoder's delay of a late-starting picture, `output_video_delay`, is not
@@ -899,7 +901,10 @@ the first one's effect. The same goes for `-af`: every audio filter is chosen in
 audio filter is `audio_restoration::ENCODE_GAP_FILL`, which
 `encode_audio_filter` adds to every Convert (task #160, below), never with
 `first_pts`, which would move a late sound's start
-(`test_real_ffmpeg_builder_delegates_audio_to_audio_restoration`).
+(`test_real_ffmpeg_builder_delegates_audio_to_audio_restoration`), except
+into AVI when a sound starts after the picture (`ENCODE_GAP_FILL_PADDED`,
+task #162, "Source Frame Size"); a late PCM copy into AVI gets its own
+`-filter:a:N aresample=first_pts=0` (`late_pcm_pad_args`).
 
 **A source's subtitles reach the encoder through an input of their own,
 never the sound's (issue #266).** Between cues a sparse subtitle stream is
@@ -1641,6 +1646,24 @@ the **single** builder of both decoders' arguments (encode + preview):
     whole priming (+21 ms). Heavy: `primed_aac.mkv` / `primed_mp3.mp4`
     (`generate_primed_sound_test.sh`) in `integration_video_start_offset_test.dart`
     (docs/reports/2026-11-avi-copy-priming).
+- **A sound that starts after its picture is padded into AVI where the
+  encode writes it (task #162).** AVI stores no start, so it played early
+  by the gap (a trim before the sound's start: by what is left of it).
+  `VideoJob::late_sound_secs` (the model's `startTime` − `containerStart` −
+  `source_audio_start()`, past `LATE_SOUND_MIN_SECS`, 0.5 ms) and
+  `audio_restoration::late_sound_actions` are the one decision, for the
+  streams the encode carries (`copied_streams`; a restored track is padded
+  by its render). Convert's `-af` becomes `ENCODE_GAP_FILL_PADDED`
+  (`…:first_pts=0`); a linear PCM copy (re-written anyway,
+  `EXACT_PCM_CODECS`) gets `-filter:a:N aresample=first_pts=0`, exact zeros
+  then the source's samples. **A compressed copy can't be padded**: the
+  job log warns (`late_sound_notes`), and Settings shows an advisory
+  banner (`late_sound.dart`, `MainViewModel.lateSoundWarningText`, the
+  twin, pinned by `Tests/TestResources/late_sound_cases.json`); it never
+  blocks or changes anything (the user's decision). Every other job keeps
+  its arguments byte for byte. The matrix's `late-sound` source and
+  `integration_video_start_offset_test.dart`'s late PCM group (heavy;
+  docs/reports/task-162-avi-late-sound).
 - **Convert into AVI reads its sound late by the encoder's priming (task
   #38).** A lossy encoder's first packet is negative (AAC 1024 samples,
   libmp3lame 1105, AC-3 256); MKV/MP4/MOV mark it skipped, AVI cannot, so
@@ -3035,11 +3058,12 @@ table. Rules:
   heavy) encodes every container × audio mode (Passthrough, Convert × each
   codec the container takes, Restore, Restore + Convert AAC) × source class
   (plain MP4, late-video TS, delayed AVI, reset PS through the continuity
-  copy, and a TS that lost 3 MP2 packets, `gap-ts`, untrimmed and from frame
-  40 only, task #160) × trim (none, from frame 2, from frame 40), plus ProRes/MOV and
+  copy, a TS that lost 3 MP2 packets, `gap-ts`, untrimmed and from frame
+  40 only, task #160, and an MKV whose AAC starts 0.16 s after the picture,
+  `late-sound`, untrimmed and from frame 2 only, task #162) × trim (none, from frame 2, from frame 40), plus ProRes/MOV and
   AV1/MP4 rows and trims to the last picture for the primed Convert codecs
   into AVI (`tailCases`), from `generate_output_conformance.sh`'s
-  flash/click sources: 522 cases, generated from the enums and the table
+  flash/click sources: 596 cases, generated from the enums and the table
   (`test/support/output_matrix.dart`, which also holds the oracle; the push
   gate's `output_matrix_cases_test.dart` checks the cases). Each checks the
   header, picture count and first picture, no null frames, every flash's
@@ -3050,7 +3074,10 @@ table. Rules:
   references decoded through `matrixGapFill`, the twin of
   `ENCODE_GAP_FILL`). For `gap-ts`, a sound the encode made must also put
   each click in place counted by samples (4b), and a copy into a container
-  that can't store a gap (`copyLosesGaps`) is expected early by it.
+  that can't store a gap (`copyLosesGaps`) is expected early by it. For
+  `late-sound`, a compressed copy into AVI is expected early by the lead
+  left after the in-point (`copyEarlyBy`), and a lossless output to start
+  with exactly that silence (`expectedHeadSilence`).
   **A new container fact or source rule gets a case here, not another
   one-cell heavy test.** Cases that fail today are `knownFailures` (id →
   task; empty since task #58); they still run and fail when they pass. One

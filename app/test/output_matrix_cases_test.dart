@@ -93,6 +93,23 @@ void main() {
     }
   });
 
+  test('the late-sound source runs untrimmed and near the start, its compressed copies into AVI expected early (task #162)', () {
+    MatrixCase find(String id) => cases.singleWhere((c) => c.id == id);
+    final late = cases.where((c) => c.source == SourceClass.lateSound);
+    expect(late.map((c) => c.trim).toSet(), {MatrixTrim.untrimmed, MatrixTrim.nearStart});
+    expect(find('avi/passthrough/late-sound/untrimmed').copyEarlyBy, closeTo(0.16, 1e-9));
+    expect(find('avi/passthrough/late-sound/near-start').copyEarlyBy, closeTo(0.08, 1e-9));
+    expect(find('mkv/passthrough/late-sound/untrimmed').copyEarlyBy, 0);
+    expect(find('mp4/passthrough/late-sound/untrimmed').copyEarlyBy, 0);
+    expect(find('avi/convert-aac/late-sound/untrimmed').copyEarlyBy, 0);
+    expect(find('avi/restore/late-sound/untrimmed').copyEarlyBy, 0);
+    expect(find('avi/passthrough/plain/untrimmed').copyEarlyBy, 0);
+    expect(find('avi/convert-flac/late-sound/untrimmed').expectedHeadSilence, closeTo(0.16, 1e-9));
+    expect(find('mkv/restore/late-sound/near-start').expectedHeadSilence, closeTo(0.08, 1e-9));
+    expect(find('mkv/convert-flac/late-sound/untrimmed').expectedHeadSilence, 0);
+    expect(find('avi/passthrough/late-sound/untrimmed').expectedHeadSilence, 0);
+  });
+
   test('the gap fill is the worker\'s (task #160)', () {
     final rust = File(p.join(_repoRoot(), 'worker', 'src', 'audio_restoration.rs')).readAsStringSync();
     final m = RegExp(r'pub const ENCODE_GAP_FILL: &str = "([^"]+)";').firstMatch(rust);

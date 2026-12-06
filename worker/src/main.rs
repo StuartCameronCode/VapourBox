@@ -1444,6 +1444,12 @@ fn run_worker(
             .sound_cut(&job, restored_audio.as_ref().map(|r| &r.track))
     };
 
+    // AVI cannot store a sound that starts after its picture either: the
+    // encode pads it where it can, and says where it can't (task #162).
+    for (level, note) in audio_restoration::late_sound_notes(&job, restored_audio.as_ref().map(|r| &r.track)) {
+        reporter.send_log(level, &note);
+    }
+
     // ------------------------------------------------------------------
     // Pre-encode transcription
     // ------------------------------------------------------------------
@@ -1465,9 +1471,19 @@ fn run_worker(
         if sub_settings.enabled && job.burn_in_subtitle_path.is_none() {
             // A delayed AVI near its start cannot seek its sound (rule 9):
             // the window then skips after decoding.
-            let source_window = job.source_audio_window().map(|(start, duration)| {
-                subtitle_generator::AudioWindow { seek: job.sound_seek(start), duration }
-            });
+            // A sound that starts after the picture is padded to its place
+            // in the WAV (task #162); the window then exists even untrimmed.
+            let pad_late_start = job.late_sound_secs().iter().any(|l| *l > 0.0);
+            let source_window = match job.source_audio_window() {
+                Some((start, duration)) => {
+                    Some(subtitle_generator::AudioWindow { seek: job.sound_seek(start), duration, pad_late_start })
+                }
+                None => pad_late_start.then_some(subtitle_generator::AudioWindow {
+                    seek: crate::source_decode::SoundSeek::None,
+                    duration: None,
+                    pad_late_start,
+                }),
+            };
             let (transcribe_from, window) = match &restored_audio {
                 Some(r) => (r.track.path.to_string_lossy().to_string(), None),
                 None => (job.input_path.clone(), source_window),

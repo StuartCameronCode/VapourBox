@@ -37,6 +37,7 @@ import 'package:vapourbox/services/field_order_detector.dart';
 import 'package:vapourbox/services/preview_generator.dart';
 
 import 'support/av_sync.dart';
+import 'support/bounded_process.dart';
 import 'support/worker_harness.dart';
 
 String get _outDir => '${WorkerHarness.outputDir}/video_start_offset';
@@ -621,5 +622,98 @@ void main() {
           await _lastLumaHashes(_resource('small_clip.mp4'), 4),
           reason: 'the last pictures are the source\'s last pictures');
     });
+  });
+
+  // A PCM sound that starts after its picture, copied into AVI (task #162).
+  // AVI can't store where a stream starts, so the copy used to play early by
+  // the gap; PCM is re-written in its own codec anyway, so the encode now
+  // pads it with silence: exact zeros for the gap, then the source's samples
+  // unchanged. Fixture: conf_late_sound.mkv (the sound 0.16 s after the
+  // picture) with its sound decoded to 16-bit PCM
+  // (docs/reports/task-162-avi-late-sound).
+  group('a late PCM sound copied into AVI (task #162)', () {
+    late String source;
+    late Int16List sourceSamples;
+
+    Future<Int16List> pcm(String path) async {
+      final r = await runBounded(
+        WorkerHarness.ffmpegPath,
+        ['-v', 'error', '-i', path, '-map', '0:a:0', '-f', 's16le', '-'],
+        label: 'the PCM decode',
+        binaryStdout: true,
+        environment: WorkerHarness.ffmpegEnv,
+      );
+      final bytes = Uint8List.fromList(r.stdout as List<int>);
+      return bytes.buffer.asInt16List(0, bytes.length ~/ 2);
+    }
+
+    setUpAll(() async {
+      source = '$_outDir/late_pcm.mkv';
+      final r = await runBounded(
+        WorkerHarness.ffmpegPath,
+        ['-y', '-v', 'error', '-i', _resource('conf_late_sound.mkv'), '-map', '0',
+          '-c:v', 'copy', '-c:a', 'pcm_s16le', source],
+        label: 'the late PCM fixture',
+        environment: WorkerHarness.ffmpegEnv,
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final model = await WorkerHarness.sourceModel(source);
+      expect(model.audioStreams.single.startTime, closeTo(0.16, 0.001),
+          reason: 'the sound must start 0.16 s after the picture, or this tests nothing');
+      sourceSamples = await pcm(source);
+    });
+
+    for (final (start, end, lead) in [(null, null, 0.16), (2, 51, 0.08)]) {
+      final label = start == null ? 'untrimmed' : 'from frame $start';
+      test('$label: silence for the ${lead}s gap, then the source\'s samples, every click in place',
+          () async {
+        final job = VideoJob(
+          id: const Uuid().v4(),
+          inputPath: source,
+          outputPath: '$_outDir/late_pcm_${start ?? 'all'}.avi',
+          qtgmcParameters: _off,
+          processingPipeline: const ProcessingPipeline(deinterlace: _off),
+          encodingSettings: EncodingSettings(
+            codec: VideoCodec.ffv1,
+            container: ContainerFormat.avi,
+            audioMode: AudioMode.passthrough,
+          ),
+          inputWidth: 160,
+          inputHeight: 120,
+          inputPixelFormat: 'yuv420p',
+          inputFrameRate: _fps,
+          startFrame: start,
+          endFrame: end,
+          totalFrames: start == null ? _frames : end! - start + 1,
+        );
+        final r = await WorkerHarness.runJob(job.toJson(), label: 'vstart_late_pcm');
+        expect(r.success, isTrue, reason: r.error);
+        final out = r.outputPath!;
+        expect(r.logs.any((l) => l.contains('silence is written before it')), isTrue,
+            reason: 'the job log says the sound was padded');
+        final v = await aviVideo(out);
+        expect(v.stored, start == null ? _frames : end! - start + 1, reason: 'stored frames');
+
+        final got = await pcm(out);
+        final gap = (lead * 48000).round();
+        expect(got.sublist(0, gap).every((x) => x == 0), isTrue, reason: 'exact silence for the gap');
+        expect(got.length, greaterThan(gap + 48000));
+        final n = got.length - gap < sourceSamples.length ? got.length - gap : sourceSamples.length;
+        var differ = 0;
+        for (var i = 0; i < n; i++) {
+          if (got[gap + i] != sourceSamples[i]) differ++;
+        }
+        expect(differ, 0, reason: 'after the gap, the source\'s samples bit for bit');
+
+        // Counted by samples, as AVI is played, each click on its flash.
+        final e = await events(out);
+        final counted = await beepOnsets(out, countSamples: true);
+        expect(e.flashes, isNotEmpty);
+        for (final f in e.flashes) {
+          final near = counted.map((b) => (b - f).abs()).reduce((a, b) => a < b ? a : b);
+          expect(near, lessThan(0.001), reason: 'the click for the flash at $f (clicks $counted)');
+        }
+      });
+    }
   });
 }

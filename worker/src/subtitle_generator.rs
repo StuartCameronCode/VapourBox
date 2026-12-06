@@ -529,7 +529,19 @@ impl SubtitleGenerator {
 pub struct AudioWindow {
     pub seek: SoundSeek,
     pub duration: Option<f64>,
+    /// The sound starts after the window's start (`VideoJob::late_sound_secs`,
+    /// task #162): the WAV, which has no timestamps, is padded with silence
+    /// to its place ([`LATE_START_PAD`]), or every cue would come early by
+    /// the gap.
+    pub pad_late_start: bool,
 }
+
+/// The extraction's filter for [`AudioWindow::pad_late_start`]: the sound's
+/// first sample put at the window's start, silence before it. After an input
+/// seek the timestamps count from the seek; after a skip (an output `-ss`,
+/// applied after the filter) from the container's start: either way the pad
+/// lands the sound where the output has it.
+pub const LATE_START_PAD: &str = "aresample=first_pts=0";
 
 /// The ffmpeg arguments that write `window` of `video_path`'s sound to
 /// `wav` as 16 kHz mono. An input seek goes before `-i`, so the discarded
@@ -544,6 +556,9 @@ fn extract_audio_args(video_path: &str, window: Option<AudioWindow>, wav: &Path)
     args.extend(["-i".to_string(), video_path.to_string()]);
     if let SoundSeek::Skip(start) = seek {
         args.extend(["-ss".to_string(), format!("{start:.6}")]);
+    }
+    if window.is_some_and(|w| w.pad_late_start) {
+        args.extend(["-af".to_string(), LATE_START_PAD.to_string()]);
     }
     if let Some(duration) = window.and_then(|w| w.duration).filter(|d| *d > 0.0) {
         args.extend(["-t".to_string(), format!("{duration:.6}")]);
@@ -576,14 +591,28 @@ mod tests {
 
     #[test]
     fn an_input_seek_goes_before_the_input() {
-        let a = args(Some(AudioWindow { seek: SoundSeek::Input(1.5), duration: Some(2.0) }));
+        let a = args(Some(AudioWindow { seek: SoundSeek::Input(1.5), duration: Some(2.0), pad_late_start: false }));
         assert_eq!(a[..6], ["-ss", "1.500000", "-i", "in.avi", "-t", "2.000000"]);
     }
 
     #[test]
     fn a_skip_goes_after_the_input() {
         // Rule 9: a delayed AVI trimmed at frame 2.
-        let a = args(Some(AudioWindow { seek: SoundSeek::Skip(0.066733), duration: Some(2.0) }));
+        let a = args(Some(AudioWindow { seek: SoundSeek::Skip(0.066733), duration: Some(2.0), pad_late_start: false }));
         assert_eq!(a[..6], ["-i", "in.avi", "-ss", "0.066733", "-t", "2.000000"]);
+    }
+
+    /// Task #162: a sound that starts after the window is padded to its
+    /// place, after any seek; nothing else gets a filter.
+    #[test]
+    fn a_late_sound_is_padded_to_its_place() {
+        let a = args(Some(AudioWindow { seek: SoundSeek::None, duration: None, pad_late_start: true }));
+        assert_eq!(a[..4], ["-i", "in.avi", "-af", LATE_START_PAD]);
+        let a = args(Some(AudioWindow { seek: SoundSeek::Input(0.08), duration: Some(2.0), pad_late_start: true }));
+        assert_eq!(a[..8], ["-ss", "0.080000", "-i", "in.avi", "-af", LATE_START_PAD, "-t", "2.000000"]);
+        for seek in [SoundSeek::None, SoundSeek::Input(1.5), SoundSeek::Skip(0.06)] {
+            let a = args(Some(AudioWindow { seek, duration: Some(2.0), pad_late_start: false }));
+            assert!(!a.contains(&"-af".to_string()), "{a:?}");
+        }
     }
 }

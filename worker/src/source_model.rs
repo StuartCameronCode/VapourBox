@@ -922,6 +922,52 @@ pub fn complete_source(
     Ok(model)
 }
 
+/// A plain 25 fps MP4's model, for tests here and elsewhere.
+#[cfg(test)]
+pub(crate) fn sample_model() -> SourceModel {
+    SourceModel {
+        schema: SOURCE_MODEL_SCHEMA,
+        identity: SourceIdentity { path: "/x.mp4".into(), size_bytes: 1, modified_ms: 2 },
+        format_name: "mov,mp4".into(),
+        container_start: Some(0.0),
+        duration: Some(1.0),
+        video: VideoFacts {
+            codec: Some("h264".into()),
+            codec_tag_string: None,
+            pixel_format: Some("yuv420p".into()),
+            width: 720,
+            height: 576,
+            sar: Some("16:15".into()),
+            field_order: None,
+            r_frame_rate: Some("25/1".into()),
+            avg_frame_rate: Some("25/1".into()),
+            frame_rate: 25.0,
+            frame_count: 25,
+            stored_frames: Some(25),
+            stream_duration: Some(1.0),
+            stream_start: Some(0.0),
+            video_start_offset: 0.0,
+            leading_pictures: 0.0,
+            decoder_delay_frames: 0,
+            seek_plan: None,
+            source_grid: Some(SourceGrid { rate_num: 25, rate_den: 1, origin: 0.0 }),
+            variable_frame_rate: false,
+            frame_times: None,
+            frame_times_start: None,
+            pulldown_rate: false,
+            color_matrix: None,
+            color_primaries: None,
+            color_transfer: None,
+            color_range: None,
+            dolby_vision: None,
+            grid_pad: None,
+        },
+        audio_streams: vec![],
+        continuity: None,
+        continuity_deferred: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1392,50 +1438,6 @@ mod tests {
         let g = job.source_grid.unwrap();
         assert_eq!(g.fps(), 50.0);
         assert_eq!(g.origin, 0.4);
-    }
-
-    fn sample_model() -> SourceModel {
-        SourceModel {
-            schema: SOURCE_MODEL_SCHEMA,
-            identity: SourceIdentity { path: "/x.mp4".into(), size_bytes: 1, modified_ms: 2 },
-            format_name: "mov,mp4".into(),
-            container_start: Some(0.0),
-            duration: Some(1.0),
-            video: VideoFacts {
-                codec: Some("h264".into()),
-                codec_tag_string: None,
-                pixel_format: Some("yuv420p".into()),
-                width: 720,
-                height: 576,
-                sar: Some("16:15".into()),
-                field_order: None,
-                r_frame_rate: Some("25/1".into()),
-                avg_frame_rate: Some("25/1".into()),
-                frame_rate: 25.0,
-                frame_count: 25,
-                stored_frames: Some(25),
-                stream_duration: Some(1.0),
-                stream_start: Some(0.0),
-                video_start_offset: 0.0,
-                leading_pictures: 0.0,
-                decoder_delay_frames: 0,
-                seek_plan: None,
-                source_grid: Some(SourceGrid { rate_num: 25, rate_den: 1, origin: 0.0 }),
-                variable_frame_rate: false,
-                frame_times: None,
-                frame_times_start: None,
-                pulldown_rate: false,
-                color_matrix: None,
-                color_primaries: None,
-                color_transfer: None,
-                color_range: None,
-                dolby_vision: None,
-                grid_pad: None,
-            },
-            audio_streams: vec![],
-            continuity: None,
-            continuity_deferred: false,
-        }
     }
 
     #[test]

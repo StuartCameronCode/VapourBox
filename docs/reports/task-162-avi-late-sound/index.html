@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AVI output: a sound that starts after its picture</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f3f0; --surface-1: #fcfcfb; --border: #dddcd7;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+    --code-bg: #efeeea; --best: #e3f1e6; --bad: #f6e3e1; --warn: #9a6700;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #121211; --surface-1: #1a1a19; --border: #34332f;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #96958c;
+      --code-bg: #242422; --best: #1d3324; --bad: #3a2321; --warn: #d9a400;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 44px 0 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  .sub { color: var(--text-secondary); margin: 0 0 20px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; white-space: pre-wrap; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  .limit { border-left: 3px solid var(--warn); padding: 6px 12px; margin: 12px 0; color: var(--text-secondary); }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; margin: 14px 0 22px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 4px 10px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  tr.best td { background: var(--best); }
+  tr.bad td { background: var(--bad); }
+  figure { margin: 18px 0 26px; }
+  figure img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+  figcaption { color: var(--text-secondary); font-size: 13.5px; margin-top: 6px; }
+</style>
+
+</head>
+<body>
+<main>
+<h1>Task #162: into AVI, a sound that starts after its picture played early by the gap</h1>
+<p class="sub">2026-12-06 · found while planning
+<a href="../task-160-convert-packet-gaps/index.html">task #160</a> ·
+ffmpeg 9.0.2 (deps 1.18.0, macOS arm64) · the conformance fixture <code>conf_late_sound.mkv</code> ·
+<code>scripts/run.py</code> reproduces every number</p>
+
+<div class="card">
+<p><b>Fault.</b> Some sources start their sound a little after their first picture. AVI cannot
+store where a stream starts: its sound is played from the first picture, sample after sample. So
+every output into AVI played such a sound early by the gap, for the whole file. That covered Convert
+(any codec), a PCM copy and a compressed copy. A trim whose in-point fell before the sound started
+left part of the gap. MKV, MP4 and MOV store the later start and were never affected, nor was Audio
+Restoration, whose render already writes the gap as silence.</p>
+<p><b>Fix.</b> Every sound the encode makes or re-writes into AVI is padded with silence to its
+place. Convert's one audio filter becomes
+<code>aresample=async=1:min_hard_comp=0.01:first_pts=0</code> (<code>ENCODE_GAP_FILL_PADDED</code>).
+A copied linear PCM stream, which is re-written exactly in its own codec anyway, gets
+<code>-filter:a:N aresample=first_pts=0</code>. A <b>compressed copy cannot be padded</b>, so it still
+plays early. The job log warns about it, and Settings shows an advisory banner before the run (the
+user's decision: warn, don't re-encode). Transcription pads a late sound the same way, so its cues
+stay in place. Every job whose sound is not late keeps its arguments byte for byte.</p>
+</div>
+
+<h2>How it was measured</h2>
+<p>The fixture is the conformance matrix's own: 160x120, 25 fps, 100 pictures, with a white frame at
+pictures 5, 30, 55 and 80 and a 20 ms 1 kHz click at the moment of each. The sound (AAC 96k, Matroska)
+starts 0.16 s after the picture: its first 0.16 s are cut and the rest is in place. A copy with the
+sound decoded to 16-bit PCM stands in for a PCM source. <code>scripts/run.py</code> runs the worker on
+each case, as the app runs it, with main's worker (before) and this branch's (after).
+<code>scripts/measure.py</code> finds each click by counting samples from the stream's first decoded
+sample, as an AVI is played, and reports its distance from its white frame. <code>tables.py</code>
+prints the table.</p>
+<div class="limit">The click detector resolves 1 sample (0.02 ms). The tone under the clicks is
+quiet, so a click's onset is unambiguous. Every number is from one machine and one fixture with a
+0.16 s gap. The rule doesn't depend on the gap's length, but other lengths weren't measured.</div>
+
+<h2>Results</h2>
+<div class="tablewrap"><table>
+<caption>Worst click offset from its white frame, counted by samples (ms; negative = early); zero samples
+at the head of the after output; the job log's note</caption>
+<tr><th>case</th><th>trim</th><th>before</th><th>after</th><th>zero samples at head</th><th>log</th></tr>
+<tr class="bad"><td>avi/passthrough-aac</td><td>untrimmed</td><td>-138.6</td><td>-138.6</td><td>7</td><td>warning</td></tr>
+<tr class="bad"><td>avi/passthrough-aac</td><td>from-2</td><td>-58.6</td><td>-58.6</td><td>7</td><td>warning</td></tr>
+<tr class="bad"><td>avi/passthrough-aac</td><td>from-40</td><td>-10.6</td><td>-10.6</td><td>0</td><td></td></tr>
+<tr class="best"><td>avi/passthrough-pcm</td><td>untrimmed</td><td>-159.9</td><td>+0.1</td><td>7680</td><td>padded</td></tr>
+<tr class="best"><td>avi/passthrough-pcm</td><td>from-2</td><td>-79.9</td><td>+0.1</td><td>3840</td><td>padded</td></tr>
+<tr><td>avi/passthrough-pcm</td><td>from-40</td><td>-0.1</td><td>-0.1</td><td>0</td><td></td></tr>
+<tr class="best"><td>avi/convert-aac</td><td>untrimmed</td><td>-138.6</td><td>+0.5</td><td>7509</td><td>padded</td></tr>
+<tr class="best"><td>avi/convert-aac</td><td>from-2</td><td>-58.6</td><td>+0.4</td><td>3729</td><td>padded</td></tr>
+<tr><td>avi/convert-aac</td><td>from-40</td><td>+0.6</td><td>+0.6</td><td>4</td><td></td></tr>
+<tr class="best"><td>avi/convert-mp3</td><td>untrimmed</td><td>-136.9</td><td>+0.1</td><td>7658</td><td>padded</td></tr>
+<tr class="best"><td>avi/convert-mp3</td><td>from-2</td><td>-56.9</td><td>+0.1</td><td>3818</td><td>padded</td></tr>
+<tr><td>avi/convert-mp3</td><td>from-40</td><td>+0.3</td><td>+0.3</td><td>275</td><td></td></tr>
+<tr class="best"><td>avi/convert-pcm</td><td>untrimmed</td><td>-159.9</td><td>+0.1</td><td>7680</td><td>padded</td></tr>
+<tr class="best"><td>avi/convert-pcm</td><td>from-2</td><td>-79.9</td><td>+0.1</td><td>3840</td><td>padded</td></tr>
+<tr><td>avi/convert-pcm</td><td>from-40</td><td>+0.3</td><td>+0.3</td><td>0</td><td></td></tr>
+<tr><td>avi/restore</td><td>untrimmed</td><td>+0.1</td><td>+0.1</td><td>7680</td><td></td></tr>
+<tr><td>avi/restore</td><td>from-2</td><td>+0.1</td><td>+0.1</td><td>3840</td><td></td></tr>
+<tr><td>avi/restore</td><td>from-40</td><td>+0.3</td><td>+0.3</td><td>0</td><td></td></tr>
+<tr><td>mkv/passthrough-aac</td><td>untrimmed</td><td>+0.1</td><td>+0.1</td><td>0</td><td></td></tr>
+<tr><td>mkv/passthrough-aac</td><td>from-2</td><td>+0.1</td><td>+0.1</td><td>0</td><td></td></tr>
+<tr><td>mkv/passthrough-aac</td><td>from-40</td><td>+0.5</td><td>+0.5</td><td>0</td><td></td></tr>
+<tr><td>mkv/convert-aac</td><td>untrimmed</td><td>+0.1</td><td>+0.1</td><td>0</td><td></td></tr>
+<tr><td>mkv/convert-aac</td><td>from-2</td><td>+0.1</td><td>+0.1</td><td>0</td><td></td></tr>
+<tr><td>mkv/convert-aac</td><td>from-40</td><td>+0.3</td><td>+0.3</td><td>0</td><td></td></tr>
+</table></div>
+<p>Green rows are fixed. Red rows are compressed copies into AVI, which still play early: the
+documented limit. In those rows, before and after are the same file byte for byte, apart from the new
+log warning.</p>
+<ul>
+<li><b>An untrimmed AAC copy is 138.6 ms early, not 160.</b> The copied first packet carries the
+encoder's 1024-sample priming (21.3 ms), which AVI can't mark as skipped either, so it plays as
+sound ahead of the real start. The warning names the whole gap (0.16 s); the priming takes back
+21 ms of it.</li>
+<li><b>From frame 40</b> (after the sound has started) nothing changes. The AAC copy's −10.6 ms is
+task #24's cut to the nearest packet (half an AAC packet at most), as before.</li>
+<li><b>Convert AAC and MP3 head silence</b> (7509 and 7658 zero samples, not 7680): the encoder
+writes its start-up (the priming the worker reads past, task #38) as near-silence, not exact zeros.
+The clicks are within 0.5 ms either way.</li>
+<li><b>Nothing else changed.</b> The 16 outputs that the fix doesn't touch are byte-identical before
+and after (AVI), or packet-identical (MKV, whose writer stores random UIDs). Those are the
+compressed copies, Restore, every from-frame-40 output and every MKV.</li>
+</ul>
+
+<h2>What else checks it</h2>
+<ul>
+<li>The conformance matrix has a new source class, <code>late-sound</code> (<code>conf_late_sound.mkv</code>,
+untrimmed and from frame 2: 74 cases, 596 in all). It expects a compressed copy into AVI to be early by
+the lead left after the in-point (<code>MatrixCase.copyEarlyBy</code>), and every other case in place.
+Lossless outputs must start with exactly the expected silence and then match the source sample for
+sample (<code>expectedHeadSilence</code>). All 84 late-sound rows pass.</li>
+<li><code>integration_video_start_offset_test.dart</code>, "a late PCM sound copied into AVI": exact
+zeros for the gap, then the source's samples bit for bit, every click on its flash, untrimmed and
+from frame 2.</li>
+<li><code>Tests/TestResources/late_sound_cases.json</code> holds the decision (which streams are late,
+by how much, and whether each is padded) as a table. The worker's
+<code>late_sound_cases_match_the_shared_table</code> and the app's
+<code>late_sound_warning_test.dart</code> both check it, so the banner and the encode agree.</li>
+</ul>
+
+<h2>Reproduce</h2>
+<pre>python3 scripts/run.py &lt;deps&gt;/ffmpeg &lt;main's worker&gt;   before /tmp/out/before &gt; data/before.jsonl
+python3 scripts/run.py &lt;deps&gt;/ffmpeg &lt;branch's worker&gt; after  /tmp/out/after  &gt; data/after.jsonl
+python3 scripts/tables.py data</pre>
+</main>
+</body>
+</html>
