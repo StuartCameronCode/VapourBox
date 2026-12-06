@@ -1,9 +1,9 @@
 #!/bin/bash
 # Generate the output conformance matrix's sources (task #49): one content,
-# four source classes, so one oracle covers every case
+# five source classes, so one oracle covers every case
 # (app/test/support/output_matrix.dart, integration_output_conformance_test.dart).
 #
-# Content, identical in all four:
+# Content, identical in all of them:
 #   video  testsrc2 (every frame differs), 160x120, 25 fps, 100 pictures (4 s),
 #          a white frame at pictures 5, 30, 55 and 80
 #   audio  48 kHz mono, a quiet 200 Hz tone with a 20 ms 1 kHz click at the
@@ -24,6 +24,10 @@
 #   conf_reset_offgrid.mpg  the same, reset at picture 50 (2.0 s: 83.3 MP2
 #                        frames), where the first part's sound ends 16 ms
 #                        after its picture, as a DVD cell's may
+#   conf_gap.ts          H.264 GOP 25 with B-frames + MP2 in MPEG-TS, sound and
+#                        picture together, with 3 MP2 packets (72 ms) lost at
+#                        1.68 s, between the clicks at 1.2 and 2.2 s: their
+#                        timestamps keep the gap (task #160)
 #
 # Usage: ./generate_output_conformance.sh [output_dir] [ffmpeg]
 
@@ -72,6 +76,16 @@ frames_of() {
     -c:v mpeg4 -vtag XVID -bf 2 -g 25 -q:v 4 -c:a libmp3lame -b:a 96k \
     "$OUTPUT_DIR/conf_delayed.avi"
 
+# Gap: as a TS capture that lost sound packets. Made whole, then copied with
+# MP2 packets 70..72 (1.68-1.752 s) dropped, so the timestamps keep the gap.
+"$FFMPEG" -y -v error -f lavfi -i "$VIDEO" -f lavfi -i "$(audio 0 4)" \
+    -map 0:v -map 1:a -pix_fmt yuv420p \
+    -c:v libx264 -preset veryfast -crf 30 -g 25 -bf 2 -c:a mp2 -b:a 96k \
+    -f mpegts "$OUTPUT_DIR/conf_gap_whole.ts"
+"$FFMPEG" -y -v error -i "$OUTPUT_DIR/conf_gap_whole.ts" -map 0 -c copy \
+    -bsf:a 'noise=drop=between(n\,70\,72)' -f mpegts "$OUTPUT_DIR/conf_gap.ts"
+rm -f "$OUTPUT_DIR/conf_gap_whole.ts"
+
 # Reset: pictures 0..at-1 and at..99 as two program streams, each from 0.
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -91,7 +105,7 @@ reset_at() {
 reset_at 51 conf_reset.mpg
 reset_at 50 conf_reset_offgrid.mpg
 
-for f in conf_plain.mp4 conf_late_video.ts conf_delayed.avi; do
+for f in conf_plain.mp4 conf_late_video.ts conf_delayed.avi conf_gap.ts; do
     n="$(frames_of "$OUTPUT_DIR/$f")"
     [ "$n" = 100 ] || { echo "$f: expected 100 pictures, got $n" >&2; exit 1; }
 done
@@ -105,4 +119,8 @@ for f in conf_reset.mpg conf_reset_offgrid.mpg; do
         | awk -F= '$1 == "frame" { f = $2 } END { print f }')"
     [ "$seq" = 100 ] || { echo "$f: expected 100 pictures in a sequential decode, got $seq" >&2; exit 1; }
 done
-echo "Wrote conf_plain.mp4, conf_late_video.ts, conf_delayed.avi, conf_reset.mpg, conf_reset_offgrid.mpg to $OUTPUT_DIR"
+gap="$("$FFPROBE" -v error -select_streams a:0 -show_entries packet=pts_time,duration_time -of csv=p=0 \
+    "$OUTPUT_DIR/conf_gap.ts" | awk -F, 'NR > 1 && $1 - end > 0.01 { printf "%.3f s at %.3f s", $1 - end, end } { end = $1 + $2 }')"
+[ -n "$gap" ] || { echo "conf_gap.ts: no gap in the sound's timestamps" >&2; exit 1; }
+echo "conf_gap.ts: the sound's timestamps skip $gap"
+echo "Wrote conf_plain.mp4, conf_late_video.ts, conf_delayed.avi, conf_reset.mpg, conf_reset_offgrid.mpg, conf_gap.ts to $OUTPUT_DIR"

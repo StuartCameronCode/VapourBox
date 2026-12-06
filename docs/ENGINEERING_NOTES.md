@@ -7515,7 +7515,8 @@ is now `aresample=first_pts=0:min_hard_comp=0.01`
   (15 ms makes it pad-then-drop). 5 ms would also pad the ≤ half-packet gap
   task #58's join leaves in `conf_reset_offgrid.mpg` (8 ms), which needs a
   check against the picture first.
-- Convert into AVI / PCM-in-MOV losing gaps is the encoder's, task #160.
+- Convert into AVI / PCM-in-MOV losing gaps was the encoder's: fixed for Convert by task #160
+  (below); a copy into those containers still loses them, a documented limit.
 
 Report: [docs/reports/task-154-render-packet-gaps](reports/task-154-render-packet-gaps/index.html).
 
@@ -7602,3 +7603,36 @@ from `--audio-plan`'s argument lists):
   laptop; 13.7x at 10 minutes).
 
 Report: [docs/reports/issue-164-uvr-denoise-addon](reports/issue-164-uvr-denoise-addon/index.html).
+
+### Convert fills lost-packet gaps; copies can't (task #160, 2026-12-06)
+
+Without Audio Restoration the encoder wrote a source's sound back to back. AVI
+(every mode) and PCM in MP4/MOV (Convert and copy) store no timestamp gap, so
+after each lost packet the rest of the sound played early by it: 64–96 ms
+for 3 lost AAC, MP2 or AC-3 packets. In the other containers the gap was only
+a timestamp jump, which a decode that counts samples ignores.
+
+- **Fix: one encoder filter on every Convert**,
+  `aresample=async=1:min_hard_comp=0.01` (`audio_restoration::ENCODE_GAP_FILL`,
+  the render's 10 ms threshold). It is exact in every container × codec
+  measured, both ways of reading. All 105 gap-free outputs decode
+  bit-identical with and without it.
+- **`async=1`, not `first_pts`**: `first_pts` pads the head to that time and
+  would move a late sound. With `async` the sound's start is unchanged (12
+  cases: late audio, late video, plain), and a trimmed Convert into AVI with
+  its priming seek lands every click within a sample.
+- **The rule changed, deliberately**: "the encode never filters audio" is
+  now "the encode's only audio filter is the gap fill" (the user's decision).
+  Custom FFmpeg Arguments that filter or copy the audio, or set a complex
+  filtergraph, skip it, logged.
+- **Copies are a documented limit** (the user's decision): a gapped sound
+  copied into AVI, or PCM copied into MP4/MOV, still plays early.
+- **The matrix's `gap-ts` source** checks both. It adds 74 cases, 522 in all,
+  and a sample-counting click check (4b). Without that check, a timestamp
+  oracle passed AAC/Opus/FLAC into MP4/MOV that had lost the gap for
+  sample-counting players. With the fill off, 39 of its 42 Convert cases
+  fail.
+- Side finding, task #162: a sound that starts after its picture lands at 0
+  in AVI, so it plays early by that much.
+
+Report: [docs/reports/task-160-convert-packet-gaps](reports/task-160-convert-packet-gaps/index.html).

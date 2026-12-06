@@ -1641,6 +1641,13 @@ impl PipelineExecutor {
         // Audio handling: copy / convert / none, and a restored track is
         // always encoded (see audio_restoration::encode_codec_args).
         args.extend(audio_restoration::encode_codec_args(settings, self.restored_audio.as_ref(), self.sound_cut.as_ref()));
+        // The encode's one audio filter: a Convert fills each lost packet's
+        // gap with silence where it was (task #160).
+        let (gap_fill, gap_fill_note) = audio_restoration::encode_audio_filter(settings);
+        args.extend(gap_fill);
+        if let Some(note) = gap_fill_note {
+            self.reporter.send_log(LogLevel::Warning, note);
+        }
 
         // Timestamp normalization for modes that change frame rate.
         // Fixes audio sync offset caused by mismatched initial PTS between the
@@ -3313,6 +3320,26 @@ mod tests {
         job
     }
 
+    /// Task #160: a Convert's encode has exactly one `-af`, the gap fill,
+    /// beside its codec (and beside an AVI's priming arguments); a
+    /// Passthrough's has none.
+    #[test]
+    fn a_convert_encode_fills_gaps_and_a_copy_does_not() {
+        let mut job = convert_avi_job();
+        for p in [None, Some(AAC_PRIMING)] {
+            let args = build_ffmpeg_args_with_priming(&job, p);
+            assert_eq!(args.iter().filter(|a| *a == "-af").count(), 1, "{args:?}");
+            let joined = args.join(" ");
+            assert!(joined.contains(&format!("-c:a aac -b:a 192k -af {}", audio_restoration::ENCODE_GAP_FILL)), "{joined}");
+        }
+        job.encoding_settings.custom_ffmpeg_args = "-af volume=2".into();
+        let joined = build_ffmpeg_args_with_priming(&job, Some(AAC_PRIMING)).join(" ");
+        assert!(!joined.contains(audio_restoration::ENCODE_GAP_FILL), "{joined}");
+        job.encoding_settings.custom_ffmpeg_args.clear();
+        job.encoding_settings.audio_mode = AudioMode::Passthrough;
+        assert!(!build_ffmpeg_args_with_priming(&job, None).iter().any(|a| a == "-af"));
+    }
+
     /// Task 38: Convert into AVI reads its sound later by the encoder's
     /// priming, untrimmed, behind a late video and trimmed, and keeps every
     /// stream's timestamps, so no null frame is written.
@@ -3687,7 +3714,11 @@ mod tests {
         assert!(copy < cut, "the packet input comes after the sound copy");
         assert!(body.contains("sound_cut_input(self.sound_cut.as_ref(), self.sound_copy.as_ref(), self.restored_audio.is_some())"));
         assert!(!body.contains("\"1:a?\""), "audio mapping belongs to audio_restoration");
-        assert_eq!(body.matches("\"-af\"").count(), 0, "the encode never filters audio itself");
+        assert!(
+            body.contains("audio_restoration::encode_audio_filter(settings)"),
+            "the encode's only audio filter is audio_restoration's gap fill"
+        );
+        assert_eq!(body.matches("\"-af\"").count(), 0, "the encode's only audio filter is audio_restoration's gap fill");
     }
 
     /// A source whose video starts after its sound keeps that layout: the
@@ -3827,6 +3858,7 @@ mod tests {
 
         // Audio handling (mirrors build_ffmpeg_args; no restored track here).
         args.extend(audio_restoration::encode_codec_args(settings, None, sound_cut.as_ref()));
+        args.extend(audio_restoration::encode_audio_filter(settings).0);
 
         // The encoder's priming keeps every stream's timestamps (mirrors
         // build_ffmpeg_args; its IVTC `make_zero` is not mirrored here).

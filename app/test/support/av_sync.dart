@@ -68,7 +68,12 @@ Future<({List<double> flashes, List<double> beeps, double videoStart})> events(
 /// (loud after 5 ms of quiet; the first 5 ms never count, since a copied
 /// track can start inside a beep). Needs no video timestamps, so it also
 /// reads a source whose pictures have none (task #58's source lags).
-Future<List<double>> beepOnsets(String path) async {
+///
+/// With [countSamples], each beep is placed by counting samples from the
+/// first frame's time instead, as a player that plays the samples back to
+/// back hears it: a gap kept only in the timestamps is then not there
+/// (task #160).
+Future<List<double>> beepOnsets(String path, {bool countSamples = false}) async {
   final af = await WorkerHarness.ffprobeJson([
     '-v', 'error', '-select_streams', 'a:0', '-show_entries',
     'frame=pts_time,nb_samples:stream=sample_rate', '-of', 'json', path,
@@ -87,9 +92,11 @@ Future<List<double>> beepOnsets(String path) async {
   final beeps = <double>[];
   var pos = 0;
   var last = -10.0;
+  double? first;
   for (final f in af['frames'] as List) {
     final count = int.parse('${f['nb_samples']}');
-    final t0 = double.parse('${f['pts_time']}');
+    first ??= double.parse('${f['pts_time']}');
+    final t0 = countSamples ? first + pos / rate : double.parse('${f['pts_time']}');
     for (var k = 0; k < count; k++) {
       final i = pos + k;
       if (i < quiet || i >= samples.length || samples[i].abs() <= 0.3) continue;
