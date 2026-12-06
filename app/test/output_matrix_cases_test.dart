@@ -3,12 +3,19 @@
 /// them.
 library;
 
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 import 'package:vapourbox/models/encoding_settings.dart';
 import 'package:vapourbox/models/video_job.dart';
 
 import 'support/output_matrix.dart';
+
+/// The repository root, whether the test runs from `app/` or the root.
+String _repoRoot() =>
+    Directory.current.path.endsWith('app') ? Directory.current.parent.path : Directory.current.path;
 
 void main() {
   final cases = matrixCases();
@@ -17,13 +24,14 @@ void main() {
     var expected = 0;
     for (final k in ContainerFormat.values) {
       final rows = 1 + AudioCodec.values.where((c) => c.supportsContainer(k)).length + 2;
-      final sources = SourceClass.values.length;
-      final copied = SourceClass.values.where((s) => k.copies(s.audioCodec)).length;
-      expected += ((rows - 1) * sources + copied) * MatrixTrim.everyCase.length;
+      for (final s in SourceClass.values) {
+        expected += ((rows - 1) + (k.copies(s.audioCodec) ? 1 : 0)) * s.trims.length;
+      }
     }
     for (final (k, _) in extraVideoRows) {
-      final copied = SourceClass.values.where((s) => k.copies(s.audioCodec)).length;
-      expected += (SourceClass.values.length + copied) * MatrixTrim.everyCase.length;
+      for (final s in SourceClass.values) {
+        expected += (1 + (k.copies(s.audioCodec) ? 1 : 0)) * s.trims.length;
+      }
     }
     expected += tailCases.length;
     expect(cases, hasLength(expected));
@@ -68,6 +76,28 @@ void main() {
     expect(find('mkv/restore/late-video/mid').referenceDecoder, 'mp2float');
     expect(find('mkv/convert-flac/late-video/mid').referenceDecoder, isNull);
     expect(find('mkv/restore/plain/mid').referenceDecoder, isNull);
+  });
+
+  test('the lost-packet source runs untrimmed and mid-way, its copies into AVI expected early (task #160)', () {
+    MatrixCase find(String id) => cases.singleWhere((c) => c.id == id);
+    final gap = cases.where((c) => c.source == SourceClass.gapTs);
+    expect(gap.map((c) => c.trim).toSet(), {MatrixTrim.untrimmed, MatrixTrim.mid});
+    expect(find('avi/passthrough/gap-ts/mid').copyLosesSourceGaps, isTrue);
+    expect(find('mkv/passthrough/gap-ts/mid').copyLosesSourceGaps, isFalse);
+    expect(find('mp4/passthrough/gap-ts/mid').copyLosesSourceGaps, isFalse);
+    expect(find('avi/convert-libmp3lame/gap-ts/mid').copyLosesSourceGaps, isFalse);
+    expect(find('avi/restore/gap-ts/mid').copyLosesSourceGaps, isFalse);
+    for (final k in ContainerFormat.values) {
+      expect(copyLosesGaps(k, 'pcm_s16le'), k != ContainerFormat.mkv, reason: k.value);
+      expect(copyLosesGaps(k, 'mp2'), k == ContainerFormat.avi, reason: k.value);
+    }
+  });
+
+  test('the gap fill is the worker\'s (task #160)', () {
+    final rust = File(p.join(_repoRoot(), 'worker', 'src', 'audio_restoration.rs')).readAsStringSync();
+    final m = RegExp(r'pub const ENCODE_GAP_FILL: &str = "([^"]+)";').firstMatch(rust);
+    expect(m, isNotNull, reason: 'ENCODE_GAP_FILL in audio_restoration.rs');
+    expect(matrixGapFill, m!.group(1));
   });
 
   test('every known failure names a real case', () {

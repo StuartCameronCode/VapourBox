@@ -1,0 +1,238 @@
+{
+ "starts": [
+  {
+   "source": "late_audio.mkv",
+   "container": "mp4",
+   "none": {
+    "audioStart": "0.478667",
+    "videoStart": "0.000000",
+    "md5": "408168ab268a1bdff3431958150ca12d"
+   },
+   "fill": {
+    "audioStart": "0.478667",
+    "videoStart": "0.000000",
+    "md5": "408168ab268a1bdff3431958150ca12d"
+   },
+   "identical": true
+  },
+  {
+   "source": "late_audio.mkv",
+   "container": "mkv",
+   "none": {
+    "audioStart": "0.500000",
+    "videoStart": "0.000000",
+    "md5": "569b37adcef3b8921e8485a6d3b31468"
+   },
+   "fill": {
+    "audioStart": "0.500000",
+    "videoStart": "0.000000",
+    "md5": "569b37adcef3b8921e8485a6d3b31468"
+   },
+   "identical": true
+  },
+  {
+   "source": "late_audio.mkv",
+   "container": "avi",
+   "none": {
+    "audioStart": "0.000000",
+    "videoStart": "0.000000",
+    "md5": "408168ab268a1bdff3431958150ca12d"
+   },
+   "fill": {
+    "audioStart": "0.000000",
+    "videoStart": "0.000000",
+    "md5": "408168ab268a1bdff3431958150ca12d"
+   },
+   "identical": true
+  },
+  {
+   "source": "late_video.ts",
+   "container": "mp4",
+   "none": {
+    "audioStart": "0.000000",
+    "videoStart": "1.010022",
+    "md5": "c2a4bdf10065bb7827f52adbb19fae68"
+   },
+   "fill": {
+    "audioStart": "0.000000",
+    "videoStart": "1.010022",
+    "md5": "c2a4bdf10065bb7827f52adbb19fae68"
+   },
+   "identical": true
+  },
+  {
+   "source": "late_video.ts",
+   "container": "mkv",
+   "none": {
+    "audioStart": "0.000000",
+    "videoStart": "1.010000",
+    "md5": "adbaac947529478d1aa7ca2686ddff41"
+   },
+   "fill": {
+    "audioStart": "0.000000",
+    "videoStart": "1.010000",
+    "md5": "adbaac947529478d1aa7ca2686ddff41"
+   },
+   "identical": true
+  },
+  {
+   "source": "late_video.ts",
+   "container": "avi",
+   "none": {
+    "audioStart": "0.000000",
+    "videoStart": "0.000000",
+    "md5": "acafd31ec5e06b4e5cb02486010585bb"
+   },
+   "fill": {
+    "audioStart": "0.000000",
+    "videoStart": "0.000000",
+    "md5": "acafd31ec5e06b4e5cb02486010585bb"
+   },
+   "identical": true
+  },
+  {
+   "source": "mp2_ts.ts",
+   "container": "mp4",
+   "none": {
+    "audioStart": "0.000000",
+    "videoStart": "0.010022",
+    "md5": "3446253a9951faf849fe037bfd14d369"
+   },
+   "fill": {
+    "audioStart": "0.000000",
+    "videoStart": "0.010022",
+    "md5": "3446253a9951faf849fe037bfd14d369"
+   },
+   "identical": true
+  },
+  {
+   "source": "mp2_ts.ts",
+   "container": "mkv",
+   "none": {
+    "audioStart": "0.000000",
+    "videoStart": "0.010000",
+    "md5": "13b45a9f21ce0223e7259c5dad240cc8"
+   },
+   "fill": {
+    "audioStart": "0.000000",
+    "videoStart": "0.010000",
+    "md5": "13b45a9f21ce0223e7259c5dad240cc8"
+   },
+   "identical": true
+  },
+  {
+   "source": "mp2_ts.ts",
+   "container": "avi",
+   "none": {
+    "audioStart": "0.000000",
+    "videoStart": "0.000000",
+    "md5": "b1b1ee6b36c44bc3c756ae2b7da75d9f"
+   },
+   "fill": {
+    "audioStart": "0.000000",
+    "videoStart": "0.000000",
+    "md5": "b1b1ee6b36c44bc3c756ae2b7da75d9f"
+   },
+   "identical": true
+  },
+  {
+   "source": "aac_mp4.mp4",
+   "container": "mp4",
+   "none": {
+    "audioStart": "0.000000",
+    "videoStart": "0.000000",
+    "md5": "6bd9725ab3bca98e7c1e43e803f4f681"
+   },
+   "fill": {
+    "audioStart": "0.000000",
+    "videoStart": "0.000000",
+    "md5": "6bd9725ab3bca98e7c1e43e803f4f681"
+   },
+   "identical": true
+  },
+  {
+   "source": "aac_mp4.mp4",
+   "container": "mkv",
+   "none": {
+    "audioStart": "0.000000",
+    "videoStart": "0.000000",
+    "md5": "731fb67b2bac8ef9f2ff31e76ab252fe"
+   },
+   "fill": {
+    "audioStart": "0.000000",
+    "videoStart": "0.000000",
+    "md5": "731fb67b2bac8ef9f2ff31e76ab252fe"
+   },
+   "identical": true
+  },
+  {
+   "source": "aac_mp4.mp4",
+   "container": "avi",
+   "none": {
+    "audioStart": "0.000000",
+    "videoStart": "0.000000",
+    "md5": "1048f8a26d28cd008222aa56ad43f486"
+   },
+   "fill": {
+    "audioStart": "0.000000",
+    "videoStart": "0.000000",
+    "md5": "1048f8a26d28cd008222aa56ad43f486"
+   },
+   "identical": true
+  }
+ ],
+ "trims": [
+  {
+   "source": "mp2_ts.ts",
+   "fill": false,
+   "onsets": [
+    48436,
+    96436,
+    144435,
+    192436,
+    240436,
+    288436,
+    336436
+   ]
+  },
+  {
+   "source": "mp2_ts.ts",
+   "fill": true,
+   "onsets": [
+    48436,
+    96436,
+    144435,
+    192436,
+    240436,
+    288436,
+    336436
+   ]
+  },
+  {
+   "source": "mp2_ts_drop3.ts",
+   "fill": false,
+   "onsets": [
+    48436,
+    92980,
+    140980,
+    188980,
+    236980,
+    284979,
+    332980
+   ]
+  },
+  {
+   "source": "mp2_ts_drop3.ts",
+   "fill": true,
+   "onsets": [
+    48436,
+    96436,
+    144436,
+    192436,
+    240436,
+    288435,
+    336436
+   ]
+  }
+ ]
+}

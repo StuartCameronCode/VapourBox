@@ -6,7 +6,7 @@
 ///
 /// The sources are `generate_output_conformance.sh`'s: one content (160x120,
 /// 25 fps, 100 pictures, white frames at 5, 30, 55 and 80 with a click at
-/// each) in four source classes.
+/// each) in five source classes.
 library;
 
 import 'package:vapourbox/models/encoding_settings.dart';
@@ -19,7 +19,7 @@ const matrixFps = 25;
 /// The pictures that are white (each with its click).
 const matrixFlashes = [5, 30, 55, 80];
 
-/// The four source classes.
+/// The source classes.
 enum SourceClass {
   /// H.264 + AAC in MP4, sound and picture together.
   plain('plain', 'conf_plain.mp4', 'aac'),
@@ -32,7 +32,13 @@ enum SourceClass {
 
   /// MPEG-2 + MP2 in MPEG-PS whose clock resets at picture 51, decoded from
   /// the app's joined copy (`TimestampContinuityService`).
-  resetPs('reset-ps', 'conf_reset.mpg', 'mp2');
+  resetPs('reset-ps', 'conf_reset.mpg', 'mp2'),
+
+  /// H.264 + MP2 in MPEG-TS, sound and picture together, with 3 MP2 packets
+  /// (72 ms) lost between the clicks at 1.2 and 2.2 s. The timestamps keep
+  /// the gap, and the source's own click lags are read by timestamp
+  /// (`beepOnsets`), so they are the true ones (task #160).
+  gapTs('gap-ts', 'conf_gap.ts', 'mp2');
 
   const SourceClass(this.id, this.file, this.audioCodec);
   final String id;
@@ -53,7 +59,28 @@ enum SourceClass {
 
   /// How far the picture starts after the sound, as the fixture was made.
   double get nominalVideoStart => this == lateVideo ? 1.0 : 0.0;
+
+  /// The trims this source runs: every one, except the lost-packet source,
+  /// which runs untrimmed and mid-way (its gap inside the window) only, to
+  /// keep the nightly's cost down: a near-start window ends before the gap.
+  List<MatrixTrim> get trims =>
+      this == gapTs ? const [MatrixTrim.untrimmed, MatrixTrim.mid] : MatrixTrim.everyCase;
 }
+
+/// Twin of `audio_restoration::ENCODE_GAP_FILL` (Rust), the encode's one
+/// audio filter on every Convert (task #160), pinned by
+/// `output_matrix_cases_test.dart`. The lossless references decode through
+/// it: a Convert's sound is the source's with each gap filled with silence
+/// (the render's step 1 fills the same gaps), and a source without gaps
+/// decodes bit-identical through it.
+const matrixGapFill = 'aresample=async=1:min_hard_comp=0.01';
+
+/// Whether a stream copy into [container] loses a gap in a sound of
+/// [codec]: AVI times sound by packet count, and MP4/MOV time PCM by sample
+/// count, so neither stores a gap, and the sound after a lost packet plays
+/// early by it. A documented limit (task #160): only Convert fills gaps.
+bool copyLosesGaps(ContainerFormat container, String codec) =>
+    container.timesAudioByBlockAlign || (container.isIsoMedia && codec.startsWith('pcm_'));
 
 /// The trims: untrimmed, one starting 0.08 s in (inside the near-start seek
 /// rules: `COUNT_SEEK_BELOW`, task #22's 0.13 s), one mid-GOP (a copy has
@@ -218,6 +245,12 @@ class MatrixCase {
     return codec == 'flac' || codec.startsWith('pcm_') ? LosslessCheck.exact : LosslessCheck.none;
   }
 
+  /// Whether this case copies a sound whose gaps the container can't store
+  /// ([copyLosesGaps]): its clicks after a source gap are expected early by
+  /// the gap, and its packets are expected to follow on regardless.
+  bool get copyLosesSourceGaps =>
+      audio == AudioKind.passthrough && copyLosesGaps(container, source.audioCodec);
+
   /// The decoder the source's sound is decoded with for [LosslessCheck.exact]:
   /// a restored track is the render's decode ([SourceClass.renderDecoder]);
   /// a Convert is FFmpeg's default decoder. Null for the default.
@@ -249,7 +282,7 @@ List<MatrixCase> matrixCases() {
   void add(ContainerFormat k, VideoCodec v, AudioKind a, [AudioCodec? c]) {
     for (final s in SourceClass.values) {
       if ((a == AudioKind.passthrough) && !k.copies(s.audioCodec)) continue;
-      for (final t in MatrixTrim.everyCase) {
+      for (final t in s.trims) {
         cases.add(MatrixCase(container: k, video: v, audio: a, audioCodec: c, source: s, trim: t));
       }
     }

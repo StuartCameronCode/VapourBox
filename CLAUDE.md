@@ -171,7 +171,7 @@ VapourBox/
 | `worker/src/chunked_helper.rs` | Running a helper program over a long track in overlapping chunks: `ChunkGeometry`, WAV read/write, the streaming `Stitcher`, `run_chunked` (DeepFilterNet, task #156; see "Audio Restoration") |
 | `worker/src/hum_tracking.rs` | Tracking hum removal: cathar's adaptive de-hum, decided over the whole track (`HumAnalyser`) and cancelled in blocks (`cancel_blocks`) (see "Audio Restoration") |
 | `worker/templates/audio_uvr_denoise.py` | Audio Restoration's soundtrack noise removal (step 9a): UVR-DeNoise-Lite over raw f32 at 44.1 kHz, the whole input's scale, 60 s pieces mapped one at a time, the dry/wet limit (see "Audio Restoration") |
-| `worker/src/audio_restoration.rs` | Audio restoration: probes, the one `AudioPlan` (every `-af` filter, in order), the render before the encode, and the encoder's audio map/codec args, including the NUT sound copy, the AVI copy cut (`SoundCut`, trimmed or a primed head: `sound_cut_applies`) and the encoder priming for Convert into AVI (`EncoderPriming`) (see "Audio Restoration", "Source Frame Size") |
+| `worker/src/audio_restoration.rs` | Audio restoration: probes, the one `AudioPlan` (every `-af` filter, in order), the render before the encode, and the encoder's audio map/codec args, including the NUT sound copy, the AVI copy cut (`SoundCut`, trimmed or a primed head: `sound_cut_applies`) the encoder priming for Convert into AVI (`EncoderPriming`) and Convert's gap fill (`encode_audio_filter`, task #160) (see "Audio Restoration", "Source Frame Size") |
 | `Tests/TestResources/output_capabilities.json` | What each container holds and how it times it: video codec verdicts, Convert and copied audio codecs, the container traits; compiled into the worker (`worker/src/models/output_capabilities.rs`) and generated into the app (`app/lib/models/output_capabilities_table.dart`) (see "Output capabilities: one table") |
 | `worker/src/avi_header.rs` | An AVI output's AAC block size raised to its largest packet after the encode (task #41; see "Source Frame Size") |
 | `worker/templates/pipeline_template.vpy` | The one VapourSynth script template, for the encode and the preview (see "One script template") |
@@ -895,8 +895,11 @@ mode, so a mode that does none of the three can't silently produce nothing.
 never push a second bare `-vf`.** ffmpeg only honours the *last* `-vf`, so two
 separate pushes (e.g. aspect stamping and subtitle burn-in) would silently drop
 the first one's effect. The same goes for `-af`: every audio filter is chosen in
-`AudioPlan::new` and each ffmpeg run gets exactly one `-af`; the encode itself
-never filters audio (`test_real_ffmpeg_builder_delegates_audio_to_audio_restoration`).
+`AudioPlan::new` and each ffmpeg run gets exactly one `-af`; the encode's only
+audio filter is `audio_restoration::ENCODE_GAP_FILL`, which
+`encode_audio_filter` adds to every Convert (task #160, below), never with
+`first_pts`, which would move a late sound's start
+(`test_real_ffmpeg_builder_delegates_audio_to_audio_restoration`).
 
 **A source's subtitles reach the encoder through an input of their own,
 never the sound's (issue #266).** Between cues a sparse subtitle stream is
@@ -3032,17 +3035,22 @@ table. Rules:
   heavy) encodes every container × audio mode (Passthrough, Convert × each
   codec the container takes, Restore, Restore + Convert AAC) × source class
   (plain MP4, late-video TS, delayed AVI, reset PS through the continuity
-  copy) × trim (none, from frame 2, from frame 40), plus ProRes/MOV and
+  copy, and a TS that lost 3 MP2 packets, `gap-ts`, untrimmed and from frame
+  40 only, task #160) × trim (none, from frame 2, from frame 40), plus ProRes/MOV and
   AV1/MP4 rows and trims to the last picture for the primed Convert codecs
   into AVI (`tailCases`), from `generate_output_conformance.sh`'s
-  flash/click sources: 448 cases, generated from the enums and the table
+  flash/click sources: 522 cases, generated from the enums and the table
   (`test/support/output_matrix.dart`, which also holds the oracle; the push
   gate's `output_matrix_cases_test.dart` checks the cases). Each checks the
   header, picture count and first picture, no null frames, every flash's
   click within one audio packet **of where the source has it** (each
   source's own lag, measured: `conf_delayed.avi`'s MP3 is 23 ms late by
   libmp3lame's priming, which AVI cannot mark), packet timing, and lossless
-  paths sample- or byte-exact (a restore against the render's decoder).
+  paths sample- or byte-exact (a restore against the render's decoder,
+  references decoded through `matrixGapFill`, the twin of
+  `ENCODE_GAP_FILL`). For `gap-ts`, a sound the encode made must also put
+  each click in place counted by samples (4b), and a copy into a container
+  that can't store a gap (`copyLosesGaps`) is expected early by it.
   **A new container fact or source rule gets a case here, not another
   one-cell heavy test.** Cases that fail today are `knownFailures` (id →
   task; empty since task #58); they still run and fail when they pass. One
@@ -3100,6 +3108,16 @@ Rules, from docs/reports/2026-11-audio-restoration:
   alone; every committed fixture renders byte-identical. AVI stores no gap,
   so its losses can't be restored. A test decode that stands in for the
   render uses the same string (docs/reports/task-154-render-packet-gaps).
+- **Convert's encode fills the same gaps (task #160).** AVI and PCM in
+  MP4/MOV store no gap, and elsewhere a gap left in the timestamps is lost
+  on a player that counts samples, so every Convert's encode gets
+  `-af aresample=async=1:min_hard_comp=0.01` (`ENCODE_GAP_FILL`, the
+  render's threshold; `async=1`, not `first_pts`, keeps the start; no gap,
+  bit-identical). Custom FFmpeg Arguments that filter or copy the audio
+  leave it out, with a log note. **Passthrough can't fill a gap**: a gapped
+  sound copied into AVI, or PCM copied into MP4/MOV, plays early after the
+  loss, a documented limit (Convert or MKV keeps it). The matrix's `gap-ts`
+  source asserts both (docs/reports/task-160-convert-packet-gaps).
 - **Tracking hum removal (`humMethod: tracking`, task #150) is a stage in
   place of the notches, never a reorder.** It is cathar 0.8.0's adaptive
   de-hum ported into `worker/src/hum_tracking.rs`: up to 8 harmonics of 50 or

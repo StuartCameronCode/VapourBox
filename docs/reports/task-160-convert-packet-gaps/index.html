@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Convert: lost audio packets and the encode</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f3f0; --surface-1: #fcfcfb; --border: #dddcd7;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+    --code-bg: #efeeea; --best: #e3f1e6; --bad: #f6e3e1; --warn: #9a6700;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #121211; --surface-1: #1a1a19; --border: #34332f;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #96958c;
+      --code-bg: #242422; --best: #1d3324; --bad: #3a2321; --warn: #d9a400;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 44px 0 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  .sub { color: var(--text-secondary); margin: 0 0 20px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; white-space: pre-wrap; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  .limit { border-left: 3px solid var(--warn); padding: 6px 12px; margin: 12px 0; color: var(--text-secondary); }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; margin: 14px 0 22px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 4px 10px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  tr.best td { background: var(--best); }
+  tr.bad td { background: var(--bad); }
+  figure { margin: 18px 0 26px; }
+  figure img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+  figcaption { color: var(--text-secondary); font-size: 13.5px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Task #160: a Convert lost the gap of a lost audio packet</h1>
+<p class="sub">2026-12-06 · found while planning
+<a href="../task-154-render-packet-gaps/index.html">task #154</a> (the render's gaps) ·
+ffmpeg 9.0.2 (deps 1.18.0, macOS arm64) · synthetic click tracks and the conformance matrix ·
+<code>scripts/run.sh</code> reproduces every number</p>
+
+<div class="card">
+<p><b>Fault.</b> When a source has lost audio packets (a TS capture with reception errors, say), its
+timestamps jump over each loss. Task #154 made Audio Restoration's render pad those jumps with
+silence. Without restoration, though, the encoder wrote the sound back to back. AVI, and PCM in
+MP4/MOV, store no gap at all, so the sound after a lost packet played early by the loss
+(64–96 ms for 3 packets) for the rest of the file. In the other containers the gap survived only as a
+timestamp jump, which a player that counts samples ignores.</p>
+<p><b>Fix.</b> Every Convert's encode now gets one audio filter,
+<code>aresample=async=1:min_hard_comp=0.01</code>
+(<code>audio_restoration::ENCODE_GAP_FILL</code>), which writes each gap over 10 ms (the render's
+threshold) into the sound as silence. A sound without gaps encodes bit-identical, and the start of
+the sound does not move. <b>Passthrough is unchanged</b>: a stream copy can't fill a gap, so a gapped
+sound copied into AVI, or PCM copied into MP4/MOV, still plays early after the loss. That is a
+documented limit (the user's decision, 2026-12-06); Convert or MKV keeps it.</p>
+</div>
+
+<h2>1. Which outputs lose a gap</h2>
+<p>For each of five sources, <code>scripts/probe.py</code> makes a 10 s click track (a 3 ms click every
+whole second on a quiet 440 Hz tone, with a 64x48 MPEG-4 picture). It copies the track with 3 audio
+packets dropped (<code>-bsf:a noise=drop=between(n\,100\,102)</code>). It then encodes the intact and
+the gapped file into MP4, MOV, MKV and AVI:</p>
+<ul>
+<li>as a stream copy;</li>
+<li>as a Convert to every codec the output table allows there, without and with the fill (the
+<code>+fill</code> rows).</li>
+</ul>
+<p>Each output is decoded in two ways, and the last click is compared with the intact output's:</p>
+<ul>
+<li><b>timestamp-honouring</b>: <code>aresample=first_pts=0:min_hard_comp=0.001</code>, as a player
+that follows the timestamps would;</li>
+<li><b>sample-counting</b>: a plain decode, as a player that plays the samples back to back.</li>
+</ul>
+<p>Red cells are more than 2 ms off.</p>
+<div class="tablewrap"><table><caption>MP2 / MPEG-TS (72 ms lost): last click against the intact output's, ms (timestamp-honouring / sample-counting)</caption>
+<tr><th>Mode</th><th>MP4</th><th>MOV</th><th>MKV</th><th>AVI</th></tr>
+<tr><td><code>copy</code></td><td class="bad">+0.0 / -72.0</td><td class="bad">+0.0 / -72.0</td><td class="bad">+0.0 / -72.0</td><td class="bad">-72.0 / -72.0</td></tr>
+<tr><td><code>convert-aac</code></td><td class="bad">-0.0 / -72.0</td><td class="bad">-0.0 / -72.0</td><td class="bad">+0.3 / -72.0</td><td class="bad">-72.0 / -72.0</td></tr>
+<tr class="best"><td><code>convert-aac+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-libmp3lame</code></td><td class="bad">+0.0 / -72.0</td><td class="bad">+0.0 / -72.0</td><td class="bad">+0.0 / -72.0</td><td class="bad">-72.0 / -72.0</td></tr>
+<tr class="best"><td><code>convert-libmp3lame+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-ac3</code></td><td class="bad">+0.0 / -72.0</td><td class="bad">+0.0 / -72.0</td><td class="bad">+0.3 / -72.0</td><td class="bad">-72.0 / -72.0</td></tr>
+<tr class="best"><td><code>convert-ac3+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-flac</code></td><td class="bad">+0.0 / -72.0</td><td>refused</td><td class="bad">+0.0 / -72.0</td><td class="bad">+0.0 / -72.0</td></tr>
+<tr class="best"><td><code>convert-flac+fill</code></td><td>+0.0 / +0.0</td><td>refused</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-libopus</code></td><td class="bad">+0.0 / -72.0</td><td>refused</td><td class="bad">+0.5 / -72.0</td><td>refused</td></tr>
+<tr class="best"><td><code>convert-libopus+fill</code></td><td>+0.0 / +0.0</td><td>refused</td><td>+0.0 / +0.0</td><td>refused</td></tr>
+<tr><td><code>convert-pcm_s16le</code></td><td class="bad">-72.0 / -72.0</td><td class="bad">-72.0 / -72.0</td><td class="bad">+0.0 / -72.0</td><td class="bad">-72.0 / -72.0</td></tr>
+<tr class="best"><td><code>convert-pcm_s16le+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+</table></div>
+<div class="tablewrap"><table><caption>AC-3 / MPEG-TS (96 ms): last click against the intact output's, ms (timestamp-honouring / sample-counting)</caption>
+<tr><th>Mode</th><th>MP4</th><th>MOV</th><th>MKV</th><th>AVI</th></tr>
+<tr><td><code>copy</code></td><td class="bad">+0.0 / -96.0</td><td class="bad">+0.0 / -96.0</td><td class="bad">+0.0 / -96.0</td><td class="bad">-96.0 / -96.0</td></tr>
+<tr><td><code>convert-aac</code></td><td class="bad">+0.0 / -96.0</td><td class="bad">+0.0 / -96.0</td><td class="bad">+0.0 / -96.0</td><td class="bad">-96.0 / -96.0</td></tr>
+<tr class="best"><td><code>convert-aac+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-libmp3lame</code></td><td class="bad">+0.0 / -96.0</td><td class="bad">+0.0 / -96.0</td><td class="bad">+0.0 / -96.0</td><td class="bad">-96.0 / -96.0</td></tr>
+<tr class="best"><td><code>convert-libmp3lame+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-ac3</code></td><td class="bad">+0.0 / -96.0</td><td class="bad">+0.0 / -96.0</td><td class="bad">+0.3 / -96.0</td><td class="bad">-96.0 / -96.0</td></tr>
+<tr class="best"><td><code>convert-ac3+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-flac</code></td><td class="bad">+0.0 / -96.0</td><td>refused</td><td class="bad">+0.0 / -96.0</td><td class="bad">+0.0 / -96.0</td></tr>
+<tr class="best"><td><code>convert-flac+fill</code></td><td>+0.0 / +0.0</td><td>refused</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-libopus</code></td><td class="bad">-0.0 / -96.0</td><td>refused</td><td class="bad">+0.5 / -96.0</td><td>refused</td></tr>
+<tr class="best"><td><code>convert-libopus+fill</code></td><td>+0.0 / +0.0</td><td>refused</td><td>+0.0 / +0.0</td><td>refused</td></tr>
+<tr><td><code>convert-pcm_s16le</code></td><td class="bad">-96.0 / -96.0</td><td class="bad">-96.0 / -96.0</td><td class="bad">+0.0 / -96.0</td><td class="bad">-96.0 / -96.0</td></tr>
+<tr class="best"><td><code>convert-pcm_s16le+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+</table></div>
+<div class="tablewrap"><table><caption>AAC / MP4 (64 ms): last click against the intact output's, ms (timestamp-honouring / sample-counting)</caption>
+<tr><th>Mode</th><th>MP4</th><th>MOV</th><th>MKV</th><th>AVI</th></tr>
+<tr><td><code>copy</code></td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr><td><code>convert-aac</code></td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-aac+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-libmp3lame</code></td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-libmp3lame+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-ac3</code></td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.3 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-ac3+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-flac</code></td><td class="bad">+0.0 / -64.0</td><td>refused</td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-flac+fill</code></td><td>+0.0 / +0.0</td><td>refused</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-libopus</code></td><td class="bad">+0.0 / -64.0</td><td>refused</td><td class="bad">+0.5 / -64.0</td><td>refused</td></tr>
+<tr class="best"><td><code>convert-libopus+fill</code></td><td>+0.0 / +0.0</td><td>refused</td><td>+0.0 / +0.0</td><td>refused</td></tr>
+<tr><td><code>convert-pcm_s16le</code></td><td class="bad">-64.0 / -64.0</td><td class="bad">-64.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-pcm_s16le+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+</table></div>
+<div class="tablewrap"><table><caption>AAC / MKV (64 ms): last click against the intact output's, ms (timestamp-honouring / sample-counting)</caption>
+<tr><th>Mode</th><th>MP4</th><th>MOV</th><th>MKV</th><th>AVI</th></tr>
+<tr><td><code>copy</code></td><td class="bad">-0.3 / -64.0</td><td class="bad">-0.3 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr><td><code>convert-aac</code></td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-aac+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-libmp3lame</code></td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-libmp3lame+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-ac3</code></td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.3 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-ac3+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-flac</code></td><td class="bad">+0.0 / -64.0</td><td>refused</td><td class="bad">+0.0 / -64.0</td><td class="bad">+0.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-flac+fill</code></td><td>+0.0 / +0.0</td><td>refused</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+<tr><td><code>convert-libopus</code></td><td class="bad">+0.0 / -64.0</td><td>refused</td><td class="bad">+0.5 / -64.0</td><td>refused</td></tr>
+<tr class="best"><td><code>convert-libopus+fill</code></td><td>+0.0 / +0.0</td><td>refused</td><td>+0.0 / +0.0</td><td>refused</td></tr>
+<tr><td><code>convert-pcm_s16le</code></td><td class="bad">-64.0 / -64.0</td><td class="bad">-64.0 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-pcm_s16le+fill</code></td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td><td>+0.0 / +0.0</td></tr>
+</table></div>
+<div class="tablewrap"><table><caption>PCM / MKV (64 ms): last click against the intact output's, ms (timestamp-honouring / sample-counting)</caption>
+<tr><th>Mode</th><th>MP4</th><th>MOV</th><th>MKV</th><th>AVI</th></tr>
+<tr><td><code>copy</code></td><td class="bad">-64.0 / -64.0</td><td class="bad">-64.0 / -64.0</td><td class="bad">-0.3 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr><td><code>convert-aac</code></td><td class="bad">-0.3 / -64.0</td><td class="bad">-0.3 / -64.0</td><td class="bad">-0.3 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-aac+fill</code></td><td>-0.4 / -0.4</td><td>-0.4 / -0.4</td><td>-0.4 / -0.4</td><td>-0.4 / -0.4</td></tr>
+<tr><td><code>convert-libmp3lame</code></td><td class="bad">-0.3 / -64.0</td><td class="bad">-0.3 / -64.0</td><td class="bad">+0.0 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-libmp3lame+fill</code></td><td>-0.3 / -0.3</td><td>-0.3 / -0.3</td><td>-0.3 / -0.3</td><td>-0.3 / -0.3</td></tr>
+<tr><td><code>convert-ac3</code></td><td class="bad">-0.3 / -64.0</td><td class="bad">-0.3 / -64.0</td><td class="bad">-0.7 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-ac3+fill</code></td><td>-0.3 / -0.3</td><td>-0.3 / -0.3</td><td>-0.3 / -0.3</td><td>-0.3 / -0.3</td></tr>
+<tr><td><code>convert-flac</code></td><td class="bad">-0.3 / -64.0</td><td>refused</td><td class="bad">-0.3 / -64.0</td><td class="bad">+0.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-flac+fill</code></td><td>-0.3 / -0.3</td><td>refused</td><td>-0.3 / -0.3</td><td>-0.3 / -0.3</td></tr>
+<tr><td><code>convert-libopus</code></td><td class="bad">-0.3 / -64.0</td><td>refused</td><td class="bad">-0.5 / -64.0</td><td>refused</td></tr>
+<tr class="best"><td><code>convert-libopus+fill</code></td><td>-0.3 / -0.3</td><td>refused</td><td>-0.3 / -0.3</td><td>refused</td></tr>
+<tr><td><code>convert-pcm_s16le</code></td><td class="bad">-64.0 / -64.0</td><td class="bad">-64.0 / -64.0</td><td class="bad">-0.3 / -64.0</td><td class="bad">-64.0 / -64.0</td></tr>
+<tr class="best"><td><code>convert-pcm_s16le+fill</code></td><td>-0.3 / -0.3</td><td>-0.3 / -0.3</td><td>-0.3 / -0.3</td><td>-0.3 / -0.3</td></tr>
+</table></div>
+<ul>
+<li><b>The file loses the gap</b> in AVI, in every mode (AVI times sound by packet count), and with
+PCM in MP4/MOV, whether converted or copied (sample-count timing). FLAC in AVI keeps it in its
+timestamps.</li>
+<li><b>Elsewhere it is only a timestamp jump.</b> A sample-counting decode is early by the whole loss
+in every container, copy and Convert alike.</li>
+<li><b>With the fill every Convert is right both ways</b>, in every container and codec. PCM/MKV sits
+at −0.3 ms everywhere: that is Matroska's 1 ms rounding of the gap in the source itself.</li>
+<li><b>No gap, no change</b>: all 105 intact outputs decode bit-identical with and without the fill
+(<code>data/probe.json</code>).</li>
+</ul>
+
+<h2>2. The start stays where it is</h2>
+<p><code>aresample</code> compensates only when <code>async</code> or <code>first_pts</code> is set, and
+<code>first_pts</code> also pads the stream's head to that time. That suits the render, which places
+its window, but here it would move a late-starting sound. So the fill uses <code>async=1</code>, which
+turns on the same compensation (swresample's <code>min_hard_comp</code>) with the start taken from the
+first frame. <code>scripts/edges.py</code> converts the following to AAC into MP4, MKV and AVI,
+without and with the fill:</p>
+<ul>
+<li>a sound 0.5 s after the picture (MKV);</li>
+<li>a picture 1 s after the sound (MPEG-TS);</li>
+<li>the plain MP2/TS and AAC/MP4.</li>
+</ul>
+<p>All 12 have the same sound start_time and decode with the same md5 (<code>data/edges.json</code>).</p>
+<p>It also reads the gapped MP2/TS the way the worker reads a trimmed Convert into AVI:</p>
+<ul>
+<li>the picture at <code>-ss 1</code>;</li>
+<li>the sound at <code>-ss 1.024</code>, the in-point plus libmp3lame's priming;</li>
+<li><code>-avoid_negative_ts disabled -t 7</code>.</li>
+</ul>
+<p>The click onsets, in samples:</p>
+<div class="tablewrap"><table>
+<tr><th>Source</th><th>Fill</th><th>Click onsets (samples)</th></tr>
+<tr><td>intact</td><td>no / yes</td><td>48436, 96436, 144435, 192436, 240436, 288436, 336436</td></tr>
+<tr class="bad"><td>3 packets lost</td><td>no</td><td>48436, 92980, 140980, 188980, 236980, 284979, 332980</td></tr>
+<tr class="best"><td>3 packets lost</td><td>yes</td><td>48436, 96436, 144436, 192436, 240436, 288435, 336436</td></tr>
+</table></div>
+
+<h2>3. In the worker, and in the conformance matrix</h2>
+<p><code>audio_restoration::encode_audio_filter</code> is the one decision:</p>
+<ul>
+<li><code>-af ENCODE_GAP_FILL</code> for Convert, in both encoder builders;</li>
+<li>nothing for Passthrough and None.</li>
+</ul>
+<p>Custom FFmpeg Arguments that set an audio filter (<code>-af</code>, <code>-filter[:a…]</code>) or copy
+the audio (<code>-c[:a…] copy</code>, <code>-acodec copy</code>, <code>-codec[:a…] copy</code>) leave it
+out, and the job log says so:</p>
+<ul>
+<li>ffmpeg keeps only the last <code>-af</code>, so theirs replaces ours;</li>
+<li>ffmpeg refuses a filter on a copied stream ("Filtering and streamcopy cannot be used
+together").</li>
+</ul>
+<p><code>-an</code> beside the fill is harmless.</p>
+<p>The conformance matrix gets a fifth source class, <code>gap-ts</code> (<code>conf_gap.ts</code>:
+H.264 + MP2 in MPEG-TS, 3 MP2 packets, 72 ms, lost between the clicks at 1.2 and 2.2 s). It runs
+untrimmed and from picture 40 (the gap inside the window): 74 cases, 522 in all. Its oracle:</p>
+<ul>
+<li>each click where the source has it, read by timestamp;</li>
+<li>for a sound the encode made (Convert, restored), also <b>counted by samples</b> (check 4b);</li>
+<li>a copy into a container that can't store the gap (<code>copyLosesGaps</code>: AVI, or PCM in
+MP4/MOV) early by exactly the gap, asserted so a change either way is seen;</li>
+<li>a copy that keeps the gap in its timestamps may jump by it once (check 5), while a Convert may
+not;</li>
+<li>lossless references decode through the fill's twin (<code>matrixGapFill</code>).</li>
+</ul>
+<p><b>Negative control.</b> With the fill switched off in the worker, 39 of the 42 <code>gap-ts</code>
+Convert cases failed; every Passthrough and restore case passed, as before.</p>
+<ul>
+<li>Before check 4b existed, 7 more passed: AAC into MP4 and MOV and Opus into MP4 (both trims), and
+FLAC into MP4 untrimmed. They keep the gap as a timestamp, which a timestamp oracle can't tell from
+samples.</li>
+<li>The 3 cases that pass even without the fill are trimmed from picture 40: AAC into MP4, AAC into
+MOV, Opus into MP4. Their output has neither a timestamp jump nor a misplaced click, read either way:
+ffmpeg had already put that gap into the samples.</li>
+</ul>
+<p>With the fill, all 74 pass. The full matrix result is in §4.</p>
+
+<h2>4. The full matrix with the fix</h2>
+<p id="matrix">MATRIX_RESULT</p>
+
+<h2>5. Limits</h2>
+<ul>
+<li><b>Copies keep the container's limit.</b> A gapped sound copied into AVI (any codec), or PCM
+copied into MP4/MOV, plays early after the loss by the loss. A copy that keeps the gap as a timestamp
+(compressed sound into MP4/MOV/MKV) is right only on a player that follows timestamps. Convert, or a
+restored track, writes the gap into the samples.</li>
+<li>A gap under 10 ms is still spliced, and timestamp jitter over 10 ms would be read as a gap (task
+#154's threshold, chosen there).</li>
+<li>Custom FFmpeg Arguments with their own audio filter or audio copy skip the fill (logged).</li>
+<li>Only synthetic losses (<code>noise=drop</code>) were measured, on macOS arm64 only. swresample's
+compensation is plain C, the same on every platform.</li>
+<li>Not in scope, filed as task #162: a source whose sound starts after its picture plays that sound
+early in AVI (§2's late-audio row shows the start at 0 in AVI with and without the fill).</li>
+</ul>
+</main>
+</body>
+</html>

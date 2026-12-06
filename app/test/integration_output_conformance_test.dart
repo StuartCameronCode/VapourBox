@@ -7,8 +7,12 @@
 ///  2. the picture count and the first picture's time (AVI: the stored count
 ///     and rate, task #30's 1/600 trap);
 ///  3. no null frames: every video packet has data, one frame apart;
-///  4. each white frame has its click within one audio packet;
-///  5. the audio packets follow on (AVI AAC: task #41's block size);
+///  4. each white frame has its click within one audio packet, and for a sound
+///     the encode made from a source with gaps, also counted by samples (a copy into a
+///     container that can't store a lost packet's gap: early by the gap,
+///     task #160's documented limit);
+///  5. the audio packets follow on (AVI AAC: task #41's block size; a copy
+///     may keep its source's gaps, a Convert fills them, task #160);
 ///  6. lossless paths are lossless: a copy is a run of the source's packets,
 ///     FLAC/PCM are the source's samples to the output's depth.
 ///
@@ -50,7 +54,7 @@ final _outDir = p.join(Directory.systemTemp.path, 'vapourbox_output_conformance'
 /// One source as the app analyses it.
 class _Source {
   _Source(this.decodePath, this.model, this.info, this.videoStart, this.payload, this.samples,
-      this.renderSamples, this.packetSeconds, this.clickLags);
+      this.renderSamples, this.packetSeconds, this.clickLags, this.formatStart, this.gaps);
 
   /// What the encode reads: the file, or the app's joined copy of a reset.
   final String decodePath;
@@ -66,12 +70,14 @@ class _Source {
   /// The audio stream's payload bytes, as stored (every packet's data).
   final Uint8List payload;
 
-  /// The decoded sound, f32 mono.
+  /// The decoded sound, f32 mono, each timestamp gap filled with silence
+  /// as the encode's Convert and the render fill it ([matrixGapFill]; a
+  /// source without gaps decodes bit-identical through it).
   final Float32List samples;
 
   /// The decoded sound as Audio Restoration's render decodes it
-  /// ([MatrixCase.referenceDecoder]): the float decoder for MP2. Null when
-  /// that is FFmpeg's default ([samples]).
+  /// ([MatrixCase.referenceDecoder]): the float decoder for MP2, gaps filled.
+  /// Null when that is FFmpeg's default ([samples]).
   final Float32List? renderSamples;
 
   /// How far each white frame's click sits after its picture in the source
@@ -83,7 +89,33 @@ class _Source {
 
   /// The longest audio packet, seconds.
   final double packetSeconds;
+
+  /// The container's start time, seconds (what [gaps] count from).
+  final double formatStart;
+
+  /// The sound's timestamp gaps over 10 ms: (where, seconds on the
+  /// container's timeline; how long), in order (task #160).
+  final List<(double, double)> gaps;
+
+  /// Where the click for source picture [n] sits on the container's
+  /// timeline.
+  double clickAt(int n) => formatStart + videoStart + n / matrixFps + clickLags[matrixFlashes.indexOf(n)];
+
+  /// How early a copy that can't store gaps ([copyLosesGaps]) puts the click
+  /// for source picture [n] when its window starts at source picture
+  /// [first]: the gaps between the window's start and the click.
+  double gapsBefore(int n, int first) {
+    final from = formatStart + videoStart + first / matrixFps;
+    return gaps.where((g) => g.$1 > from && g.$1 < clickAt(n)).fold(0.0, (t, g) => t + g.$2);
+  }
 }
+
+/// The timestamp gaps over 10 ms in [packets] (task #160).
+List<(double, double)> _gapsIn(List<(double, double)> packets) => [
+      for (var i = 1; i < packets.length; i++)
+        if (packets[i - 1].$2 > 0 && packets[i].$1 - (packets[i - 1].$1 + packets[i - 1].$2) > 0.01)
+          (packets[i - 1].$1 + packets[i - 1].$2, packets[i].$1 - (packets[i - 1].$1 + packets[i - 1].$2)),
+    ];
 
 /// The first audio stream's packet payloads, concatenated: comparable
 /// across containers that packetise the same frames differently (a TS PES
@@ -103,8 +135,8 @@ Future<Uint8List> _payload(String path) async {
 Future<Float32List> _samples(String path, {String? decoder}) async {
   final r = await runBounded(
     WorkerHarness.ffmpegPath,
-    ['-v', 'error', if (decoder != null) ...['-c:a', decoder], '-i', path, '-map', '0:a:0', '-ac', '1',
-     '-f', 'f32le', '-'],
+    ['-v', 'error', if (decoder != null) ...['-c:a', decoder], '-i', path, '-map', '0:a:0',
+     '-af', matrixGapFill, '-ac', '1', '-f', 'f32le', '-'],
     label: 'the sample decode',
     binaryStdout: true,
     environment: WorkerHarness.ffmpegEnv,
@@ -163,9 +195,15 @@ Future<_Source> _prepare(SourceClass s) async {
     expect(l.abs(), lessThan(0.05), reason: '${s.file}: each click near its flash (lags $lags)');
   }
   final render = s.renderDecoder;
+  final times = await _audioTimes(decode);
+  final gaps = _gapsIn(times);
+  if (s == SourceClass.gapTs) {
+    expect(gaps, hasLength(1), reason: '${s.file}: one gap (lost packets)');
+    expect(gaps.single.$2, closeTo(0.072, 0.002), reason: '${s.file}: 3 MP2 packets lost');
+  }
   return _Source(decode, model, info, model.videoStartOffset, await _payload(decode),
       await _samples(decode), render == null ? null : await _samples(decode, decoder: render),
-      _longest(await _audioTimes(decode)), lags);
+      _longest(times), lags, start, gaps);
 }
 
 VideoJob _job(MatrixCase c, _Source s) {
@@ -408,7 +446,10 @@ Future<void> _checkOutput(MatrixCase c, _Source s, String out) async {
   }
 
   // 4. Every white frame has its click, within one audio packet of where the
-  // source has it (its own lag after the picture, [_Source.clickLags]).
+  // source has it (its own lag after the picture, [_Source.clickLags]). A
+  // copy into a container that can't store a gap puts the clicks after a
+  // lost packet early by it: a documented limit, asserted so a change
+  // either way is seen (task #160).
   final times = await _audioTimes(out);
   final tolerance = [_longest(times), s.packetSeconds].reduce((a, b) => a > b ? a : b) + 0.001;
   final e = await events(out);
@@ -416,7 +457,9 @@ Future<void> _checkOutput(MatrixCase c, _Source s, String out) async {
   expect(e.flashes, hasLength(want.length), reason: '4. white frames at ${e.flashes}');
   for (var i = 0; i < want.length; i++) {
     expect(e.flashes[i], closeTo(want[i], 0.5 / matrixFps), reason: '4. white frame $i');
-    final lag = s.clickLags[matrixFlashes.indexOf(c.trim.flashes[i])];
+    final n = c.trim.flashes[i];
+    final lag = s.clickLags[matrixFlashes.indexOf(n)] -
+        (c.copyLosesSourceGaps ? s.gapsBefore(n, c.trim.firstPicture) : 0);
     final at = e.flashes[i] + lag;
     final near = e.beeps.isEmpty
         ? double.infinity
@@ -429,10 +472,32 @@ Future<void> _checkOutput(MatrixCase c, _Source s, String out) async {
             '${nearest?.toStringAsFixed(4)} (${((nearest ?? 0) - e.flashes[i]).toStringAsFixed(4)} s '
             'after it, the source\'s ${lag.toStringAsFixed(4)}; one packet ${tolerance.toStringAsFixed(4)} s)');
   }
+  // 4b. A sound the encode made (Convert, or a restored track) from a source
+  // with gaps holds them as samples, so a player that counts samples hears
+  // each click in place too; a gap left in the timestamps only would put
+  // the clicks after it early (task #160).
+  if (s.gaps.isNotEmpty && c.audio != AudioKind.passthrough) {
+    final counted = await beepOnsets(out, countSamples: true);
+    for (var i = 0; i < want.length; i++) {
+      final at = e.flashes[i] + s.clickLags[matrixFlashes.indexOf(c.trim.flashes[i])];
+      final near = counted.isEmpty
+          ? double.infinity
+          : counted.map((b) => (b - at).abs()).reduce((a, b) => a < b ? a : b);
+      expect(near, lessThan(tolerance),
+          reason: '4b. counted by samples, the click for the flash at ${e.flashes[i].toStringAsFixed(4)} s '
+              'is ${near.toStringAsFixed(4)} s from where the source has it (beeps $counted)');
+    }
+  }
 
   // 5. The audio packets follow on. AVI stores no duration for its first
   // audio chunk (nor for any FLAC chunk); such a packet is taken to last the
   // stream's usual packet, and with no duration anywhere only order is checked.
+  // A copy keeps the source's gaps where the container can store them, so
+  // a jump of one of their lengths is allowed there; a Convert or a restored
+  // track fills them with silence and has none (task #160).
+  final copiedGaps = c.audio == AudioKind.passthrough && !c.copyLosesSourceGaps
+      ? [for (final g in s.gaps) g.$2]
+      : const <double>[];
   final known = [for (final t in times) if (t.$2 > 0) t.$2]..sort();
   final usual = known.isEmpty ? null : known[known.length ~/ 2];
   for (var i = 1; i < times.length; i++) {
@@ -442,6 +507,7 @@ Future<void> _checkOutput(MatrixCase c, _Source s, String out) async {
       continue;
     }
     final gap = times[i].$1 - (times[i - 1].$1 + last);
+    if (copiedGaps.any((g) => (gap - g).abs() <= last / 2 + 1e-4)) continue;
     expect(gap.abs(), lessThanOrEqualTo(last / 2 + 1e-4),
         reason: '5. audio packet $i starts ${gap.toStringAsFixed(4)} s off the last one\'s end');
   }
