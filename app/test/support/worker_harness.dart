@@ -264,9 +264,14 @@ class WorkerHarness {
   static bool get whisperAvailable {
     final dir = _addonsDir;
     if (dir == null) return false;
-    final cli = p.join(dir, 'whisper', 'whisper-cli$_ext');
-    return File(cli).existsSync() ||
-        File(p.join(dir, 'whisper', 'whisper-cli')).existsSync();
+    // Where the app's installer puts it (and DependencyLocator::whisper_path
+    // looks): whisper/whisper-cli.exe on Windows, whisper/bin/whisper-cli
+    // elsewhere. Checking whisper/whisper-cli on macOS/Linux skipped the
+    // subtitle smoke test there with the add-on installed (task #165 review).
+    final cli = Platform.isWindows
+        ? p.join(dir, 'whisper', 'whisper-cli.exe')
+        : p.join(dir, 'whisper', 'bin', 'whisper-cli');
+    return File(cli).existsSync();
   }
 
   // ---------------------------------------------------------------------------
@@ -466,6 +471,10 @@ class WorkerHarness {
   // Worker invocation
   // ---------------------------------------------------------------------------
 
+  /// How long [runJob] waits, after the worker exits, for its stdout and
+  /// stderr to close before reading the result (task #165).
+  static const pipeDrainLimit = Duration(seconds: 10);
+
   /// Run a full encode job through the worker. Pass the job as JSON
   /// (`job.toJson()`) so the harness stays independent of the app's models.
   static Future<JobResult> runJob(
@@ -492,7 +501,12 @@ class WorkerHarness {
       bool? jobSuccess;
       String? errorMessage;
 
-      process.stdout
+      // The result is read from stdout, so it is decided only once stdout
+      // has closed: `exitCode` can complete before the listener has handled
+      // the last lines, and on Windows it sometimes did, so a job that
+      // printed `complete` with success read as "Worker exited with code 0"
+      // (task #165).
+      final stdoutDone = process.stdout
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen((line) {
@@ -508,11 +522,13 @@ class WorkerHarness {
               errorMessage = json['message'] as String?;
           }
         } catch (_) {/* non-JSON log line */}
-      });
-      process.stderr
+      }).asFuture<void>().catchError((_) {});
+      final stderrDone = process.stderr
           .transform(utf8.decoder)
           .transform(const LineSplitter())
-          .listen((line) => logs.add('[stderr] $line'));
+          .listen((line) => logs.add('[stderr] $line'))
+          .asFuture<void>()
+          .catchError((_) {});
 
       final exitCode = await process.exitCode.timeout(
         timeout,
@@ -532,6 +548,9 @@ class WorkerHarness {
               '${hang.isEmpty ? '' : '\n$hang'}');
         },
       );
+      // Bounded: a grandchild that inherited the pipes could hold them open.
+      await Future.wait([stdoutDone, stderrDone])
+          .timeout(pipeDrainLimit, onTimeout: () => const []);
       stopwatch.stop();
 
       if (exitCode == 0 && jobSuccess == true) {

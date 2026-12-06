@@ -124,6 +124,17 @@ class VspipeRun {
   bool get finishedCleanly =>
       finalLine != null && vspipeFinalKind(finalLine!) == VspipeFinalKind.output && !sawError;
 
+  /// Whether vspipe made every frame of its graph: its exit code, except for
+  /// a run [exitStuck] in its exit, which is judged by its own final line.
+  ///
+  /// A stuck run whose kill had not landed after `_killWait` reports exit 1
+  /// (as the worker fails such a job, task #159), although its `Output N
+  /// frames` line says the graph ran to the end. A test that asks whether a
+  /// graph crashed (the stress tests of tasks #96 and #98) asks this; on the
+  /// Windows nightly a Defender-held vspipe read as DCTFilter's race twice on
+  /// 2026-12-02 (task #165).
+  bool get ranToEnd => exitStuck ? finishedCleanly : result.exitCode == 0;
+
   /// vspipe's `Output N frames in X seconds` line, if it printed one.
   String? get outputSummary =>
       finalLine != null && vspipeFinalKind(finalLine!) == VspipeFinalKind.output

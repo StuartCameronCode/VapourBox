@@ -151,21 +151,14 @@ jobs:
           path: .whisper-cache
           key: whisper-ggml-small-v1
 
-      - name: Provision whisper add-on
+      - name: Provision whisper model
+        # The engine is installed after code generation, below.
         run: |
           mkdir -p .whisper-cache addons/whisper/models
           if [ ! -f .whisper-cache/ggml-small.bin ]; then
             curl -L -o .whisper-cache/ggml-small.bin "$WHISPER_MODEL_URL"
           fi
           cp .whisper-cache/ggml-small.bin addons/whisper/models/ggml-small.bin
-          brew install whisper-cpp
-          # Ask for the formula's own prefix: Homebrew renamed it whisper.cpp in
-          # 1.9.5, so `$(brew --prefix)/opt/whisper-cpp` no longer exists, while
-          # `brew --prefix whisper-cpp` follows the rename.
-          WP="$(brew --prefix whisper-cpp)"
-          ln -sfn "$WP/bin" addons/whisper/bin
-          ln -sfn "$WP/lib" addons/whisper/lib
-          test -x addons/whisper/bin/whisper-cli || { echo "::error::whisper-cli not found under $WP/bin"; exit 1; }
 
       - name: Build worker (debug)
         id: build
@@ -176,6 +169,19 @@ jobs:
           cd app
           flutter pub get
           dart run build_runner build --delete-conflicting-outputs
+
+      - name: Provision whisper engine
+        # The engine the app ships (app/assets/whisper-addon.json: whisper.cpp
+        # 1.8.3's Homebrew bottle, pinned by SHA-256), installed by the app's
+        # own installer. Never Homebrew's whisper-cpp formula: its arm64
+        # bottle moved to 1.9.6 on 2026-12-03 and the subtitle cue test failed
+        # on every macOS arm64 nightly after, against an engine no user gets
+        # (task #165). Runs before both whisper tests (Flutter and Rust).
+        env:
+          VAPOURBOX_PROVISION_WHISPER: '1'
+        run: |
+          cd app && flutter test --tags heavy test/provision_whisper_test.dart
+          test -x ../addons/whisper/bin/whisper-cli || { echo "::error::whisper-cli not installed"; exit 1; }
 
       - name: Heavy integration tests (${{ matrix.suite }})
         # ToolLocator resolves the worker relative to the running executable,

@@ -188,6 +188,35 @@ exit 3''', hang: false);
     }, skip: Platform.isWindows ? 'see the header' : false);
   });
 
+  group('ranToEnd (task #165)', () {
+    VspipeRun run(int code, {String? line, bool stuck = false, bool sawError = false}) =>
+        VspipeRun(
+          result: ProcessResult(1, code, '', ''),
+          elapsed: Duration.zero,
+          finalLine: line,
+          sawError: sawError,
+          exitStuck: stuck,
+        );
+    const output = 'Output 40000 frames in 0.60 seconds (66452.64 fps)';
+
+    test('a run that exited is judged by its exit code', () {
+      expect(run(0, line: output).ranToEnd, isTrue);
+      expect(run(-1073741819, line: output).ranToEnd, isFalse);
+      expect(run(134).ranToEnd, isFalse);
+    });
+
+    test('a stuck run that outlived its kill still ran to the end if its final line says so', () {
+      // Windows, 2026-12-02: Defender held vspipe in its exit, the kill had
+      // not landed after 10 s, and runVspipe reports exit 1.
+      expect(run(1, line: output, stuck: true).ranToEnd, isTrue);
+    });
+
+    test('a stuck run whose final line is not a clean Output did not', () {
+      expect(run(1, line: output, stuck: true, sawError: true).ranToEnd, isFalse);
+      expect(run(1, line: 'Script evaluation failed:', stuck: true).ranToEnd, isFalse);
+    });
+  });
+
   test('tests run vspipe through runVspipe, never Process.run (task #124)', () {
     // A Process.run / Process.start whose first argument names vspipe.
     final direct = RegExp(r'Process\.(run|start)\(\s*\w*[vV]spipe\w*\s*,');
