@@ -121,7 +121,7 @@ def entries(manifest_path, target, features):
         ["cargo", "tree", "--locked", "-e", "normal", "--target", target,
          "-p", "deep_filter", "--features", features, "--prefix", "none",
          "-f", "{p}", "--manifest-path", manifest_path],
-        check=True, capture_output=True, text=True).stdout
+        check=True, capture_output=True, encoding="utf-8").stdout
     linked = set()
     for line in tree.splitlines():
         m = re.match(r"^(\S+) v(\S+)", line.strip())
@@ -130,7 +130,7 @@ def entries(manifest_path, target, features):
     meta = json.loads(subprocess.run(
         ["cargo", "metadata", "--locked", "--format-version", "1",
          "--all-features", "--manifest-path", manifest_path],
-        check=True, capture_output=True, text=True).stdout)
+        check=True, capture_output=True, encoding="utf-8").stdout)
     packages = {(p["name"], p["version"]): p for p in meta["packages"]}
     problems, out = [], []
     for key in sorted(linked):
