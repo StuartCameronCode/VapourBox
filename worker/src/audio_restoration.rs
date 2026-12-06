@@ -616,6 +616,56 @@ pub struct AudioPlan {
 /// byte-identical. See docs/reports/task-154-render-packet-gaps.
 pub const RENDER_RESAMPLE: &str = "aresample=first_pts=0:min_hard_comp=0.01";
 
+/// The encode's one audio filter, on every Convert (task #160): each
+/// timestamp gap over 10 ms (a lost packet) becomes silence at its place, and
+/// an overlap that long is trimmed, as in the render ([`RENDER_RESAMPLE`]'s
+/// threshold). Without it the encoder wrote the sound back to back: AVI and
+/// PCM in MP4/MOV store no gap, so everything after a lost packet played early
+/// by it (64-96 ms for 3 packets), and in the other containers the gap was
+/// only a timestamp jump, which a player that counts samples ignores.
+/// `async=1` turns the compensation on without `first_pts`, which would pad a
+/// late-starting sound's head and move it; a stream without gaps encodes
+/// bit-identical. See docs/reports/task-160-convert-packet-gaps.
+pub const ENCODE_GAP_FILL: &str = "aresample=async=1:min_hard_comp=0.01";
+
+/// The encoder's audio filter ([`ENCODE_GAP_FILL`]) for a Convert, and a note
+/// for the job log when Custom FFmpeg Arguments leave it out: their own audio
+/// filter replaces it (ffmpeg keeps the last `-af`), and their audio copy
+/// cannot be filtered at all (ffmpeg refuses the output). Passthrough copies
+/// and None filter nothing: a copy's gap can't be filled (a documented
+/// limit), and only the restored track is new audio, rendered already padded.
+pub fn encode_audio_filter(settings: &EncodingSettings) -> (Vec<String>, Option<&'static str>) {
+    if settings.audio_mode != AudioMode::Convert {
+        return (Vec::new(), None);
+    }
+    if custom_args_own_audio(&settings.custom_ffmpeg_args) {
+        return (
+            Vec::new(),
+            Some(
+                "A Custom FFmpeg Argument sets the audio filter or copies the audio, so the converted sound's \
+                 gaps (lost packets) are not filled with silence; the sound after one may play early.",
+            ),
+        );
+    }
+    (vec!["-af".into(), ENCODE_GAP_FILL.into()], None)
+}
+
+/// Whether Custom FFmpeg Arguments filter the audio themselves (`-af`,
+/// `-filter`, `-filter:a…`) or copy it (`-c copy`, `-c:a… copy`,
+/// `-acodec copy`, `-codec[:a…] copy`).
+fn custom_args_own_audio(custom: &str) -> bool {
+    let args: Vec<&str> = custom.split_whitespace().collect();
+    let audio_spec = |opt: &str, name: &str| {
+        opt == name || opt.strip_prefix(name).and_then(|s| s.strip_prefix(':')).is_some_and(|s| s.starts_with('a'))
+    };
+    args.iter().enumerate().any(|(i, a)| {
+        let filter = *a == "-af" || audio_spec(a, "-filter");
+        let copy = (*a == "-acodec" || audio_spec(a, "-c") || audio_spec(a, "-codec"))
+            && args.get(i + 1) == Some(&"copy");
+        filter || copy
+    })
+}
+
 impl AudioPlan {
     /// Decide everything. `drift` is the factor to apply, already
     /// vetted by [`drift_decision`].
@@ -3646,6 +3696,52 @@ mod tests {
 
     fn settings(mode: AudioMode, container: ContainerFormat) -> EncodingSettings {
         EncodingSettings { audio_mode: mode, container, audio_quality: AudioQuality::High, ..Default::default() }
+    }
+
+    /// The render and the encode fill gaps past the same threshold, so a
+    /// restored track and a converted one agree on what a gap is.
+    #[test]
+    fn the_encode_fills_gaps_at_the_renders_threshold() {
+        let threshold = |f: &str| f.split(':').find_map(|p| p.strip_prefix("min_hard_comp=")).map(str::to_string);
+        assert_eq!(threshold(ENCODE_GAP_FILL), threshold(RENDER_RESAMPLE));
+        assert!(threshold(ENCODE_GAP_FILL).is_some());
+        assert!(!ENCODE_GAP_FILL.contains("first_pts"), "first_pts would move a late sound's start");
+    }
+
+    /// Every Convert gets exactly the gap fill, in every container and codec;
+    /// Passthrough and None never filter.
+    #[test]
+    fn only_convert_fills_gaps_in_the_encode() {
+        for &container in ContainerFormat::ALL {
+            for &codec in AudioCodec::ALL {
+                let s = EncodingSettings { audio_codec: codec, ..settings(AudioMode::Convert, container) };
+                assert_eq!(encode_audio_filter(&s), (vec!["-af".to_string(), ENCODE_GAP_FILL.to_string()], None));
+            }
+            for mode in [AudioMode::Passthrough, AudioMode::None] {
+                assert_eq!(encode_audio_filter(&settings(mode, container)), (Vec::new(), None), "{mode:?}");
+            }
+        }
+    }
+
+    /// Custom FFmpeg Arguments that filter or copy the audio leave the gap
+    /// fill out (theirs would replace it, or ffmpeg would refuse the copy),
+    /// and say so; any other argument keeps it.
+    #[test]
+    fn custom_audio_filters_and_copies_skip_the_gap_fill() {
+        for custom in [
+            "-af volume=2", "-filter:a volume=2", "-filter:a:0 volume=2", "-filter volume=2",
+            "-c:a copy", "-c:a:1 copy", "-acodec copy", "-codec:a copy", "-c copy", "-codec copy",
+            "-ar 44100 -af loudnorm",
+        ] {
+            let s = EncodingSettings { custom_ffmpeg_args: custom.into(), ..settings(AudioMode::Convert, ContainerFormat::Avi) };
+            let (args, note) = encode_audio_filter(&s);
+            assert!(args.is_empty(), "{custom}");
+            assert!(note.is_some(), "{custom}");
+        }
+        for custom in ["", "-ar 44100", "-c:v copy", "-c:a aac", "-vf scale=640:-2", "-filter:v hqdn3d", "-an", "-cafoo copy"] {
+            let s = EncodingSettings { custom_ffmpeg_args: custom.into(), ..settings(AudioMode::Convert, ContainerFormat::Avi) };
+            assert_eq!(encode_audio_filter(&s).0, ["-af", ENCODE_GAP_FILL], "{custom}");
+        }
     }
 
     #[test]
