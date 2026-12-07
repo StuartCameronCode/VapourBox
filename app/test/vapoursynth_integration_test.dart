@@ -560,12 +560,18 @@ for preset in ('Fast', 'Very Slow', 'Draft'):
         raise Exception(f"QTGMC Preset={preset} shifted luma by {avg - base:+.3f} "
                         f"(expected ~0)")
 print("QTGMC preset luma OK")
+# One frame to output, so vspipe prints its final line (task #166).
+src[0].set_output()
 ''';
 
-      final result =
-          await _runVspipeScript(vspipePath, script, depsDir: depsDir);
-      expect(result.exitCode, 0, reason: 'stderr: ${result.stderr}');
-      expect(result.stdout.toString(), contains('QTGMC preset luma OK'));
+      // Bounded below the test's timeout, in output mode (task #166).
+      final run = await _runVspipeBounded(vspipePath, script,
+          depsDir: depsDir,
+          label: 'QTGMC preset luma',
+          limit: const Duration(minutes: 4));
+      expect(run.ranToEnd, isTrue,
+          reason: 'stdout: ${run.result.stdout}\nstderr: ${run.result.stderr}');
+      expect(run.result.stdout.toString(), contains('QTGMC preset luma OK'));
     }, timeout: const Timeout(Duration(minutes: 5)));
   });
 
@@ -753,14 +759,26 @@ flat.set_output()'''
               m.group(1)!: m.group(2)!,
           };
 
-      final first = await _runVspipeScript(vspipePath, script, depsDir: depsDir);
-      expect(first.exitCode, 0,
-          reason: 'stdout: ${first.stdout}\nstderr: ${first.stderr}');
+      // Task #166: each process outputs the flat clip (`-p`), so vspipe
+      // prints its final line and one held in its exit by Defender is
+      // stopped after the grace (task #122), and each is bounded well inside
+      // the test's 5 minutes, so a hang is described and named. With `-i`
+      // and the helper's 10-minute limit, a Windows push gate on 2026-12-06
+      // ran into package:test's timeout with nothing named and an orphan
+      // vspipe.
+      Future<ProcessResult> run(int n) async {
+        final r = await _runVspipeBounded(vspipePath, script,
+            depsDir: depsDir,
+            label: 'fft3dfilter determinism (process $n)',
+            limit: const Duration(minutes: 2));
+        expect(r.ranToEnd, isTrue,
+            reason: 'stdout: ${r.result.stdout}\nstderr: ${r.result.stderr}');
+        return r.result;
+      }
+
+      final first = await run(1);
       expect(first.stdout.toString(), contains('fft3dfilter deterministic OK'));
-      final second =
-          await _runVspipeScript(vspipePath, script, depsDir: depsDir);
-      expect(second.exitCode, 0,
-          reason: 'stdout: ${second.stdout}\nstderr: ${second.stderr}');
+      final second = await run(2);
       expect(hashes(first), hasLength(estimateDefault ? 14 : 10));
       expect(hashes(second), equals(hashes(first)),
           reason: 'a second process filtered differently. Every call here '
@@ -1521,6 +1539,25 @@ Future<ProcessResult> _runVspipeScript(
             depsDir: depsDir, stdinFile: stdinFile, outputFrames: outputFrames))
         .result;
 
+/// [script] through vspipe in output mode (`-p script .`), bounded by
+/// [limit] and timed (task #166). The script must set an output, so vspipe
+/// prints its final line and the exit rule can apply; [limit] must be below
+/// the test's own timeout, or package:test's fires first with no stacks and
+/// the vspipe is left running. Judge the result by [VspipeRun.ranToEnd].
+Future<VspipeRun> _runVspipeBounded(String vspipePath, String script,
+    {required String depsDir,
+    required String label,
+    required Duration limit}) async {
+  final run = await _runVspipeTimed(vspipePath, script,
+      depsDir: depsDir, outputFrames: true, label: label, timeout: limit);
+  // ignore: avoid_print
+  print('$label: ${(run.elapsed.inMilliseconds / 1000).toStringAsFixed(1)} s, '
+      'exit ${run.result.exitCode}'
+      '${run.exitStuck ? ' (stopped after its final line, task #122)' : ''}'
+      '${run.outputSummary == null ? '' : '; ${run.outputSummary}'}');
+  return run;
+}
+
 /// [script] through vspipe with [runVspipe] (task #124): a vspipe that
 /// prints its final line but does not exit is stopped after the worker's
 /// grace (task #122), and one that runs past [timeout] is described and
@@ -1590,14 +1627,9 @@ const _stressGraphLimit = Duration(seconds: 90);
 Future<void> _runStressGraph(String vspipePath, String depsDir, String name,
     int index, String script, String task,
     {Duration limit = _stressGraphLimit}) async {
-  final label = 'stress $name #$index';
-  final run = await _runVspipeTimed(vspipePath, script,
-      depsDir: depsDir, outputFrames: true, label: label, timeout: limit);
+  final run = await _runVspipeBounded(vspipePath, script,
+      depsDir: depsDir, label: 'stress $name #$index', limit: limit);
   final r = run.result;
-  // ignore: avoid_print
-  print('$label: ${(run.elapsed.inMilliseconds / 1000).toStringAsFixed(1)} s, '
-      'exit ${r.exitCode}${run.exitStuck ? ' (stopped after its final line, task #122)' : ''}'
-      '${run.outputSummary == null ? '' : '; ${run.outputSummary}'}');
   // A run stuck in its exit is judged by its final line (task #165): an
   // `Output N frames` line with no error before it means the graph ran to
   // the end, so the race did not happen, even when the stuck process

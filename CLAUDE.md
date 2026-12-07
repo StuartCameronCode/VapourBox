@@ -4672,6 +4672,11 @@ sigma slider moved the picture a seventh as far. macOS/Linux built
     no final line past its limit is a `BoundedTimeout` with stacks. The
     DCTFilter stress test, 13 unbounded vspipes, timed out on Windows
     nightlies this way (docs/reports/task-124-dctfilter-stress-timeout).
+    **Give such a run a limit below the test's own timeout, and prefer
+    `-p script .` (with an output set) to `-i`** (task #166): `-i` prints
+    no final line, so the rule can't apply, and a limit above the test's
+    lets package:test's timeout fire first, with no stacks and the vspipe
+    left running (`_runVspipeBounded` in `vapoursynth_integration_test.dart`).
 11. **A vspipe failure is reported as vspipe's, not the encoder's (task #28).**
     When vspipe dies before writing the Y4M header, the encoder ffmpeg says only
     `Header too large`; `vspipe_failure::blame` then reports vspipe instead (it
