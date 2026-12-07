@@ -115,7 +115,7 @@ jobs:
             --bundle-deps bundled-deps
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: VapourBox-${{ inputs.version }}-linux-x64
           if-no-files-found: error
@@ -214,7 +214,7 @@ jobs:
             --bundle-deps bundled-deps
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: VapourBox-${{ inputs.version }}-linux-arm64
           if-no-files-found: error

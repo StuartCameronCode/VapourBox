@@ -278,7 +278,7 @@ jobs:
 
       - name: Upload the raw crash reports (on failure)
         if: failure() && runner.os == 'macOS'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: crash-reports-${{ matrix.platform }}
           path: crash-reports/*.ips

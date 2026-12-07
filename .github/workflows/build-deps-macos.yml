@@ -44,7 +44,7 @@ jobs:
       - name: Package dependencies
         run: ./Scripts/package-deps-macos.sh --version "${{ inputs.version }}" --arch arm64
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: VapourBox-deps-${{ inputs.version }}-macos-arm64
           path: |
@@ -95,7 +95,7 @@ jobs:
 
       # The v2 build is an intermediate ("-v2-build"): nothing downstream may
       # mistake it for a publishable bundle.
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ env.ASSET }}${{ matrix.tier == 'v2' && '-build' || '' }}
           retention-days: ${{ matrix.tier == 'v2' && 3 || 90 }}
@@ -113,11 +113,11 @@ jobs:
       STEM: VapourBox-deps-${{ inputs.version }}-macos-x64
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: ${{ env.STEM }}
           path: dist
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: ${{ env.STEM }}-v2-build
           path: v2-build
@@ -135,7 +135,7 @@ jobs:
           python3 Scripts/check-load-time-simd.py composed-tree/vapoursynth/plugins/*.dylib
           python3 Scripts/check-macho-refs.py composed-tree
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ env.STEM }}-v2-delta
           path: |

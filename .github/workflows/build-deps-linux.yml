@@ -70,7 +70,7 @@ jobs:
 
       # The v2 build is an intermediate ("-v2-build"): nothing downstream may
       # mistake it for a publishable bundle.
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ env.ASSET }}${{ matrix.tier == 'v2' && '-build' || '' }}
           retention-days: ${{ matrix.tier == 'v2' && 3 || 90 }}
@@ -87,11 +87,11 @@ jobs:
       STEM: VapourBox-deps-${{ inputs.version }}-linux-x64
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: ${{ env.STEM }}
           path: base
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: ${{ env.STEM }}-v2-build
           path: v2-build
@@ -101,7 +101,7 @@ jobs:
             --version "${{ inputs.version }}" \
             --base "base/$STEM.zip" --v2 "v2-build/$STEM-v2.zip" \
             --out dist --composed composed
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ env.STEM }}-v2-delta
           path: |
@@ -109,7 +109,7 @@ jobs:
             dist/${{ env.STEM }}-v2-delta.zip.sha256.json
       # What the gate probes. Named as the gate expects a v2 bundle to be; never
       # uploaded to a release.
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ env.STEM }}-v2
           retention-days: 3
@@ -138,11 +138,11 @@ jobs:
     env:
       STEM: VapourBox-deps-${{ inputs.version }}-linux-x64
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: ${{ env.STEM }}
           path: dist
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: ${{ env.STEM }}-v2-delta
           path: dist
@@ -187,7 +187,7 @@ jobs:
       - name: Package dependencies
         run: ./Scripts/package-deps-linux.sh --version "${{ inputs.version }}" --arch arm64
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: VapourBox-deps-${{ inputs.version }}-linux-arm64
           path: |
