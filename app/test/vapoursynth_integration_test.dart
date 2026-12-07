@@ -1627,14 +1627,9 @@ const _stressGraphLimit = Duration(seconds: 90);
 Future<void> _runStressGraph(String vspipePath, String depsDir, String name,
     int index, String script, String task,
     {Duration limit = _stressGraphLimit}) async {
-  final label = 'stress $name #$index';
-  final run = await _runVspipeTimed(vspipePath, script,
-      depsDir: depsDir, outputFrames: true, label: label, timeout: limit);
+  final run = await _runVspipeBounded(vspipePath, script,
+      depsDir: depsDir, label: 'stress $name #$index', limit: limit);
   final r = run.result;
-  // ignore: avoid_print
-  print('$label: ${(run.elapsed.inMilliseconds / 1000).toStringAsFixed(1)} s, '
-      'exit ${r.exitCode}${run.exitStuck ? ' (stopped after its final line, task #122)' : ''}'
-      '${run.outputSummary == null ? '' : '; ${run.outputSummary}'}');
   // A run stuck in its exit is judged by its final line (task #165): an
   // `Output N frames` line with no error before it means the graph ran to
   // the end, so the race did not happen, even when the stuck process
