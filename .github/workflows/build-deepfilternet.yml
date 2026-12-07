@@ -84,7 +84,7 @@ jobs:
 
       # One Python everywhere: on the Windows runner `python3` can be the
       # Microsoft Store stub, so the steps below call `python`.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -150,13 +150,13 @@ jobs:
           echo "$sum  $f" > "out/$f.sha256"
           echo "$f size=$size sha256=$sum" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: deep-filter-${{ matrix.target }}
           path: out/
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: notices-${{ matrix.target }}
           path: notices-${{ matrix.target }}.txt
@@ -180,7 +180,7 @@ jobs:
             done
           } > LICENSE-DeepFilterNet.txt
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         if: matrix.target == 'x86_64-unknown-linux-musl'
         with:
           name: licence-upstream
@@ -194,7 +194,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           path: artifacts
 
@@ -208,7 +208,7 @@ jobs:
           cat addon-files/SHA256SUMS
           ls -l addon-files artifacts/deep-filter-*
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: deepfilternet-addon-files
           path: addon-files/

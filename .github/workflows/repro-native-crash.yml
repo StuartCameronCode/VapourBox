@@ -356,7 +356,7 @@ jobs:
           ls -la /tmp/cores || true
           sudo cp /tmp/cores/core.* repro/bundle/ 2>/dev/null || true
           sudo chmod -R a+r repro/bundle || true
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: repro-native-crash

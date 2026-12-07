@@ -57,7 +57,7 @@ jobs:
           python Scripts/models/make_audio_uvr_denoise.py pth onnx --hosted
           cp freeze.txt onnx/
           sha256sum onnx/*.onnx
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: uvr-onnx
           path: onnx/
@@ -79,7 +79,7 @@ jobs:
       DEPS: ${{ github.workspace }}/deps/${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@v7
         with:
           name: uvr-onnx
           path: onnx
@@ -114,7 +114,7 @@ jobs:
             --label "${{ matrix.platform }}" --minutes "${{ inputs.minutes || '1,10' }}" \
             --repeats "${{ inputs.repeats || '3' }}" --providers "${{ matrix.providers }}" \
             --out "speed-${{ matrix.platform }}.json"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: speed-${{ matrix.platform }}

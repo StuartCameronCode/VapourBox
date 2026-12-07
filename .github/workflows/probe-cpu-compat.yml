@@ -89,7 +89,7 @@ jobs:
       # Gate mode: the bundle was built earlier in this same run.
       - name: Take the bundle from this run
         if: inputs.artifact_prefix != ''
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v7
         with:
           name: ${{ inputs.artifact_prefix }}${{ env.ASSET_ID }}
           path: .deps-artifact
@@ -184,7 +184,7 @@ jobs:
 
       - name: Upload reports
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: cpu-compat-${{ env.ASSET_ID }}-${{ matrix.chip }}
           path: |
