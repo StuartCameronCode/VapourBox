@@ -3,8 +3,20 @@
 #
 # Columns run left to right. "To Do" is reserved and always first. A column with a `prompt`
 # runs an agent when a task enters it; a column without one is a holding column (the agent
-# session is closed there). When an agent finishes a stage you can approve it (moving the task
-# to `next`, or any column you pick) or keep discussing in the same session.
+# session is closed there). When an agent finishes a stage you can advance it (moving the task
+# to `next`, or any column you pick) or keep discussing in the same session. With
+# `wait_for_message: true`, a task moved into the column (rather than started there) waits for
+# your message, which starts the stage. With `auto_advance: true` the task moves on by itself
+# when the agent says the stage's work is done (it calls finish_stage) and left no questions for
+# you; otherwise it waits for you. A task's Auto progress box does the same in every column.
+# `max_agents: 1` lets only one agent work in a column at once (others wait in a queue), e.g. so
+# a merge column merges one task at a time; the Agents running at once setting still applies.
+# `pr_status: true` shows each card's pull request status (Draft, In review, Merged or Closed),
+# checked on GitHub with the gh CLI every few minutes and whenever you open the task.
+# Each stage's prompt quotes the next stage's prompt, and the task's agent may revise a later
+# stage's prompt or change where the task goes next, for that task only (you see it on the task's
+# Overview and can undo it there). `revisable: false` keeps agents from changing a column (its
+# prompt, its next column, or a route past it), e.g. a merge column or one on a smaller model.
 #
 # Prompt variables: {{task.title}} {{task.description}} {{task.key}} {{task.id}} {{branch}}
 #   {{artefacts_dir}} {{context_dir}} {{attachments_dir}} {{task_root}} {{worktrees}}
@@ -12,36 +24,48 @@
 version: 1
 
 agent:
-  provider: claude-code # default agent for every column: claude-code | ollama
-  # model: opus                # default model (claude --model value, or an Ollama model name)
+  provider: claude-code        # default agent for every column: claude-code | codex | ollama | an OpenAI API provider's ID
+  # model: opus                # default model (claude --model value, or a Codex or Ollama model name)
   # options:                   # defaults for every column; a column's own agent.options win
   #   permission_mode: auto    # auto (default) | acceptEdits | manual | plan | dontAsk | bypassPermissions
   #   effort: medium           # low | medium (default) | high | xhigh | max
-  #
-  # Ollama options (provider: ollama): permission_mode (acceptEdits default), think, temperature, and
-  #   num_ctx: 131072            # context window in tokens; default: the model's maximum (or max)
-  #
-  # Any column can override these: agent: { provider: ollama, model: bonsai-2 } runs that column on a
-  # local Ollama model; agent: { model: haiku } or agent: { options: { effort: high } } adjusts one,
-  # and agent: { options: { num_ctx: 65536 } } sets one Ollama column's context window.
-  # A task can override the provider, model and options for itself (task Details tab).
+#
+# Codex options (provider: codex): sandbox (workspace-write default), approval_policy
+#   (on-request default), effort, network_access, auto_approve_git (true: git commands are
+#   approved for Codex), extra_config (any Codex setting) and env.
+# Ollama options (provider: ollama): permission_mode (acceptEdits default), think, temperature, and
+#   num_ctx: 131072            # context window in tokens; default: the model's maximum (or max)
+#
+# Any column can override these: agent: { provider: ollama, model: bonsai-2 } runs that column on a
+# local Ollama model; agent: { model: haiku } or agent: { options: { effort: high } } adjusts one,
+# and agent: { options: { num_ctx: 65536 } } sets one Ollama column's context window.
+# A task can override the provider, model and options for itself (task Details tab).
+#
+# OpenAI API providers (any server with an OpenAI-compatible API: OpenRouter, LM Studio, vLLM…)
+#   are added in Settings, each with its own ID, URL and key. Options: permission_mode (acceptEdits
+#   default), reasoning_effort, temperature, context_window, max_steps and extra_body. Project
+#   settings declares the ones a board uses under `providers:` (never the key), so other computers
+#   are asked to set them up:
+# providers:
+#   openrouter: { api: openai, name: OpenRouter, base_url: "https://openrouter.ai/api/v1", auth: bearer }
 
 worktrees:
-  branch_prefix: stuart/ # each task gets branch agentbob/<n>-<slug> in every repository
-  start_from: main # new tasks branch from: main (each repository's main branch) | current (its checked-out branch)
+  branch_prefix: stuart/       # each task gets branch stuart/<n>-<slug> in every repository
+  start_from: main             # new tasks branch from: main (each repository's main branch as origin has it, fetched at start) | current (its checked-out branch)
+  # (one task can also start from, or work on, another branch: Branch, when adding it)
   # base: main                 # this repository's main branch (default: detected, main or master)
 
-  # Other repositories this project spans (this repository is the primary one).
-  # Paths are relative to this repository; they can be overridden per machine in the UI.
-  # repositories:
-  #   - name: api
-  #     github: myorg/api
-  #     path: ../api
-  #     base: main
+# Other repositories this project spans (this repository is the primary one), by git remote.
+# Where each is checked out is chosen on each computer, in Project settings > Repositories;
+# agents only get the repositories that are checked out there.
+# repositories:
+#   - name: api                  # folder name in each task, and {{repos.api.path}}
+#     remote: git@github.com:myorg/api.git   # any git URL (or github: myorg/api)
+#     base: main
 
 columns:
   - name: To Do
-    next: Plan # Start goes to Plan; drag a card (or pick "Start in") to choose Adhoc
+    next: Plan                  # Start goes to Plan; pick "Start in" Adhoc to chat instead
 
   # Plan without Claude's plan mode: in plan mode Claude cannot write plan.md, and ends every
   # stage with its own "approve this plan?" dialog (answered in the task panel).
@@ -50,6 +74,8 @@ columns:
       Investigate the task below across all repositories and produce an implementation plan.
       Do not change any code: the only file you may create is {{artefacts_dir}}/plan.md, where
       you save the plan as markdown. Summarise the plan in your reply.
+      If the task's title is vague or doesn't match what the plan sets out to do, give it a
+      short, specific one with rename_task.
     next: Implement
 
   - name: Implement
@@ -58,117 +84,101 @@ columns:
       commit your changes on branch {{branch}} in each repository you modify. Run the relevant
       tests before you finish and report the results.
     next: Review
-    auto_advance: true
+    auto_advance: true          # moves on to Review when the agent says the work is done
 
   - name: Review
-    session: new # start a fresh session: it receives the previous output and artefacts
+    session: new                # start a fresh session: it receives the previous output and artefacts
     prompt: |
       Review the changes on branch {{branch}} in each repository for correctness, tests and
       style. Fix anything clearly wrong, then write a short review to {{artefacts_dir}}/review.md.
-    next: Make a PR
+    next: Make a draft PR
 
-  # Pushes the task's branch and opens a pull request on GitHub (needs the `gh` CLI signed in),
-  # then waits: discuss the PR here for as long as you like. Nothing is merged until you move the
-  # task to Merge PR (drag it, or Advance). No auto_advance for that reason.
-  - name: Make a PR
+  # Pushes the task's branch and opens a draft pull request on GitHub (needs the `gh` CLI signed
+  # in). Its icon then shows under Open in on the task's Overview. When the task builds on an open
+  # pull request (it works on that pull request's branch, or started a new branch from it), the
+  # column pushes to that pull request's branch and updates its description instead of opening
+  # another. The task then waits for you: its card shows the pull request's status; check the
+  # pull requests and advance it to PR Review. Projects that work only locally can use
+  # examples/agentbob-local.yaml instead, whose Merge to Main column merges {{branch}} into main
+  # with `git merge --no-ff`, one task at a time.
+  - name: Make a draft PR
     prompt: |
-      Open a pull request for this task in each repository listed for this task.
+      Open a draft pull request for this task in each repository listed for this task, or, when the
+      task builds on an open pull request, update that one instead of opening another.
       1. In each task worktree, check `git status`. Commit the outstanding changes that belong to
          the task on {{branch}} with a descriptive message. Leave out temporary or unrelated files
          and list them in your reply.
-      2. Find the repository's default branch with `gh repo view --json defaultBranchRef`. Skip the
-         repository when {{branch}} has no commits that the remote default branch does not have.
-      3. Push {{branch}} with `git push -u origin {{branch}}`. Never force-push. If there is no
-         GitHub remote or the push fails, report why and move on to the next repository.
-      4. If `gh pr view {{branch}}` finds an open pull request, update its description with
-         `gh pr edit` instead of opening another. Otherwise run
-         `gh pr create --head {{branch}} --base <default branch>` (not a draft) with a short title
-         and a description of the change and how it was tested. Draw on {{artefacts_dir}}/plan.md
-         and {{artefacts_dir}}/review.md, but leave out local file paths.
-      5. When more than one repository has a pull request, link each one to the others in its
+      2. Find the pull request the task builds on: the open one (`gh pr list --head <branch>
+         --state open --json number,url,headRefName,isCrossRepository`) whose head is {{branch}}
+         itself, the remote branch {{branch}} tracks, or the branch your brief says {{branch}}
+         starts from (without its `origin/` prefix). Ignore pull requests from forks
+         (isCrossRepository true). If its head branch is checked out in another worktree
+         (`git worktree list`), don't push to it: report that in your reply and move on.
+      3. Skip the repository when {{branch}} has no commits that the remote base does not have: the
+         pull request's head branch when there is one, else the repository's default branch
+         (`gh repo view --json defaultBranchRef`).
+      4. Push, never force-pushing. For an existing pull request with head branch <head>, run
+         `git fetch origin <head>`; if origin/<head> has commits {{branch}} lacks, merge it into
+         {{branch}}, resolve any conflicts, run the relevant tests and commit. Then run
+         `git push -u origin {{branch}}:<head>`. Otherwise run `git push -u origin {{branch}}`. If
+         there is no GitHub remote, report that and move on to the next repository. If a push
+         fails, stop: don't go on to other repositories, and report the error in your reply.
+      5. For an existing pull request, read its description (`gh pr view <number> --json body`),
+         rewrite it so it describes the whole pull request, this task's changes included, save it
+         to {{artefacts_dir}}/pr.md and run `gh pr edit <number> --body-file {{artefacts_dir}}/pr.md`.
+         Keep what is still true, such as linked tickets and checklists, and don't change its title,
+         base or draft state. Otherwise write a description of the change and how it was tested to
+         {{artefacts_dir}}/pr.md and run, with a short title,
+         `gh pr create --draft --head {{branch}} --base <default branch> --body-file {{artefacts_dir}}/pr.md`.
+         Draw on {{artefacts_dir}}/plan.md and {{artefacts_dir}}/review.md, but leave out local
+         file paths. With more than one repository, name each one's file pr-<repository>.md
+         instead of pr.md.
+      6. When more than one repository has a pull request, link each one to the others in its
          description.
-      Do not merge the pull requests, delete the branch or remove the worktrees: the user will
-      review the pull request, may ask you for changes here (commit and push them to {{branch}}),
-      and starts the merge by moving the task to Merge PR. Reply with the URL of each pull
-      request, or why you could not open one.
-    next: Merge PR
+      Do not merge the pull requests, mark them ready for review, delete the branch or remove the
+      worktrees. Reply with the URL of each pull request, saying whether you opened or updated it,
+      or why you could not.
+    next: PR Review
+    pr_status: true             # cards show their pull request's status, checked on GitHub
 
-  # Rebases the pull request onto origin/main only when main has moved in a way likely to interfere
-  # with the branch (otherwise the pull request's CI run decides), waits for CI, merges it on GitHub
-  # and updates the local main. Runs only when you move a task here. When the merge succeeds the task moves to
-  # Done by itself; when it cannot merge, the agent asks you instead of finishing its turn (a
-  # finished turn would auto-advance), so the task stays here showing Needs your input.
-  - name: Merge PR
+  # PR Review: the draft pull requests are open and reviewers are commenting. The task waits here
+  # for your message: tell the agent which feedback to act on, keep chatting as more comes in, and
+  # advance the task to Done when the pull requests are merged or need no more work.
+  - name: PR Review
     prompt: |
-      The user has approved the pull request for this task: merge it, in each repository listed
-      for this task that has one.
-      Your turn must not end until every pull request is merged: when this turn completes the
-      task moves to Done by itself. So run every command in the foreground (no background
-      commands, loops or scheduled wake-ups). If anything below stops you, do not reply and stop.
-      Instead, ask the user how to continue with a question (AskUserQuestion) that explains the
-      problem, and carry on with their answer.
-      1. Run `gh pr view {{branch}} --json number,url,state,isDraft,baseRefName,headRefOid`. If
-         its state is MERGED, note it and move on. If there is no pull request, or it is CLOSED,
-         ask the user.
-      2. In the task worktree, check `git status`. Commit the outstanding changes that belong to
-         the task on {{branch}}, for example changes made while discussing the pull request.
-         Leave out temporary or unrelated files.
-      3. Run `git fetch origin`. If origin/<base> is an ancestor of {{branch}}, go to step 4.
-         Otherwise rebase only when the commits <base> gained since {{branch}} branched off are
-         likely to interfere with the branch's changes. Let <mb> be
-         `git merge-base origin/<base> {{branch}}`, and compare
-         `git log --oneline <mb>..origin/<base>` and `git diff --stat <mb> origin/<base>` with
-         `git diff --stat <mb> {{branch}}`. Rebase when any of these holds:
-         - `git merge-tree --write-tree origin/<base> {{branch}}` reports a conflict, or
-           `gh pr view <number> --json mergeable` reports CONFLICTING;
-         - both sides changed the same file (read both diffs of it: unrelated hunks far apart
-           in a large file do not count);
-         - <base> changed something the branch relies on: a function, type, API, schema,
-           config or build file, dependency or version pin, or test fixture that the branch's
-           code or tests use or also change.
-         Otherwise do not rebase: CI on the pull request (started by Make a PR) tests the branch
-         merged with <base> and decides in step 6. Say in your reply whether you rebased and why.
-         When you do rebase, run `git rebase origin/<base>`, resolve any conflicts so that both
-         sides' intent is kept, run the tests for what you touched (see CLAUDE.md), and
-         continue. If you cannot resolve a conflict with confidence, run `git rebase --abort`
-         and ask the user.
-      4. If {{branch}} differs from origin/{{branch}}, push it. After a rebase, use
-         `git push --force-with-lease origin {{branch}}`; otherwise a plain `git push`. Never
-         force-push any other branch, and never push to <base>.
-      5. If the pull request is a draft, run `gh pr ready <number>`.
-      6. Wait for CI with `gh pr checks <number> --watch --fail-fast --interval 30`, in the
-         foreground with the longest command timeout you have. If the command times out, run it
-         again until the checks finish. Checks can take 25 minutes after a push, and can take a
-         minute to appear: if it reports no checks just after a push, wait a minute and run it
-         again. When the pull request still has no checks, carry on. If a check fails, do not
-         merge: show the failing job's log (`gh run view <run-id> --log-failed`) and ask the
-         user whether to fix it, re-run it or stop.
-      7. Merge with `gh pr merge <number> --merge --match-head-commit <sha>`,
-         where <sha> is `git rev-parse {{branch}}` (the commit CI just checked).
-         Do not pass --delete-branch, and do not squash or rebase-merge. Confirm that
-         `gh pr view <number> --json state,mergeCommit` reports MERGED.
-      8. Update the local <base>: `git fetch origin`, then find the checkout of <base> with
-         `git worktree list` (usually the repository's own folder). If its tracked files are
-         clean, run `git merge --ff-only origin/<base>` there. If <base> is not checked out, run
-         `git fetch origin <base>:<base>`. If that would not be a fast-forward, or the checkout
-         has uncommitted changes, leave it alone and say so: this step never needs a question.
-      Do not delete the branch or remove the worktrees. Reply with each pull request's URL and
-      merge commit, and whether the local <base> was updated.
+      The pull requests for this task are open for review. Respond to my message below about the
+      review feedback, and keep helping as I send more.
+      - To find the feedback, read each pull request's reviews and comments, including inline
+        ones (`gh pr view <number> --comments` and
+        `gh api repos/{owner}/{repo}/pulls/<number>/comments`).
+      - Make the changes I ask for on {{branch}} in the task worktrees, run the relevant tests and
+        commit. Push to the pull request's head branch <head> (usually {{branch}} itself) with
+        `git push origin {{branch}}:<head>`. Never force-push or push to the base branch.
+      - When a change alters what a pull request does, revise its description to match: update
+        {{artefacts_dir}}/pr.md and run `gh pr edit <number> --body-file {{artefacts_dir}}/pr.md`
+        (pr-<repository>.md when the task has more than one repository).
+      - Don't reply to or resolve review comments on GitHub, mark a pull request ready for
+        review, or merge it unless I ask you to.
+      Reply with what you changed for each piece of feedback and anything you left for me.
     next: Done
-    auto_advance: true
-    max_agents: 1
+    wait_for_message: true      # a task moved here waits for your message about the feedback
+    pr_status: true             # cards show their pull request's status, checked on GitHub
 
   - name: Done
 
-  # Adhoc: a one-off conversation with the default agent (or the task's own agent override), outside the
-  # Plan → Implement flow. The task's title and description are the first message; keep chatting from the
-  # task panel and approve when you are done (the task moves straight to Done).
+  # Adhoc: a one-off conversation with the default agent (or the task's own agent override), outside
+  # the Plan → Implement flow, so it sits after Done. Start a task here and its title and description
+  # are the first message. Move a task here (drag it, or advance into it) and it waits for the message
+  # you send from the task panel. Keep chatting from the task panel and advance when you are done (the
+  # task moves back to Done).
   - name: Adhoc
     prompt: |
       This is an ad hoc conversation, not a staged piece of work: there is no plan to follow and no later
-      stage. Treat the task title and description below as the user's message and respond to it. The user
-      may follow up with more messages and will finish the task when they are done.
+      stage. Respond to the user's message below. If there is none, treat the task title and description
+      as the user's message. The user may follow up with more messages and will finish the task when
+      they are done.
     next: Done
+    wait_for_message: true      # a task moved here waits for your message; one started here runs at once
 
   # Trash: deleted tasks wait here without their worktrees, keeping their artefacts and
   # transcripts, until you empty it (the furnace in its header). Hidden until you press Trash in
