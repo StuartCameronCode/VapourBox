@@ -43,18 +43,49 @@ class MainFlutterWindow: NSWindow {
   }
 }
 
+/// Hides the player window instead of closing it (task #169). Closing would
+/// destroy its engine while libmpv's threads still call into it: a freed
+/// callback, and the whole app crashed (SIGBUS in mpv's `send_event`). The
+/// Dart side is told (`closeRequested`), stops the player and tells the main
+/// window, which shows the same window for the next preview.
+final class PreviewWindowCloser: NSObject, NSWindowDelegate {
+  let channel: FlutterMethodChannel
+
+  init(channel: FlutterMethodChannel) {
+    self.channel = channel
+  }
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    sender.orderOut(nil)
+    channel.invokeMethod("closeRequested", arguments: nil)
+    return false
+  }
+}
+
 /// The player window's own controls (task #169): desktop_multi_window shows
 /// and hides a window, nothing more. Method names match
 /// `PreviewWindowControls` (Dart) and the Windows and Linux runners.
 enum PreviewWindowChannel {
+  /// Kept for the process's life, like the window (NSWindow.delegate is weak).
+  private static var closers: [PreviewWindowCloser] = []
+
   static func register(_ controller: FlutterViewController) {
     let channel = FlutterMethodChannel(
       name: "vapourbox/preview_window",
       binaryMessenger: controller.engine.binaryMessenger)
+    let closer = PreviewWindowCloser(channel: channel)
+    closers.append(closer)
     channel.setMethodCallHandler { [weak controller] call, result in
       guard let window = controller?.view.window else {
         result(FlutterError(code: "no_window", message: nil, details: nil))
         return
+      }
+      // The window exists once the view is in it; Dart's first call (setSize,
+      // after the first frame) installs the close interceptor.
+      // Nothing else sets this window's delegate (desktop_multi_window
+      // observes notifications instead).
+      if window.delegate !== closer {
+        window.delegate = closer
       }
       let args = call.arguments as? [String: Any] ?? [:]
       switch call.method {
@@ -76,7 +107,8 @@ enum PreviewWindowChannel {
         }
         result(nil)
       case "close":
-        window.performClose(nil)
+        // Hidden, never closed: see PreviewWindowCloser.
+        window.orderOut(nil)
         result(nil)
       default:
         result(FlutterMethodNotImplemented)

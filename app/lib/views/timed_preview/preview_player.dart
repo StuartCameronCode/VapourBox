@@ -13,6 +13,10 @@ abstract interface class PreviewPlayer {
   Future<void> seek(double seconds);
   Future<void> setMuted(bool muted);
 
+  /// Stops and closes the file, so it can be deleted (Windows refuses while
+  /// it is open). The player stays usable: [open] starts again.
+  Future<void> stop();
+
   /// Where playback is, in seconds.
   double get position;
 
@@ -85,6 +89,9 @@ class MediaKitPreviewPlayer implements PreviewPlayer {
 
   @override
   Future<void> setMuted(bool muted) => _player.setVolume(muted ? 0 : 100);
+
+  @override
+  Future<void> stop() => _player.stop();
 
   @override
   double get position => _player.state.position.inMicroseconds / 1e6;

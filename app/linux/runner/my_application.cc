@@ -63,12 +63,25 @@ static void preview_window_method_cb(FlMethodChannel* channel,
     }
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else if (g_strcmp0(method, "close") == 0) {
-    gtk_window_close(GTK_WINDOW(toplevel));
+    // Hidden, never destroyed: see preview_window_delete_cb.
+    gtk_widget_hide(toplevel);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
   fl_method_call_respond(method_call, response, nullptr);
+}
+
+// Hides the player window instead of closing it (task #169). Closing would
+// destroy its engine while libmpv's threads still call into it: a freed
+// callback, and the whole app crashed. Dart is told (closeRequested), stops
+// the player and tells the main window, which shows the same window again.
+static gboolean preview_window_delete_cb(GtkWidget* window, GdkEvent* event,
+                                         gpointer user_data) {
+  gtk_widget_hide(window);
+  fl_method_channel_invoke_method(FL_METHOD_CHANNEL(user_data), "closeRequested",
+                                  nullptr, nullptr, nullptr, nullptr);
+  return TRUE;
 }
 
 // The timed preview's player window runs its own engine. It gets only the
@@ -96,6 +109,12 @@ static void preview_window_created_cb(FlPluginRegistry* registry) {
                                             view, nullptr);
   g_object_set_data_full(G_OBJECT(view), "vapourbox-preview-window-channel",
                          channel, g_object_unref);
+  // desktop_multi_window has put the view in its window by now.
+  GtkWidget* toplevel = gtk_widget_get_toplevel(view);
+  if (GTK_IS_WINDOW(toplevel)) {
+    g_signal_connect(toplevel, "delete-event",
+                     G_CALLBACK(preview_window_delete_cb), channel);
+  }
 }
 
 // Called when first Flutter frame received.

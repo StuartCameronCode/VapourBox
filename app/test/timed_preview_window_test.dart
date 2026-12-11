@@ -62,6 +62,13 @@ class FakePlayer implements PreviewPlayer {
   }
 
   @override
+  Future<void> stop() async {
+    calls.add('stop');
+    opened = null;
+    isPlayingNow = false;
+  }
+
+  @override
   double get position => pos;
   @override
   bool get isPlaying => isPlayingNow;
@@ -114,6 +121,33 @@ void main() {
       expect(player.opened, '/tmp/a.mkv');
       expect(player.calls, containsAllInOrder(['open', 'play']));
       expect(model.started, isTrue);
+    });
+
+    test('closing the window stops the player and lets go of the file; the '
+        'same player plays the next clip', () async {
+      await model.load(clip);
+      await model.updateStatus(status(5, complete: true));
+      expect(player.opened, '/tmp/a.mkv');
+      await model.unload();
+      expect(player.calls.last, 'stop');
+      expect(player.opened, isNull, reason: 'the main window deletes the file next');
+      expect(model.clip, isNull);
+      expect(model.started, isFalse);
+      // A status for the closed clip is ignored.
+      await model.updateStatus(status(5, complete: true));
+      expect(player.calls.last, 'stop');
+      await model.load(const TimedPreviewLoad(
+          clipId: 'b', path: '/tmp/b.mkv', title: 'b', totalSeconds: 5, viewMode: 'split'));
+      await model.updateStatus(const TimedPreviewStatus(
+          clipId: 'b', encodedSeconds: 5, complete: true));
+      expect(player.opened, '/tmp/b.mkv');
+      expect(player.calls.last, 'play');
+    });
+
+    test('unload before anything opened does not touch the player', () async {
+      await model.load(clip);
+      await model.unload();
+      expect(player.calls, isNot(contains('stop')));
     });
 
     test('waits for a file with data', () async {
@@ -236,6 +270,20 @@ void main() {
       await tester.pump();
       expect(find.byKey(const Key('timed-preview-placeholder')), findsOneWidget);
       expect(find.textContaining('Encoding 8%'), findsOneWidget);
+    });
+
+    testWidgets('a long error scrolls instead of overflowing the window', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(480, 360));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await pump(tester);
+      final traceback = List.generate(60, (i) => 'File "x.vpy", line $i, in f').join('\n');
+      await tester.runAsync(() async {
+        await model.load(clip);
+        await model.updateStatus(status(0, error: 'The VapourSynth script failed:\n$traceback'));
+      });
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('script failed'), findsOneWidget);
     });
 
     testWidgets('Split shows both halves; B / P one; M mutes; Space pauses',

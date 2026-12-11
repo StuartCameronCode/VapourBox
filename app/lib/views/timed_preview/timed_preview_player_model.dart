@@ -119,6 +119,22 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The window was closed (it is hidden, never destroyed: see
+  /// `TimedPreviewApp`): stop playing and let go of the file, which the main
+  /// window deletes. The mode, mute and loop stay for the next clip.
+  Future<void> unload() async {
+    if (_load == null) return;
+    final opened = _opened;
+    _load = null;
+    _status = null;
+    _opened = _started = _waiting = _userPaused = _ended = false;
+    _position = 0;
+    _playing = false;
+    _aspect = null;
+    notifyListeners();
+    if (opened) await player.stop();
+  }
+
   Future<void> updateStatus(TimedPreviewStatus status) async {
     if (status.clipId != _load?.clipId) return;
     _status = status;

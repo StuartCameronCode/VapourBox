@@ -88,19 +88,24 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
 
   Widget _picture() {
     if (!model.started) {
+      // A failed encode's message can be a whole traceback: it scrolls
+      // rather than overflowing the window.
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (model.error == null) const CircularProgressIndicator(),
-            const SizedBox(height: 16),
-            Text(
-              model.statusText ?? '',
-              key: const Key('timed-preview-placeholder'),
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white70),
-            ),
-          ],
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (model.error == null) const CircularProgressIndicator(),
+              const SizedBox(height: 16),
+              SelectableText(
+                model.statusText ?? '',
+                key: const Key('timed-preview-placeholder'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70),
+              ),
+            ],
+          ),
         ),
       );
     }

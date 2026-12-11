@@ -31,20 +31,26 @@ abstract interface class PreviewWindowHost {
 }
 
 /// [PreviewWindowHost] on desktop_multi_window.
+///
+/// The window is created once and then only hidden and shown: closing it
+/// hides it (each runner intercepts the close), because destroying it takes
+/// its engine down while libmpv's threads still call into that engine, which
+/// crashed the app.
 class MultiWindowPreviewHost implements PreviewWindowHost {
   final _channel = const WindowMethodChannel(timedPreviewChannel);
   final _closed = StreamController<void>.broadcast();
   WindowController? _window;
+  bool _visible = false;
   bool _ready = false;
   bool _handlerSet = false;
   StreamSubscription<void>? _windowsChanged;
   final Map<String, Map<String, Object?>> _latest = {};
 
   @override
-  bool get isOpen => _window != null;
+  bool get isOpen => _window != null && _visible;
 
   @override
-  bool get isReady => _window != null && _ready;
+  bool get isReady => isOpen && _ready;
 
   @override
   Stream<void> get closed => _closed.stream;
@@ -58,10 +64,12 @@ class MultiWindowPreviewHost implements PreviewWindowHost {
     }
     final window = _window;
     if (window != null) {
+      _visible = true;
       await window.show();
       return;
     }
     _ready = false;
+    _visible = true;
     _window = await WindowController.create(WindowConfiguration(
       hiddenAtLaunch: false,
       arguments: jsonEncode({'kind': timedPreviewWindowKind, 'theme': theme}),
@@ -72,13 +80,20 @@ class MultiWindowPreviewHost implements PreviewWindowHost {
     final window = _window;
     if (window == null) return;
     final all = await WindowController.getAll();
-    if (!all.any((w) => w.windowId == window.windowId)) _forget();
+    if (!all.any((w) => w.windowId == window.windowId)) {
+      // Destroyed after all: the next preview makes a new one.
+      final wasVisible = _visible;
+      _window = null;
+      _ready = false;
+      _visible = false;
+      if (wasVisible) _closed.add(null);
+    }
   }
 
-  void _forget() {
-    if (_window == null) return;
-    _window = null;
-    _ready = false;
+  /// The window is hidden (the user closed it, or [close]).
+  void _hidden() {
+    if (!_visible) return;
+    _visible = false;
     _closed.add(null);
   }
 
@@ -91,7 +106,7 @@ class MultiWindowPreviewHost implements PreviewWindowHost {
           if (args != null) await _invoke(method, args);
         }
       case TimedPreviewMessages.closed:
-        _forget();
+        _hidden();
     }
     return null;
   }
@@ -114,9 +129,9 @@ class MultiWindowPreviewHost implements PreviewWindowHost {
 
   @override
   Future<void> close() async {
-    if (_window == null) return;
+    if (!isOpen) return;
     await _invoke(TimedPreviewMessages.close, const {});
-    _forget();
+    _hidden();
   }
 
   void dispose() {

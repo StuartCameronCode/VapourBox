@@ -23,7 +23,19 @@ class PreviewWindowControls {
   static Future<void> setSize(double width, double height) =>
       _call('setSize', {'width': width, 'height': height});
 
+  /// Hides the window. It is never destroyed: destroying it would take
+  /// this engine down while libmpv's threads still call into it (they called
+  /// a freed callback and crashed the app). The main window shows it again.
   static Future<void> close() => _call('close');
+
+  /// [onRequested] runs when the user closes the window (its close button,
+  /// Cmd+W, Alt+F4); the runner has already hidden it.
+  static void onCloseRequested(Future<void> Function() onRequested) {
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'closeRequested') await onRequested();
+      return null;
+    });
+  }
 
   /// Cosmetic calls: a failure is logged and otherwise ignored.
   static Future<void> _call(String method, [Object? args]) async {
@@ -75,12 +87,14 @@ class _TimedPreviewAppState extends State<TimedPreviewApp> {
   Future<void> _connect() async {
     // The native window holds the view only once it has drawn a frame.
     await WidgetsBinding.instance.endOfFrame;
+    PreviewWindowControls.onCloseRequested(_close);
     await PreviewWindowControls.setSize(960, 640);
     await PreviewWindowControls.setTitle(_title);
     await _channel.setMethodCallHandler((call) async {
       final args = call.arguments is Map ? call.arguments as Map : const {};
       switch (call.method) {
         case TimedPreviewMessages.load:
+          _closing = false;
           final clip = TimedPreviewLoad.fromMap(args);
           _title = 'Preview — ${clip.title}';
           await PreviewWindowControls.setTitle(_title);
@@ -99,16 +113,18 @@ class _TimedPreviewAppState extends State<TimedPreviewApp> {
     }
   }
 
+  /// Hides the window and lets go of the clip; the engine and its player
+  /// stay for the next preview.
   Future<void> _close({bool notify = true}) async {
     if (_closing) return;
     _closing = true;
-    await widget.model.player.pause().catchError((_) {});
+    await PreviewWindowControls.close();
+    await widget.model.unload().catchError((_) {});
     if (notify) {
       try {
         await _channel.invokeMethod(TimedPreviewMessages.closed);
       } catch (_) {}
     }
-    await PreviewWindowControls.close();
   }
 
   @override

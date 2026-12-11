@@ -4,6 +4,7 @@
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
+#include <commctrl.h>
 #include <media_kit_libs_windows_video/media_kit_libs_windows_video_plugin_c_api.h>
 #include <media_kit_video/media_kit_video_plugin_c_api.h>
 
@@ -14,6 +15,25 @@
 namespace {
 
 HWND g_main_window = nullptr;
+
+using PreviewChannel = flutter::MethodChannel<flutter::EncodableValue>;
+
+constexpr UINT_PTR kCloseSubclassId = 169;
+
+// Hides the player window instead of closing it (task #169). Closing would
+// destroy its engine while libmpv's threads still call into it: a freed
+// callback, and the whole app crashed. Dart is told (closeRequested), stops
+// the player and tells the main window, which shows the same window again.
+LRESULT CALLBACK HideOnClose(HWND window, UINT message, WPARAM wparam,
+                             LPARAM lparam, UINT_PTR, DWORD_PTR ref) {
+  if (message == WM_CLOSE) {
+    ShowWindow(window, SW_HIDE);
+    reinterpret_cast<PreviewChannel*>(ref)->InvokeMethod("closeRequested",
+                                                          nullptr);
+    return 0;
+  }
+  return DefSubclassProc(window, message, wparam, lparam);
+}
 
 // Channels live as long as the process: a closed window's engine is gone,
 // and its channel is then never called.
@@ -56,11 +76,12 @@ void OnWindowCreated(void* raw_controller) {
       engine->GetRegistrarForPlugin("MediaKitVideoPluginCApi"));
 
   HWND view = controller->view()->GetNativeWindow();
-  auto channel = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+  auto channel = std::make_unique<PreviewChannel>(
       engine->messenger(), "vapourbox/preview_window",
       &flutter::StandardMethodCodec::GetInstance());
+  PreviewChannel* channel_ptr = channel.get();
   channel->SetMethodCallHandler(
-      [view](const flutter::MethodCall<flutter::EncodableValue>& call,
+      [view, channel_ptr](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
                  result) {
         HWND window = GetAncestor(view, GA_ROOT);
@@ -68,6 +89,10 @@ void OnWindowCreated(void* raw_controller) {
           result->Error("no_window");
           return;
         }
+        // Dart's first call (setSize, after the first frame) installs the
+        // close interceptor; installing it again only updates its data.
+        SetWindowSubclass(window, HideOnClose, kCloseSubclassId,
+                          reinterpret_cast<DWORD_PTR>(channel_ptr));
         flutter::EncodableMap args;
         if (auto m = std::get_if<flutter::EncodableMap>(call.arguments())) {
           args = *m;
@@ -104,7 +129,8 @@ void OnWindowCreated(void* raw_controller) {
                        SWP_NOZORDER | SWP_NOACTIVATE);
           result->Success();
         } else if (method == "close") {
-          PostMessage(window, WM_CLOSE, 0, 0);
+          // Hidden, never destroyed: see HideOnClose.
+          ShowWindow(window, SW_HIDE);
           result->Success();
         } else {
           result->NotImplemented();

@@ -2485,6 +2485,15 @@ sound, in a second window while it is written. Rules:
   (title, size, close). Main ↔ window talk over `WindowMethodChannel`
   `vapourbox/timed_preview` (`load`, `status`, `close`; `ready`, `closed`).
   `MediaKit.ensureInitialized()` runs only in the player window.
+  **The window is created once and never destroyed**: closing it (its
+  button, Cmd+W, Alt+F4, Esc, or the main window) hides it, and the player
+  stops and lets go of the file (`TimedPreviewPlayerModel.unload`) before the
+  main window deletes it. Destroying it took its engine down while libmpv's
+  threads still called media_kit's callbacks in it, and the whole app crashed
+  (SIGBUS in mpv's `send_event`). Each runner intercepts the close
+  (`PreviewWindowCloser` on macOS, a `WM_CLOSE` subclass on Windows,
+  `delete-event` on Linux) and sends `closeRequested`; never make `close`
+  destroy the window.
 - **Playing a growing file:** mpv opens it as `appending://` with a 1 GiB
   demuxer cache. `TimedPreviewBuffering` decides: start once
   `min(T, max(1, T(1−speed)) + 0.5)` s are encoded (a slow encode waits for
