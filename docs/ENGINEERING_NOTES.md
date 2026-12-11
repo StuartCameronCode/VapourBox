@@ -7707,3 +7707,31 @@ refuses, if a current install's program writes 16-bit anyway.
 Measured on macOS arm64, one speech clip and synthetic fades.
 
 Report: [docs/reports/task-161-deepfilternet-float-output](reports/task-161-deepfilternet-float-output/index.html).
+
+### A timed preview that plays while it encodes (task #169, 2026-12-11)
+
+The **Preview** button (Space) encodes 1–30 s from the playhead with the
+job's own settings and plays it, with sound, in a second window while it is
+written. Three findings shaped it. **libmpv follows a growing file** opened
+as `appending://` with a large demuxer cache, and seeks within what is
+written; but after about **two seconds without new data it reports EOF and
+stays there**, so the app stops 0.3 s before the encoded edge itself and,
+if mpv has given up, revives it with seek + play. **Matroska with 0.5 s
+clusters and `-flush_packets 1`** is readable mid-encode (ffprobe decoded
+34 → 497 of 900 frames over successive polls while the worker ran); MP4 is
+not, until its index is written. **The before/after needs no second render**:
+the script keeps the source clip after the pipe read and stacks it, mapped to
+the output's rate, aspect and format, left of the processed clip; each half
+is within 1 level of the source and of a lossless encode of the same job
+(x264 CRF 14). The player is media_kit in a desktop_multi_window engine;
+macOS and Windows take media-kit's LGPL builds (mpv `-Dgpl=false`, FFmpeg
+LGPL-3.0+, read from the binaries), Linux copies Ubuntu's libmpv into the app
+(the 22.04 build's `libmpv.so.1` doesn't exist on 24.04). A desktop check
+found the clip's length must be the file's, not frames ÷ rate (the end was
+never reached), and the second window's title and size calls are ignored
+before its first frame.
+
+Measured on macOS arm64 only; Windows and Linux runners and the Linux
+bundling are checked by CI's build workflows.
+
+Report: [docs/reports/task-169-live-preview-playback](reports/task-169-live-preview-playback/index.html).

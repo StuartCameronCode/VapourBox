@@ -115,6 +115,9 @@ class MainWindow extends StatelessWidget {
       for (final mode in ComparisonViewMode.values)
         mode.shortcut:
             whenPreviewing(() => viewModel.setPreviewViewMode(mode)),
+      AppShortcut.timedPreview: viewModel.canStartTimedPreview
+          ? whenPreviewing(viewModel.startTimedPreview)
+          : null,
       AppShortcut.zoomIn: whenPreviewing(viewModel.zoomIn),
       AppShortcut.zoomOut: whenPreviewing(viewModel.zoomOut),
       AppShortcut.zoomToFit: whenPreviewing(viewModel.resetTimelineZoom),

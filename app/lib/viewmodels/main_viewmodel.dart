@@ -44,6 +44,10 @@ import '../services/timestamp_continuity_service.dart';
 import '../services/worker_manager.dart';
 import '../widgets/comparison_view_mode.dart';
 import '../widgets/comparison_zoom_controller.dart';
+import 'package:uuid/uuid.dart';
+import '../models/timed_preview.dart';
+import '../services/theme_service.dart';
+import '../services/timed_preview/timed_preview_controller.dart';
 
 /// The display aspect a processed preview is drawn at: its stored size with
 /// the aspect the worker reported for it applied, i.e. the shape the encode
@@ -228,6 +232,9 @@ class MainViewModel extends ChangeNotifier {
   StreamSubscription<ProgressInfo>? _progressSub;
   StreamSubscription<LogMessage>? _logSub;
   StreamSubscription<CompletionResult>? _completionSub;
+
+  /// The Preview button's clip and its player window (task #169).
+  final TimedPreviewController timedPreview;
 
   // Queue getters
   List<QueueItem> get queue => List.unmodifiable(_queue);
@@ -1088,7 +1095,9 @@ class MainViewModel extends ChangeNotifier {
     FieldOrderDetector? fieldOrderDetector,
     EncodingSettings? initialEncodingSettings,
     void Function(EncodingSettings settings)? saveEncodingSettings,
-  })  : _encodingSettings =
+    TimedPreviewController? timedPreview,
+  })  : timedPreview = timedPreview ?? TimedPreviewController(),
+        _encodingSettings =
             initialEncodingSettings ?? EncodingSettingsStore.instance.initial,
         _saveEncodingSettings =
             saveEncodingSettings ?? EncodingSettingsStore.instance.save,
@@ -2319,6 +2328,9 @@ class MainViewModel extends ChangeNotifier {
 
     _isQueueProcessing = true;
     _currentProcessingIndex = -1;
+    // The queue needs the machine: a timed preview stops encoding (its
+    // window keeps what it has).
+    unawaited(timedPreview.cancelEncode());
     _logMessages.clear();
     // An unreadable source's log (its reason, the worker's lines) is kept:
     // it is still failed, and its failure log is written from it.
@@ -2336,6 +2348,135 @@ class MainViewModel extends ChangeNotifier {
     _shutdownTimer = null;
     _shutdownSecondsLeft = null;
     _shutdownError = null;
+  }
+
+  /// The timed preview's clips are of one video: another selected (or the
+  /// selection removed) clears them, whichever path changed it (task #169).
+  @override
+  void notifyListeners() {
+    final clipsOf = timedPreview.sourceId;
+    if (clipsOf != null && clipsOf != _selectedItemId) {
+      unawaited(timedPreview.clearClips());
+    }
+    super.notifyListeners();
+  }
+
+  /// The timed preview's range from the playhead (task #169), or null when
+  /// the selected video can't be previewed yet.
+  TimedPreviewRange? get timedPreviewRangeNow {
+    final item = selectedItem;
+    final info = item?.videoInfo;
+    if (item == null || info == null || item.analysisFailed) return null;
+    return timedPreviewRange(
+      playhead: item.seeksAllowed
+          ? FrameMath.frameForPosition(item.scrubberPosition, info.frameCount)
+          : 0,
+      seconds: timedPreview.seconds,
+      fps: info.frameRate,
+      frameCount: info.frameCount,
+      inFrame: item.inPointFrame,
+      outFrame: item.outPointFrame,
+    );
+  }
+
+  /// Whether the Preview button (and Space) can start a clip now.
+  bool get canStartTimedPreview =>
+      !_isQueueProcessing && timedPreviewRangeNow != null;
+
+  /// Encodes [TimedPreviewController.seconds] from the playhead with the
+  /// current settings and plays it in the player window (task #169).
+  Future<void> startTimedPreview() async {
+    final item = selectedItem;
+    final range = timedPreviewRangeNow;
+    if (item == null || range == null || _isQueueProcessing) return;
+    final fps = item.videoInfo!.frameRate;
+    final at = formatTimecode(range.startFrame / fps);
+    final seconds = range.frameCount / fps;
+    final previewId = const Uuid().v4();
+    await timedPreview.start(TimedPreviewRequest(
+      job: (outputPath) => encodeJobFor(
+        item,
+        id: previewId,
+        outputPath: outputPath,
+        startFrame: range.startFrame,
+        endFrame: range.endFrame,
+        totalFrames: range.frameCount,
+        previewClip: true,
+      ),
+      seconds: seconds,
+      title: '${item.filename} at $at (${seconds.toStringAsFixed(seconds < 10 ? 1 : 0)} s)',
+      viewMode: _previewViewMode.name,
+      theme: ThemeService.instance.theme.name,
+      seeksAllowed: item.seeksAllowed ? null : item.continuityReady,
+      sourceId: item.id,
+    ));
+  }
+
+  /// `m:ss.s`, or `h:mm:ss.s` past an hour.
+  static String formatTimecode(double seconds) {
+    final t = seconds < 0 ? 0.0 : seconds;
+    final h = t ~/ 3600;
+    final m = (t - h * 3600) ~/ 60;
+    final s = t - h * 3600 - m * 60;
+    final ss = s.toStringAsFixed(1).padLeft(4, '0');
+    return h > 0 ? '$h:${m.toString().padLeft(2, '0')}:$ss' : '$m:$ss';
+  }
+
+  /// The encode job for [item] with the current settings: the queue's job,
+  /// and the timed preview's (task #169), which marks it `previewClip` and
+  /// gives its own range and output. One builder, so a preview processes
+  /// exactly what the export will.
+  VideoJob encodeJobFor(
+    QueueItem item, {
+    String? id,
+    required String outputPath,
+    int? startFrame,
+    int? endFrame,
+    int? totalFrames,
+    bool subtitleOnly = false,
+    bool previewClip = false,
+  }) {
+    final tff = _getEffectiveFieldOrder(item) == FieldOrder.topFieldFirst;
+    return VideoJob(
+      id: id ?? item.id,
+      inputPath: item.decodePath,
+      source: item.sourceModel,
+      continuityChecked: item.continuityChecked,
+      outputPath: outputPath,
+      qtgmcParameters: _qtgmcParams.copyWith(tff: tff),
+      processingPipeline: _processingPipeline.copyWith(
+        deinterlace: _processingPipeline.deinterlace.copyWith(tff: tff),
+      ),
+      encodingSettings: _encodingSettings,
+      detectedFieldOrder: _getEffectiveFieldOrder(item),
+      totalFrames: totalFrames,
+      inputFrameRate: item.videoInfo?.frameRate,
+      inputWidth: item.videoInfo?.width,
+      inputHeight: item.videoInfo?.height,
+      inputPixelFormat: item.videoInfo?.pixelFormat,
+      startFrame: startFrame,
+      endFrame: endFrame,
+      // A preview clip carries no subtitles (the worker drops them anyway).
+      subtitleSettings: _processingPipeline.subtitles.enabled && !previewClip
+          ? SubtitleSettingsDto.fromSubtitleParameters(
+              _processingPipeline.subtitles)
+          : null,
+      subtitleOnly: subtitleOnly,
+      inputSar: item.videoInfo?.sar,
+      inputColorMatrix: item.videoInfo?.colorMatrix,
+      inputColorPrimaries: item.videoInfo?.colorPrimaries,
+      inputColorTransfer: item.videoInfo?.colorTransfer,
+      inputColorRange: item.videoInfo?.colorRange,
+      // Burn-in is per job by design: a path held in settings would apply one
+      // file's subtitles to every video in a batch.
+      burnInSubtitlePath: previewClip ||
+              _processingPipeline.subtitles.burnInPath.trim().isEmpty
+          ? null
+          : _processingPipeline.subtitles.burnInPath.trim(),
+      // Per video, never per preset: a factor log belongs to one film.
+      pitchFactorsPath: item.pitchFactorsPath,
+      previewClip: previewClip,
+    );
   }
 
   /// Processes the next ready item in the queue.
@@ -2425,47 +2566,13 @@ class MainViewModel extends ChangeNotifier {
     item.outputPath = _generateOutputPath(item.inputPath);
 
     // Build job configuration
-    final job = VideoJob(
-      id: item.id,
-      inputPath: item.decodePath,
-      source: item.sourceModel,
-      continuityChecked: item.continuityChecked,
+    final job = encodeJobFor(
+      item,
       outputPath: item.outputPath,
-      qtgmcParameters: _qtgmcParams.copyWith(
-        tff: _getEffectiveFieldOrder(item) == FieldOrder.topFieldFirst,
-      ),
-      processingPipeline: _processingPipeline.copyWith(
-        deinterlace: _processingPipeline.deinterlace.copyWith(
-          tff: _getEffectiveFieldOrder(item) == FieldOrder.topFieldFirst,
-        ),
-      ),
-      encodingSettings: _encodingSettings,
-      detectedFieldOrder: _getEffectiveFieldOrder(item),
-      totalFrames: trimmedFrameCount ?? item.videoInfo?.frameCount,
-      inputFrameRate: item.videoInfo?.frameRate,
-      inputWidth: item.videoInfo?.width,
-      inputHeight: item.videoInfo?.height,
-      inputPixelFormat: item.videoInfo?.pixelFormat,
       startFrame: startFrame,
       endFrame: endFrame,
-      subtitleSettings: _processingPipeline.subtitles.enabled
-          ? SubtitleSettingsDto.fromSubtitleParameters(
-              _processingPipeline.subtitles)
-          : null,
+      totalFrames: trimmedFrameCount ?? item.videoInfo?.frameCount,
       subtitleOnly: isSubtitleOnly,
-      inputSar: item.videoInfo?.sar,
-      inputColorMatrix: item.videoInfo?.colorMatrix,
-      inputColorPrimaries: item.videoInfo?.colorPrimaries,
-      inputColorTransfer: item.videoInfo?.colorTransfer,
-      inputColorRange: item.videoInfo?.colorRange,
-      // Burn-in is per job by design: a path held in settings would apply one
-      // file's subtitles to every video in a batch.
-      burnInSubtitlePath:
-          _processingPipeline.subtitles.burnInPath.trim().isEmpty
-              ? null
-              : _processingPipeline.subtitles.burnInPath.trim(),
-      // Per video, never per preset: a factor log belongs to one film.
-      pitchFactorsPath: item.pitchFactorsPath,
     );
 
     // Record the audio config each file is actually encoded with. If a file's
@@ -3196,6 +3303,7 @@ class MainViewModel extends ChangeNotifier {
     _shutdownTimer?.cancel();
     _workerManager.dispose();
     _previewGenerator.dispose();
+    timedPreview.dispose();
     _cleanupDvdTempFiles();
     _queue.forEach(_stopContinuityScan);
     super.dispose();

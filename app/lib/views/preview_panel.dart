@@ -7,9 +7,12 @@ import 'package:provider/provider.dart';
 
 import '../models/app_shortcut.dart';
 import '../models/output_timeline.dart';
+import '../models/timed_preview.dart';
 import '../services/timeline_math.dart';
+import '../services/whats_new_service.dart';
 import '../viewmodels/main_viewmodel.dart';
 import '../widgets/before_after_comparison.dart';
+import '../widgets/new_badge.dart';
 import 'histogram_scope.dart';
 
 class PreviewPanel extends StatefulWidget {
@@ -198,6 +201,11 @@ class _PreviewPanelState extends State<PreviewPanel> {
   static const double _inOutLabelledWidth = 96 + 96 + 36 + 2 + 2;
   static const double _inOutIconWidth = 40 + 40 + 36 + 2 + 2;
   static const double _transportGap = 12;
+  // The Preview button and its length menu (task #169), and the least room
+  // the time readout keeps beside it.
+  static const double _previewLabelledWidth = 96 + 56 + 1 + 2;
+  static const double _previewIconWidth = 40 + 56 + 1 + 2;
+  static const double _readoutMinWidth = 96;
 
   static const List<FontFeature> _tabular = [FontFeature.tabularFigures()];
 
@@ -246,12 +254,24 @@ class _PreviewPanelState extends State<PreviewPanel> {
                 2 * _transportGap) /
             2;
 
-        if (side >= _inOutIconWidth) {
-          final labelled = side >= _inOutLabelledWidth;
+        if (side >= _inOutIconWidth &&
+            side >= _previewIconWidth + 8 + _readoutMinWidth) {
+          final labelled = side >= _inOutLabelledWidth &&
+              side >= _previewLabelledWidth + 8 + _readoutMinWidth;
           return Row(
             children: [
               Expanded(
-                child: Align(alignment: Alignment.centerLeft, child: readout),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Align(
+                          alignment: Alignment.centerLeft, child: readout),
+                    ),
+                    const SizedBox(width: 8),
+                    _buildTimedPreviewButtons(context, viewModel,
+                        labelled: labelled),
+                  ],
+                ),
               ),
               const SizedBox(width: _transportGap),
               transport,
@@ -279,6 +299,9 @@ class _PreviewPanelState extends State<PreviewPanel> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    _buildTimedPreviewButtons(context, viewModel,
+                        labelled: false),
+                    const SizedBox(width: _transportGap),
                     transport,
                     const SizedBox(width: _transportGap),
                     _buildInOutButtons(context, viewModel, labelled: false),
@@ -428,6 +451,83 @@ class _PreviewPanelState extends State<PreviewPanel> {
               viewModel.hasInOutRange ? viewModel.clearInOutPoints : null,
         ),
       ],
+    );
+  }
+
+  /// `[▶ Preview | 5 s ▾]` (task #169): encodes that many seconds from the
+  /// playhead with the current settings and plays them, with sound, in the
+  /// preview window. Space does the same.
+  Widget _buildTimedPreviewButtons(
+    BuildContext context,
+    MainViewModel viewModel, {
+    required bool labelled,
+  }) {
+    final timed = viewModel.timedPreview;
+    return ListenableBuilder(
+      listenable: timed,
+      builder: (context, _) {
+        final colorScheme = Theme.of(context).colorScheme;
+        final enabled = viewModel.canStartTimedPreview;
+        final color = enabled
+            ? colorScheme.onSurface
+            : colorScheme.onSurface.withValues(alpha: 0.3);
+        return NewCornerBadge(
+          visible: WhatsNewService.instance.isNew(timedPreviewSinceAppVersion),
+          child: _ButtonGroup(
+            key: const Key('timed-preview-buttons'),
+            children: [
+              _GroupButton(
+                key: const Key('timed-preview-button'),
+                width: labelled ? 96 : 40,
+                tooltip: AppShortcut.timedPreview.tooltipFor(
+                    'Preview ${timed.seconds} s from the playhead, with sound, '
+                    'in a player window'),
+                onPressed: enabled ? viewModel.startTimedPreview : null,
+                child: labelled
+                    ? FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.play_circle_outline, size: 20),
+                            const SizedBox(width: 6),
+                            Text('Preview', style: TextStyle(color: color)),
+                          ],
+                        ),
+                      )
+                    : const Icon(Icons.play_circle_outline, size: 20),
+              ),
+              SizedBox(
+                width: 56,
+                height: double.infinity,
+                child: PopupMenuButton<int>(
+                  key: const Key('timed-preview-length'),
+                  tooltip: 'Preview length',
+                  initialValue: timed.seconds,
+                  onSelected: timed.setSeconds,
+                  itemBuilder: (context) => [
+                    for (final s in timedPreviewLengths)
+                      PopupMenuItem(value: s, child: Text('$s seconds')),
+                  ],
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('${timed.seconds} s',
+                              style: const TextStyle(fontFeatures: _tabular)),
+                          const Icon(Icons.arrow_drop_down, size: 18),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -915,7 +1015,7 @@ class _ButtonGroup extends StatelessWidget {
   final List<Widget> children;
   final double height;
 
-  const _ButtonGroup({required this.children, this.height = 36});
+  const _ButtonGroup({super.key, required this.children, this.height = 36});
 
   @override
   Widget build(BuildContext context) {
@@ -957,6 +1057,7 @@ class _GroupButton extends StatelessWidget {
   final double iconSize;
 
   const _GroupButton({
+    super.key,
     this.icon,
     this.child,
     required this.tooltip,

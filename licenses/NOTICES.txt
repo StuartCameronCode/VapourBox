@@ -793,6 +793,39 @@ FFmpeg — GPL-3.0-or-later (as built)
   bundled binary for its exact configuration, and see
   https://ffmpeg.org/legal.html.
 
+mpv (libmpv) — LGPL-2.1-or-later as built (macOS, Windows); GPL-2.0-or-later
+as built (Linux)
+  Copyright held by its contributors: see its Copyright file,
+  https://github.com/mpv-player/mpv/blob/master/Copyright
+  https://github.com/mpv-player/mpv
+  Licence texts: LGPL-2.1.txt, LGPL-3.0.txt, GPL-2.0.txt
+  The media player library behind the timed preview's player window. Inside
+  the application bundle, from the pub.dev packages media_kit_libs_macos_video
+  1.1.4 and media_kit_libs_windows_video 1.0.11, which take prebuilt builds,
+  unmodified, from the media-kit project:
+    - macOS: https://github.com/media-kit/libmpv-darwin-build — mpv configured
+      with -Dgpl=false; FFmpeg configured without --enable-gpl and with
+      --enable-version3 (LGPL-3.0-or-later). Shipped as frameworks, which also
+      hold libass, dav1d, FreeType, FriBidi, HarfBuzz, libpng, mbedTLS,
+      uchardet and libxml2, each under its own licence.
+    - Windows: https://github.com/media-kit/libmpv-win32-video-build, release
+      2023-09-24 (mpv-dev-x86_64-20230924-git-652a1dd.7z, MD5-checked by the
+      package at build time) — mpv configured with -Dgpl=false; FFmpeg with
+      --disable-gpl --disable-nonfree --enable-version3 (LGPL-3.0-or-later);
+      all of it statically linked into libmpv-2.dll.
+    - Linux: Ubuntu's own libmpv and the libraries it needs, copied from the
+      Ubuntu release the app is built on into the application's lib/. Each
+      one's Ubuntu copyright file is in licenses/linux-libraries/ of the
+      Linux package; their source is in Ubuntu's archive.
+  Each binary's exact configuration is printed in it (`strings` shows mpv's
+  "Configuration:" line and FFmpeg's configure arguments).
+
+media_kit — MIT
+  Copyright (c) 2021 & onwards Hitesh Kumar Saini
+  https://github.com/media-kit/media-kit
+  The Flutter packages that drive libmpv and draw its video (media_kit,
+  media_kit_video, media_kit_libs_video and its per-platform packages).
+
 whisper.cpp — MIT
   Copyright (c) 2023-2026 The ggml authors (project started by Georgi Gerganov)
   https://github.com/ggml-org/whisper.cpp
@@ -890,7 +923,9 @@ Direct dependencies:
 
   Dart/Flutter: provider, file_picker, desktop_drop, path_provider, path,
                 json_annotation, uuid, shared_preferences, url_launcher,
-                window_manager, rhttp, archive, crypto, package_info_plus
+                window_manager, rhttp, archive, crypto, package_info_plus,
+                desktop_multi_window (Apache-2.0, Copyright 2021 Mixin), and
+                media_kit (above)
   Rust:         serde, serde_json, uuid, clap, thiserror, anyhow, ctrlc, which,
                 chrono, libloading, realfft (with rustfft); nix (macOS and
                 Linux) and windows (Windows)

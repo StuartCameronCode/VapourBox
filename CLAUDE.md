@@ -188,6 +188,9 @@ VapourBox/
 | `app/lib/services/filter_loader.dart` | Load filter schemas from JSON |
 | `app/lib/services/preset_service.dart` | Save/load user presets |
 | `app/lib/services/timestamp_continuity_service.dart` | Runs the worker's `--probe-source` (deferred scan), `--complete-source` (the scan, cancellable, with progress) and, on a reset, the copy; `ContinuityProxy` is `QueueItem.decodePath`; `SourceProbe` is the probe's answer, the model or the worker's reason and stderr lines |
+| `app/lib/services/timed_preview/timed_preview_controller.dart` | The timed preview (task #169): its own `WorkerManager`, the clip's scratch file, the player window's life, the length setting (see "Timed preview") |
+| `app/lib/views/timed_preview/` | The player window (a second Flutter engine): `TimedPreviewApp`, `TimedPreviewWindow`, `TimedPreviewPlayerModel` (when to play, wait, resume, loop), `PreviewPlayer` (media_kit/libmpv behind an interface) |
+| `Scripts/bundle-linux-libs.py` | Copies libmpv's closure into the Linux app's `lib/` with RUNPATH `$ORIGIN`, and each Ubuntu package's copyright file (task #169) |
 | `app/lib/models/output_timeline.dart` | The worker's `OutputTimeline` as the app steps through it, and `formatSourcePosition` for the frame readout (task #146) |
 | `app/lib/models/source_model.dart` | The worker's `SourceModel` as the app reads it: typed getters over the JSON, sent back unchanged |
 | `app/lib/services/temp_directory_service.dart` | Configurable scratch-file directory (see "Temporary Files Directory") |
@@ -218,7 +221,7 @@ VapourBox/
   `C:\Program Files\7-Zip\7z.exe` — `download-deps-windows.ps1` skips the `.7z`
   plugins (mvtools, nnedi3cl, znedi3, …) with a warning if it's missing
 - macOS: Xcode Command Line Tools
-- Linux: `clang cmake git ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev`
+- Linux: `clang cmake git ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libmpv-dev patchelf` (libmpv for the timed preview's player, task #169; patchelf for `package-linux.sh`)
 
 ### Download Dependencies
 
@@ -2440,6 +2443,104 @@ time (task #146)**; there is no separate sub-frame stepper.
   (docs/reports/task-93-preview-scratch-collision).
 - A source frame with no output of its own (down-conversion, decimation)
   shows the output just before it, as the preview always has.
+
+### Timed preview (task #169, app 1.10.0)
+
+**Preview** (Space; 1/2/5/10/30 s, `timedPreviewLengths`, persisted as
+`timedPreviewSeconds`) encodes the clip from the playhead and plays it, with
+sound, in a second window while it is written. Rules:
+
+- **It is a real encode, not a second preview path.** The job is
+  `MainViewModel.encodeJobFor` (the queue's own job builder), trimmed by
+  `timedPreviewRange` (from the playhead, stopping at the out point when the
+  playhead is inside the range) and flagged `previewClip`. The worker alone
+  turns the flag into overrides: `VideoJob::apply_preview_clip_settings`
+  (x264 veryfast CRF 14, MKV, AAC unless the audio is off, no subtitles, no
+  custom FFmpeg arguments) and `apply_preview_clip_format` (the format the
+  chosen codec would deliver, ProRes's / v210's fixed one and AV1's 4:2:0
+  included, via `output_chroma_subsampling_for` and the kept
+  `preview_delivered_codec`; at most 10-bit: `preview_clip_chroma`). Never add a
+  preview-clip-only pass setting: the point is that it shows the encode.
+- **The frame is source | processed, side by side, at the processed size.**
+  The `{{#PREVIEW_CLIP}}` blocks of the one template keep the source clip
+  after the pipe read and, before the output section, map it to the output's
+  rate (`rate_ratio`), fit it to its display aspect, convert it to the
+  output's format (with the BT.709 conversion's matrix when the job converts)
+  and `StackHorizontal` it left of the processed clip. That block is the only
+  one after `BORDERS` that touches pixels, and only in a preview clip;
+  `pipe_source.track_output` stays the last node (test_270). The encoder
+  doubles a forced DAR (`preview_clip_aspect`), drops the grid crop, and
+  flushes clusters every 0.5 s (`preview_clip_muxer_args`) so the file is
+  playable while written. test_276 and the `preview_clip` tests in
+  `pipeline_executor.rs`.
+- **Its own `WorkerManager`, never the queue's.** `TimedPreviewController`
+  encodes one clip at a time; a new one cancels the running encode and
+  drops that clip. **The last `maxClips` (5) clips are kept** and listed
+  down the player window's side (newest first, named by the time recorded,
+  renamable; click or ↑/↓ to play one in the current view mode), to
+  compare settings. The main window owns the list and the files
+  (`clips`; the window asks `select` / `rename`, `PreviewWindowHost.requests`);
+  the oldest file is deleted when a sixth starts. **The list is of one
+  video**: `MainViewModel.notifyListeners` calls `clearClips` whenever the
+  selected item is not the clips' `sourceId`, whichever path changed it.
+  Starting the queue cancels a running clip (`cancelEncode`); closing the
+  window cancels the encode and drops that clip, keeping finished ones. The app has no quit hook, so a clip left by
+  quitting is removed by the next startup's sweep of `<temp>/timed_preview/`
+  (`initialize`); `shutdown()` is there for when one is added. It waits for the timestamp check like a job
+  (`seeksAllowed`).
+- **The player is libmpv (media_kit) in its own engine** (desktop_multi_window).
+  `main()` runs `runTimedPreviewWindow` when the window's arguments say
+  `kind: timedPreview`; each runner's window-created callback registers only
+  the plugins that window uses and the `vapourbox/preview_window` channel
+  (title, size, close). Main ↔ window talk over `WindowMethodChannel`
+  `vapourbox/timed_preview` (`load`, `status`, `close`; `ready`, `closed`).
+  `MediaKit.ensureInitialized()` runs only in the player window.
+  **The window is created once and never destroyed**: closing it (its
+  button, Cmd+W, Alt+F4, Esc, or the main window) hides it, and the player
+  stops and lets go of the file (`TimedPreviewPlayerModel.unload`) before the
+  main window deletes it. Destroying it took its engine down while libmpv's
+  threads still called media_kit's callbacks in it, and the whole app crashed
+  (SIGBUS in mpv's `send_event`). Each runner intercepts the close
+  (`PreviewWindowCloser` on macOS, a `WM_CLOSE` subclass on Windows,
+  `delete-event` on Linux) and sends `closeRequested`; never make `close`
+  destroy the window. Hiding hands the focus back to the main window, and
+  on macOS a full-screen player leaves full screen first (finished in
+  `windowDidExitFullScreen`): ordered out in full screen it left a black,
+  empty Space. Its keys (Space pause/resume, ← / → a frame, via
+  mpv's `frame-step` / `frame-back-step`, Esc close) are a
+  `HardwareKeyboard` handler, not focus-bound shortcuts (a view that loses
+  focus parks Flutter's at the root), and the controls and clip list sit in
+  `ExcludeFocus` so a click never gives a button Space or the slider the
+  arrows. **The window must take the keyboard when it opens**:
+  desktop_multi_window shows a new window with `orderFront`, so the main
+  window kept it and Space started another preview; each runner's `setSize`
+  (the first call, after the first frame) makes it key / foreground.
+- **Playing a growing file:** mpv opens it as `appending://` with a 1 GiB
+  demuxer cache. `TimedPreviewBuffering` decides: start once
+  `min(T, max(1, T(1−speed)) + 0.5)` s are encoded (a slow encode waits for
+  more, up to the whole clip), wait 0.3 s before the encoded edge, resume
+  1 s past it; seeks are clamped to 0.5 s before it. mpv gives up (EOF) after
+  ~2 s without data, so the model revives it with seek + play. Once complete,
+  the length is the file's, not frames over rate.
+- **Linux bundles libmpv.** media_kit's plugin links libmpv by soname; the app
+  builds on 22.04 (`libmpv.so.1`) and 24.04 has only `.so.2`, so without it
+  the app would not start. `package-linux.sh` runs `bundle-linux-libs.py`:
+  libmpv's closure minus what `libflutter_linux_gtk.so` needs and
+  `packaging/linux/bundle-libs-exclude.txt` (glibc, GPU, display, ALSA),
+  RUNPATH `$ORIGIN`, the Ubuntu copyright files into
+  `licenses/linux-libraries/`, and a check that everything resolves. Only
+  `build-linux.yml` can run it. macOS and Windows take media-kit's prebuilt
+  LGPL libmpv from the pub packages (MD5-checked download on Windows).
+- `tool/timed_preview_check.dart` (`flutter run -d <desktop> -t …`) runs the
+  real two-window path and logs both windows' state, the way to check a
+  change to the player on a real desktop; no CI runner has a display. Tests:
+  `timed_preview_test` (range, buffering), `timed_preview_controller_test`,
+  `timed_preview_window_test` (model and window with a fake player),
+  `timed_preview_viewmodel_test` (the job, the button, Space),
+  `packaging_test` (Linux bundling) in the push gate;
+  `integration_timed_preview_test.dart` (heavy) checks the clip decodes while
+  written, is AAC + H.264 at twice the width, and each half against the
+  source and a lossless encode of the same job.
 
 ### Unblend (SRestore) (app 1.8.0)
 
