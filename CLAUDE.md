@@ -2474,8 +2474,9 @@ sound, in a second window while it is written. Rules:
 - **Its own `WorkerManager`, never the queue's.** `TimedPreviewController`
   runs one clip at a time; a new one cancels the last and deletes its file.
   Starting the queue cancels a running clip (`cancelEncode`); closing the
-  window cancels and deletes; app quit and startup sweep
-  `<temp>/timed_preview/`. It waits for the timestamp check like a job
+  window cancels and deletes. The app has no quit hook, so a clip left by
+  quitting is removed by the next startup's sweep of `<temp>/timed_preview/`
+  (`initialize`); `shutdown()` is there for when one is added. It waits for the timestamp check like a job
   (`seeksAllowed`).
 - **The player is libmpv (media_kit) in its own engine** (desktop_multi_window).
   `main()` runs `runTimedPreviewWindow` when the window's arguments say

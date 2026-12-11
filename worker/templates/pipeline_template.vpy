@@ -3352,7 +3352,11 @@ def _pc_composite(proc, src):
 
     # R78's resizers let _Matrix / _Range override the arguments.
     orig = core.std.RemoveFrameProps(orig, props=["_Matrix", "_Range", "_ColorRange"])
-    orig = core.resize.Spline36(orig, w, h, format=fmt.id, {{PREVIEW_CLIP_MATRIX_ARGS}}dither_type="error_diffusion")
+    # A field-flagged 4:2:0 source 2 mod 4 rows tall (720x486) is read from a
+    # padded copy: zimg refuses to resize it as it is (task #57).
+    orig = _pf.read_padded(orig, lambda c, **window: core.resize.Spline36(
+        c, w, h, format=fmt.id, {{PREVIEW_CLIP_MATRIX_ARGS}}dither_type="error_diffusion",
+        **window), height_step=_pf.CHROMA, label='Timed preview')
 
     pad_w, pad_h = proc.width - w, proc.height - h
     if pad_w or pad_h:

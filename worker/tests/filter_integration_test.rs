@@ -10979,7 +10979,8 @@ fn test_276_preview_clip_composite() {
         "num, den = 1, 1",
         "out_sar = 1.0666666666666667",
         "core.std.StackHorizontal([orig, proc])",
-        "dither_type=\"error_diffusion\")",
+        // 720x486 4:2:0 field-flagged: read from a padded copy (task #57).
+        "height_step=_pf.CHROMA, label='Timed preview')",
         "16 << (fmt.bits_per_sample - 8)",
     ] {
         assert!(encode.contains(want), "missing {want:?}");

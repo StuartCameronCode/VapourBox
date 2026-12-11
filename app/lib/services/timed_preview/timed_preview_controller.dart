@@ -49,8 +49,8 @@ class TimedPreviewRequest {
 ///
 /// One clip at a time: a new preview cancels the running encode and plays in
 /// the same window. Closing the window cancels the encode and deletes the
-/// file; so do quitting and starting the queue (the window keeps what it has
-/// until then).
+/// file. Starting the queue cancels the encode only (the window keeps what
+/// it has). A clip left by quitting is deleted by the next [initialize].
 class TimedPreviewController extends ChangeNotifier {
   static const prefsKey = 'timedPreviewSeconds';
   static const scratchFolder = 'timed_preview';
@@ -267,7 +267,8 @@ class TimedPreviewController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// The app is quitting: stop, close the window, delete every clip.
+  /// Stop, close the window, delete every clip. Not called yet: the app has
+  /// no quit hook, and [initialize] sweeps what a quit leaves.
   Future<void> shutdown() async {
     await _stopEncode();
     await _host.close();
