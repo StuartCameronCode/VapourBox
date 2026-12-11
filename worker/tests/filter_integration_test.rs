@@ -74,6 +74,7 @@ fn create_base_job(output_name: &str) -> VideoJob {
         source_has_audio: None,
         source: None,
         preview_clip: false,
+        preview_delivered_codec: None,
     }
 }
 
@@ -1294,6 +1295,7 @@ fn create_ivtc_base_job(output_name: &str) -> VideoJob {
         source_has_audio: None,
         source: None,
         preview_clip: false,
+        preview_delivered_codec: None,
     }
 }
 

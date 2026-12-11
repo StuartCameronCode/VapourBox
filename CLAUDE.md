@@ -2456,8 +2456,10 @@ sound, in a second window while it is written. Rules:
   playhead is inside the range) and flagged `previewClip`. The worker alone
   turns the flag into overrides: `VideoJob::apply_preview_clip_settings`
   (x264 veryfast CRF 14, MKV, AAC unless the audio is off, no subtitles, no
-  custom FFmpeg arguments) and `apply_preview_clip_format` (the output
-  format, at most 10-bit: `preview_clip_chroma`). Never add a
+  custom FFmpeg arguments) and `apply_preview_clip_format` (the format the
+  chosen codec would deliver, ProRes's / v210's fixed one and AV1's 4:2:0
+  included, via `output_chroma_subsampling_for` and the kept
+  `preview_delivered_codec`; at most 10-bit: `preview_clip_chroma`). Never add a
   preview-clip-only pass setting: the point is that it shows the encode.
 - **The frame is source | processed, side by side, at the processed size.**
   The `{{#PREVIEW_CLIP}}` blocks of the one template keep the source clip

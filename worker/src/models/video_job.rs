@@ -157,6 +157,13 @@ pub struct VideoJob {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub preview_clip: bool,
 
+    /// The codec the real output uses, kept by
+    /// [`Self::apply_preview_clip_settings`] before it switches a preview
+    /// clip to x264, so the clip's colour format is the one that codec would
+    /// deliver (ProRes's and v210's fixed formats, AV1's 4:2:0).
+    #[serde(skip)]
+    pub preview_delivered_codec: Option<VideoCodec>,
+
 }
 
 /// The preview clip's x264 preset and CRF (task #169). Quality matters more
@@ -178,6 +185,8 @@ impl VideoJob {
             return;
         }
         let s = &mut self.encoding_settings;
+        // Kept once: a second call sees x264 already.
+        self.preview_delivered_codec.get_or_insert(s.codec);
         s.codec = VideoCodec::H264;
         s.encoder_preset = PREVIEW_CLIP_PRESET.to_string();
         s.quality = PREVIEW_CLIP_CRF;
@@ -195,9 +204,11 @@ impl VideoJob {
     }
 
     /// A preview clip's colour format (task #169): the output format the job
-    /// would deliver when x264 can store it (8 or 10 bits, 4:2:0 / 4:2:2 /
-    /// 4:4:4), else the 10-bit layout with the same subsampling, so a 12- or
-    /// 16-bit source still plays. Needs the source's pixel format, so it runs
+    /// would deliver with the codec the user chose (ProRes's and v210's fixed
+    /// formats and AV1's 4:2:0 included: [`Self::output_chroma_subsampling_for`])
+    /// when x264 can store it (8 or 10 bits, 4:2:0 / 4:2:2 / 4:4:4), else
+    /// the 10-bit layout with the same subsampling, so a 12- or 16-bit
+    /// source still plays. Needs the source's pixel format, so it runs
     /// after the source is resolved.
     pub fn apply_preview_clip_format(&mut self) {
         if !self.preview_clip {
@@ -209,7 +220,10 @@ impl VideoJob {
     /// The decision behind [`Self::apply_preview_clip_format`].
     pub fn preview_clip_chroma(&self) -> ChromaSubsampling {
         use crate::pixel_format::ChromaClass;
-        let selected = self.encoding_settings.effective_chroma_subsampling();
+        let codec = self
+            .preview_delivered_codec
+            .unwrap_or(self.encoding_settings.codec);
+        let selected = self.output_chroma_subsampling_for(codec);
         let delivered = selected.ffmpeg_pix_fmt().map(str::to_string).unwrap_or_else(|| {
             crate::pixel_format::decode_pixel_format(self.input_pixel_format.as_deref()).name
         });
@@ -839,8 +853,16 @@ impl VideoJob {
     /// `app/lib/utils/pixel_format.dart` is pinned to
     /// `av1_stores_420_up_to_10_bits`.
     pub fn output_chroma_subsampling(&self) -> ChromaSubsampling {
-        let selected = self.encoding_settings.effective_chroma_subsampling();
-        if !self.encoding_settings.codec.limits_to_420_10() {
+        self.output_chroma_subsampling_for(self.encoding_settings.codec)
+    }
+
+    /// [`Self::output_chroma_subsampling`] as if the job encoded with
+    /// [`codec`]: a timed preview asks it for the codec it replaced.
+    pub fn output_chroma_subsampling_for(&self, codec: VideoCodec) -> ChromaSubsampling {
+        let selected = codec
+            .fixed_output_format()
+            .unwrap_or(self.encoding_settings.chroma_subsampling);
+        if !codec.limits_to_420_10() {
             return selected;
         }
         let delivered = selected.ffmpeg_pix_fmt().map(str::to_string).unwrap_or_else(|| {
@@ -3441,6 +3463,46 @@ mod preview_clip_tests {
         j.apply_preview_clip_settings();
         j.apply_preview_clip_format();
         assert_eq!(serde_json::to_value(&j).unwrap(), before);
+    }
+
+    /// The clip shows the format the chosen codec delivers, not the Color
+    /// Format selection it overrides: ProRes and v210 have fixed formats,
+    /// AV1 stores 4:2:0 only.
+    #[test]
+    fn the_colour_format_is_the_chosen_codecs() {
+        use ChromaSubsampling as C;
+        for (codec, pix, selected, want) in [
+            (VideoCodec::V210, "yuv420p", C::Original, C::Yuv422P10),
+            (VideoCodec::V210, "yuv444p", C::Yuv420, C::Yuv422P10),
+            (VideoCodec::Av1, "yuv422p", C::Original, C::Yuv420),
+            (VideoCodec::Av1, "yuv422p10le", C::Original, C::Yuv420P10),
+            (VideoCodec::Av1, "yuv444p12le", C::Original, C::Yuv420P10),
+            (VideoCodec::Av1, "yuv420p", C::Original, C::Original),
+            (VideoCodec::H264, "yuv422p", C::Original, C::Original),
+        ] {
+            let mut j = job(pix, selected);
+            j.encoding_settings.codec = codec;
+            let delivered = j.output_chroma_subsampling();
+            j.apply_preview_clip_settings();
+            j.apply_preview_clip_settings(); // idempotent
+            assert_eq!(j.encoding_settings.codec, VideoCodec::H264);
+            j.apply_preview_clip_format();
+            assert_eq!(j.encoding_settings.chroma_subsampling, want, "{codec:?} {pix} {selected:?}");
+            if !matches!(codec, VideoCodec::H264) {
+                assert_eq!(want, delivered, "{codec:?}: the clip's format is the output's");
+            }
+        }
+        // ProRes: the profile's format (422 HQ: 10-bit 4:2:2; 4444: 10-bit 4:4:4).
+        for (codec, want) in [
+            (VideoCodec::ProResHQ, C::Yuv422P10),
+            (VideoCodec::ProRes4444, C::Yuv444P10),
+        ] {
+            let mut j = job("yuv420p", C::Yuv420);
+            j.encoding_settings.codec = codec;
+            j.apply_preview_clip_settings();
+            j.apply_preview_clip_format();
+            assert_eq!(j.encoding_settings.chroma_subsampling, want);
+        }
     }
 
     /// x264 stores 8 and 10 bits; anything deeper goes out at 10 bits with

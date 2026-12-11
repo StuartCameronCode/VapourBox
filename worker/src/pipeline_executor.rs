@@ -4129,6 +4129,7 @@ mod tests {
             source_has_audio: None,
             source: None,
             preview_clip: false,
+            preview_delivered_codec: None,
         }
     }
 
