@@ -148,9 +148,84 @@ pub struct VideoJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::source_model::SourceModel>,
 
+    /// A timed preview (task #169): the app's Preview button encodes a few
+    /// seconds through the real pipeline for its player window. The worker
+    /// alone turns this into the overrides (`apply_preview_clip_settings`,
+    /// `apply_preview_clip_format`): x264 in a Matroska file a player can read
+    /// while it is written, AAC sound, no subtitles, and the original stacked
+    /// to the left of the processed picture (`{{#PREVIEW_CLIP}}`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preview_clip: bool,
+
 }
 
+/// The preview clip's x264 preset and CRF (task #169). Quality matters more
+/// than size: the file is temporary and played locally.
+pub const PREVIEW_CLIP_PRESET: &str = "veryfast";
+pub const PREVIEW_CLIP_CRF: i32 = 14;
+
 impl VideoJob {
+    /// The settings a timed preview encodes with (task #169), whatever the
+    /// user chose for the real output: libx264 into MKV (Matroska writes as it
+    /// goes, so the player window can read the file while it grows), the sound
+    /// converted to AAC unless the job has none, no subtitles and no Custom
+    /// FFmpeg Arguments (they could replace the codec). Custom VapourSynth code
+    /// is processing, so it stays. Idempotent; does nothing without
+    /// `preview_clip`. The colour format is decided after the source is
+    /// resolved ([`Self::apply_preview_clip_format`]).
+    pub fn apply_preview_clip_settings(&mut self) {
+        if !self.preview_clip {
+            return;
+        }
+        let s = &mut self.encoding_settings;
+        s.codec = VideoCodec::H264;
+        s.encoder_preset = PREVIEW_CLIP_PRESET.to_string();
+        s.quality = PREVIEW_CLIP_CRF;
+        s.video_bitrate_kbps = None;
+        s.container = ContainerFormat::Mkv;
+        s.custom_ffmpeg_args = String::new();
+        if s.audio_mode != AudioMode::None {
+            s.audio_mode = AudioMode::Convert;
+            s.audio_codec = AudioCodec::Aac;
+            s.audio_quality = AudioQuality::High;
+        }
+        self.subtitle_settings = None;
+        self.subtitle_only = false;
+        self.burn_in_subtitle_path = None;
+    }
+
+    /// A preview clip's colour format (task #169): the output format the job
+    /// would deliver when x264 can store it (8 or 10 bits, 4:2:0 / 4:2:2 /
+    /// 4:4:4), else the 10-bit layout with the same subsampling, so a 12- or
+    /// 16-bit source still plays. Needs the source's pixel format, so it runs
+    /// after the source is resolved.
+    pub fn apply_preview_clip_format(&mut self) {
+        if !self.preview_clip {
+            return;
+        }
+        self.encoding_settings.chroma_subsampling = self.preview_clip_chroma();
+    }
+
+    /// The decision behind [`Self::apply_preview_clip_format`].
+    pub fn preview_clip_chroma(&self) -> ChromaSubsampling {
+        use crate::pixel_format::ChromaClass;
+        let selected = self.encoding_settings.effective_chroma_subsampling();
+        let delivered = selected.ffmpeg_pix_fmt().map(str::to_string).unwrap_or_else(|| {
+            crate::pixel_format::decode_pixel_format(self.input_pixel_format.as_deref()).name
+        });
+        // The pipe format is always planar YUV (an RGB or grey source is
+        // decoded into it, pixel_format.rs), so the class and depth say it all.
+        let (class, depth) = crate::pixel_format::chroma_and_depth(&delivered);
+        if depth <= 10 {
+            return selected;
+        }
+        match class {
+            ChromaClass::C420 => ChromaSubsampling::Yuv420P10,
+            ChromaClass::C422 => ChromaSubsampling::Yuv422P10,
+            ChromaClass::C444 => ChromaSubsampling::Yuv444P10,
+        }
+    }
+
     /// Fill every source fact the job left unset from its [`SourceModel`]
     /// (task #50). A value the job carries is never touched, as the old
     /// `fill_*` probes never touched one: the projection only replaces them.
@@ -3291,4 +3366,102 @@ mod video_start_tests {
         assert_eq!(j.source_audio_start(), 1.322);
     }
 
+}
+
+#[cfg(test)]
+mod preview_clip_tests {
+    use super::*;
+
+    fn job(pix: &str, selected: ChromaSubsampling) -> VideoJob {
+        let mut job: VideoJob = serde_json::from_value(serde_json::json!({
+            "id": "00000000-0000-0000-0000-000000000000",
+            "inputPath": "in.mov",
+            "outputPath": "out.mov",
+            "qtgmcParameters": {},
+            "encodingSettings": {},
+            "previewClip": true,
+        }))
+        .unwrap();
+        job.input_pixel_format = Some(pix.to_string());
+        job.encoding_settings.chroma_subsampling = selected;
+        job
+    }
+
+    /// Task #169: the flag is on the wire as `previewClip`, absent when false.
+    #[test]
+    fn the_flag_is_camel_case_and_omitted_when_false() {
+        let mut j = job("yuv420p", ChromaSubsampling::Original);
+        assert!(j.preview_clip);
+        j.preview_clip = false;
+        let v = serde_json::to_value(&j).unwrap();
+        assert!(v.get("previewClip").is_none());
+    }
+
+    /// The overrides: x264 veryfast CRF 14 in MKV, AAC unless there is no
+    /// sound, no subtitles, no custom FFmpeg arguments; custom VapourSynth kept.
+    #[test]
+    fn the_overrides() {
+        let mut j = job("yuv420p", ChromaSubsampling::Original);
+        let s = &mut j.encoding_settings;
+        s.codec = VideoCodec::ProRes4444;
+        s.container = ContainerFormat::Mov;
+        s.audio_mode = AudioMode::Passthrough;
+        s.audio_codec = AudioCodec::Flac;
+        s.custom_ffmpeg_args = "-tune film".into();
+        s.custom_vapoursynth = "clip = clip".into();
+        s.video_bitrate_kbps = Some(5000);
+        j.burn_in_subtitle_path = Some("x.srt".into());
+        j.apply_preview_clip_settings();
+        let s = &j.encoding_settings;
+        assert_eq!(s.codec, VideoCodec::H264);
+        assert_eq!(s.encoder_preset, PREVIEW_CLIP_PRESET);
+        assert_eq!(s.quality, PREVIEW_CLIP_CRF);
+        assert_eq!(s.container, ContainerFormat::Mkv);
+        assert_eq!(s.audio_mode, AudioMode::Convert);
+        assert_eq!(s.audio_codec, AudioCodec::Aac);
+        assert_eq!(s.video_bitrate_kbps, None);
+        assert!(s.custom_ffmpeg_args.is_empty());
+        assert_eq!(s.custom_vapoursynth, "clip = clip");
+        assert_eq!(j.burn_in_subtitle_path, None);
+        assert!(j.subtitle_settings.is_none());
+
+        let mut silent = job("yuv420p", ChromaSubsampling::Original);
+        silent.encoding_settings.audio_mode = AudioMode::None;
+        silent.apply_preview_clip_settings();
+        assert_eq!(silent.encoding_settings.audio_mode, AudioMode::None);
+    }
+
+    /// Without the flag nothing changes.
+    #[test]
+    fn nothing_changes_without_the_flag() {
+        let mut j = job("yuv444p16le", ChromaSubsampling::Original);
+        j.preview_clip = false;
+        j.encoding_settings.codec = VideoCodec::FFV1;
+        let before = serde_json::to_value(&j).unwrap();
+        j.apply_preview_clip_settings();
+        j.apply_preview_clip_format();
+        assert_eq!(serde_json::to_value(&j).unwrap(), before);
+    }
+
+    /// x264 stores 8 and 10 bits; anything deeper goes out at 10 bits with
+    /// the same subsampling.
+    #[test]
+    fn the_colour_format_is_one_x264_stores() {
+        use ChromaSubsampling as C;
+        for (pix, selected, want) in [
+            ("yuv420p", C::Original, C::Original),
+            ("yuv422p10le", C::Original, C::Original),
+            ("yuv444p", C::Original, C::Original),
+            ("yuv420p12le", C::Original, C::Yuv420P10),
+            ("yuv422p16le", C::Original, C::Yuv422P10),
+            ("yuv444p12le", C::Original, C::Yuv444P10),
+            ("gbrp16le", C::Original, C::Yuv444P10),
+            ("yuv444p16le", C::Yuv420, C::Yuv420),
+            ("yuv420p12le", C::Yuv422P10, C::Yuv422P10),
+        ] {
+            let mut j = job(pix, selected);
+            j.apply_preview_clip_format();
+            assert_eq!(j.encoding_settings.chroma_subsampling, want, "{pix} {selected:?}");
+        }
+    }
 }

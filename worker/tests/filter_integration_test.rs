@@ -73,6 +73,7 @@ fn create_base_job(output_name: &str) -> VideoJob {
         continuity_checked: false,
         source_has_audio: None,
         source: None,
+        preview_clip: false,
     }
 }
 
@@ -1292,6 +1293,7 @@ fn create_ivtc_base_job(output_name: &str) -> VideoJob {
         continuity_checked: false,
         source_has_audio: None,
         source: None,
+        preview_clip: false,
     }
 }
 
@@ -10939,4 +10941,76 @@ fn test_275_stereo_alignment_never_touches_the_scripts() {
     let (encode_on, preview_on) = both_scripts_with(&generator, &job).unwrap();
     assert_eq!(encode_on, encode_off, "the encode script must not change");
     assert_eq!(preview_on, preview_off, "the preview script must not change");
+}
+
+/// Task #169: a timed preview stacks the original to the left of the
+/// processed picture, at the output rate, fitted at its own display aspect.
+/// A job without the flag, and every still preview, has none of it.
+#[test]
+fn test_276_preview_clip_composite() {
+    create_output_dir();
+    let generator = ScriptGenerator::new().unwrap();
+    let mut job = create_base_job("test_276_preview_clip");
+    job.input_sar = Some("16:15".into());
+    job.qtgmc_parameters.enabled = false;
+    job.processing_pipeline = Some(ProcessingPipeline {
+        deinterlace: QTGMCParameters { enabled: false, ..QTGMCParameters::default() },
+        ..ProcessingPipeline::default()
+    });
+
+    let (encode_off, preview_off) = both_scripts_with(&generator, &job).unwrap();
+    for (name, s) in [("encode", &encode_off), ("preview", &preview_off)] {
+        assert!(!s.contains("PREVIEW_CLIP") && !s.contains("_pc_"), "{name} without the flag");
+    }
+
+    job.preview_clip = true;
+    job.apply_preview_clip_settings();
+    job.apply_preview_clip_format();
+    let (encode, preview) = both_scripts_with(&generator, &job).unwrap();
+    assert!(!preview.contains("_pc_"), "a still preview never stacks the original");
+    assert!(!encode.contains("{{PREVIEW_CLIP") && !encode.contains("{{#PREVIEW_CLIP"), "every placeholder is filled");
+    let capture = encode.find("_pc_source = clip").expect("the source is kept");
+    let passes = encode.find("_source_format = clip.format").unwrap();
+    assert!(capture < passes, "the original is the source before any pass");
+    let stack = encode.find("clip = _pc_composite(clip, _pc_source)").expect("the composite");
+    let last = encode.find("clip = _pipe_source.track_output(clip)").unwrap();
+    assert!(stack < last, "pipe_source.track_output stays the last node (test_270)");
+    for want in [
+        "num, den = 1, 1",
+        "out_sar = 1.0666666666666667",
+        "core.std.StackHorizontal([orig, proc])",
+        "dither_type=\"error_diffusion\")",
+        "16 << (fmt.bits_per_sample - 8)",
+    ] {
+        assert!(encode.contains(want), "missing {want:?}");
+    }
+    assert!(encode.contains("src.width * 1.0666666666666667 / src.height"), "the source's own SAR");
+
+    // Double-rate deinterlacing: two outputs per source frame.
+    let mut double = job.clone();
+    let qtgmc = QTGMCParameters {
+        enabled: true,
+        preset: QTGMCPreset::Fast,
+        tff: Some(true),
+        fps_divisor: Some(1),
+        ..QTGMCParameters::default()
+    };
+    double.qtgmc_parameters = qtgmc.clone();
+    double.processing_pipeline = Some(ProcessingPipeline { deinterlace: qtgmc, ..ProcessingPipeline::default() });
+    let s = std::fs::read_to_string(generator.generate(&double).unwrap()).unwrap();
+    assert!(s.contains("num, den = 2, 1"), "double rate");
+
+    // A forced display aspect gives the processed SAR from the frame size.
+    let mut forced = job.clone();
+    forced.processing_pipeline = Some(ProcessingPipeline {
+        deinterlace: QTGMCParameters { enabled: false, ..QTGMCParameters::default() },
+        crop_resize: CropResizeParameters {
+            enabled: true,
+            display_aspect: Some("16:9".into()),
+            ..CropResizeParameters::default()
+        },
+        ..ProcessingPipeline::default()
+    });
+    let s = std::fs::read_to_string(generator.generate(&forced).unwrap()).unwrap();
+    assert!(s.contains("out_sar = 1.7777777777777777 * proc.height / proc.width"), "forced DAR");
 }

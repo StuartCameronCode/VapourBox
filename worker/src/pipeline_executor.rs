@@ -362,7 +362,7 @@ use crate::comment_metadata::{self, CommentFile};
 use crate::gpu_plugin::GpuPlugin;
 use crate::hdr_metadata::HdrMetadata;
 use crate::dependency_locator::DependencyLocator;
-use crate::models::{AspectDeclaration, DeinterlaceMethod, EncoderFamily, FieldOrderSignal, LogLevel, ProcessingPipeline, ProgressInfo, SubtitleForm, SubtitleOutput, VideoCodec, VideoJob};
+use crate::models::{parse_ratio, AspectDeclaration, DeinterlaceMethod, EncoderFamily, FieldOrderSignal, LogLevel, ProcessingPipeline, ProgressInfo, SubtitleForm, SubtitleOutput, VideoCodec, VideoJob};
 use crate::pixel_format;
 use crate::source_decode;
 use crate::vspipe_exit;
@@ -458,9 +458,42 @@ pub fn preview_scale_filter(input_opts: &[String]) -> String {
 /// were. `exact=1`: FFmpeg keeps a 63x33 4:2:0 frame's chroma at 32x17, the
 /// samples pipe_source read, so this is a pointer move.
 pub fn grid_crop_filter(job: &VideoJob) -> Option<String> {
+    // A timed preview's composite stacks the padded picture to the right of
+    // the original; a crop of its right edge would cut the processed half.
+    if job.preview_clip {
+        return None;
+    }
     let g = job.grid_output()?;
     (g.encoded != g.script)
         .then(|| format!("crop={}:{}:0:0:exact=1", g.encoded.0, g.encoded.1))
+}
+
+/// The muxer options of a timed preview (task #169): Matroska writes a
+/// cluster every 5 s or 5 MB by default, so the player window would see
+/// nothing for seconds. 500 ms clusters, flushed as written, let it start
+/// within about half a second (docs/reports/task-169-live-preview-playback).
+/// Empty for every other job.
+pub fn preview_clip_muxer_args(job: &VideoJob) -> Vec<String> {
+    if !job.preview_clip {
+        return Vec::new();
+    }
+    ["-cluster_time_limit", "500", "-flush_packets", "1"]
+        .iter()
+        .map(|a| a.to_string())
+        .collect()
+}
+
+/// The aspect stamped on a timed preview's composite (task #169): two
+/// frames of the processed size side by side, so the same SAR, and twice a
+/// forced display aspect. The player halves the whole frame's aspect.
+pub fn preview_clip_aspect(decl: AspectDeclaration, preview_clip: bool) -> AspectDeclaration {
+    match decl {
+        AspectDeclaration::Dar(dar) if preview_clip => match parse_ratio(&dar) {
+            Some(d) => AspectDeclaration::Dar(format!("{:.6}", 2.0 * d)),
+            None => AspectDeclaration::None,
+        },
+        other => other,
+    }
 }
 
 /// The job-log line for a picture left interlaced that the output cannot
@@ -1540,6 +1573,7 @@ impl PipelineExecutor {
                 args.extend(["-movflags".to_string(), "+faststart".to_string()]);
             }
         }
+        args.extend(preview_clip_muxer_args(job));
 
         // Declare the output's aspect ratio. The Y4M pipe from vspipe strips it,
         // so it has to be re-applied whatever the pipeline did — including when
@@ -1566,7 +1600,7 @@ impl PipelineExecutor {
         // its output time). See `VideoJob::output_video_delay`.
         vf.extend(video_delay_filters(job));
 
-        match pipeline.output_aspect(input_sar) {
+        match preview_clip_aspect(pipeline.output_aspect(input_sar), job.preview_clip) {
             AspectDeclaration::Sar(sar) => {
                 // '/' as the ratio separator — ':' is ffmpeg's filter option separator.
                 vf.push(format!("setsar={}", sar.replace(':', "/")));
@@ -3909,6 +3943,7 @@ mod tests {
                 args.extend(["-movflags".to_string(), "+faststart".to_string()]);
             }
         }
+        args.extend(preview_clip_muxer_args(job));
 
         // Colour tags. This helper duplicates build_ffmpeg_args rather than
         // calling it, so anything added there has to be added here too — the
@@ -4093,6 +4128,7 @@ mod tests {
             continuity_checked: false,
             source_has_audio: None,
             source: None,
+            preview_clip: false,
         }
     }
 
@@ -4408,6 +4444,75 @@ mod tests {
         let args = build_ffmpeg_args_for_test(&job);
         assert!(!has_arg_pair(&args, "-tag:v", "hvc1"), "H.264 must not be tagged hvc1");
         assert!(has_arg_pair(&args, "-movflags", "+faststart"));
+    }
+
+    fn preview_clip_job() -> VideoJob {
+        let mut job = create_test_job("preview.mkv");
+        job.preview_clip = true;
+        job.encoding_settings.codec = VideoCodec::ProRes422;
+        job.encoding_settings.container = ContainerFormat::Mov;
+        job.encoding_settings.custom_ffmpeg_args = "-c:v libx265".into();
+        job.apply_preview_clip_settings();
+        job.apply_preview_clip_format();
+        job
+    }
+
+    /// Task #169: a timed preview is x264 in MKV whatever the output says,
+    /// written in 500 ms clusters, with nothing of the Custom FFmpeg Arguments.
+    #[test]
+    fn a_preview_clip_encodes_x264_into_matroska_as_it_goes() {
+        let job = preview_clip_job();
+        let args = build_ffmpeg_args_for_test(&job);
+        assert!(has_arg_pair(&args, "-c:v", "libx264"));
+        assert!(has_arg_pair(&args, "-preset", "veryfast"));
+        assert!(has_arg_pair(&args, "-cluster_time_limit", "500"));
+        assert!(has_arg_pair(&args, "-flush_packets", "1"));
+        assert!(!args.iter().any(|a| a == "libx265"), "custom arguments dropped");
+        assert_eq!(job.encoding_settings.container, ContainerFormat::Mkv);
+    }
+
+    /// Every other job keeps its arguments: no Matroska options, and the
+    /// grid crop and aspect untouched.
+    #[test]
+    fn a_preview_clip_changes_nothing_in_other_jobs() {
+        let mut job = create_test_job("out.mkv");
+        job.encoding_settings.container = ContainerFormat::Mkv;
+        let args = build_ffmpeg_args_for_test(&job);
+        assert!(!args.iter().any(|a| a == "-cluster_time_limit" || a == "-flush_packets"));
+        assert!(preview_clip_muxer_args(&job).is_empty());
+        let dar = AspectDeclaration::Dar("16/9".into());
+        assert_eq!(preview_clip_aspect(dar.clone(), false), dar);
+        let sar = AspectDeclaration::Sar("16:15".into());
+        assert_eq!(preview_clip_aspect(sar.clone(), true), sar, "each half keeps the SAR");
+        assert_eq!(preview_clip_aspect(AspectDeclaration::None, true), AspectDeclaration::None);
+    }
+
+    /// The composite is two frames wide: a forced display aspect doubles.
+    #[test]
+    fn a_preview_clip_doubles_a_forced_display_aspect() {
+        assert_eq!(
+            preview_clip_aspect(AspectDeclaration::Dar("16/9".into()), true),
+            AspectDeclaration::Dar("3.555556".into())
+        );
+        assert_eq!(
+            preview_clip_aspect(AspectDeclaration::Dar("4:3".into()), true),
+            AspectDeclaration::Dar("2.666667".into())
+        );
+    }
+
+    /// The encoder's grid crop would cut the processed half's right edge.
+    #[test]
+    fn a_preview_clip_is_never_grid_cropped() {
+        let mut job = create_test_job("preview.mkv");
+        job.input_width = Some(1279);
+        job.input_height = Some(719);
+        job.input_pixel_format = Some("yuv420p".into());
+        job.encoding_settings.codec = VideoCodec::FFV1;
+        job.encoding_settings.container = ContainerFormat::Mkv;
+        job.detected_field_order = None;
+        assert!(grid_crop_filter(&job).is_some(), "an off-grid picture is cropped back");
+        job.preview_clip = true;
+        assert_eq!(grid_crop_filter(&job), None);
     }
 
     #[test]
