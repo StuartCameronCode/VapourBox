@@ -1,7 +1,7 @@
 name: vapourbox
 description: "Video processing and cleanup powered by VapourSynth"
 publish_to: 'none'
-version: 1.9.0+44
+version: 1.10.0+45
 
 environment:
   sdk: ^3.6.2
