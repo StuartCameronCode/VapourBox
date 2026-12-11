@@ -64,7 +64,7 @@ class TimedPreviewController extends ChangeNotifier {
         _host = host ?? MultiWindowPreviewHost(),
         _scratchRoot = scratchRoot ?? TempDirectoryService.instance.resolve,
         _prefs = prefs ?? SharedPreferences.getInstance {
-    _closedSub = _host.closed.listen((_) => _onWindowClosed());
+    _closedSub = _host.closed.listen((_) => _windowClosing = _onWindowClosed());
   }
 
   final JobRunner Function() _runnerFactory;
@@ -85,6 +85,12 @@ class TimedPreviewController extends ChangeNotifier {
   bool _encoding = false;
   bool _disposed = false;
   String? _lastError;
+  Future<void> _windowClosing = Future<void>.value();
+
+  /// Completes when the last window close has been handled (encode stopped,
+  /// clip deleted); for tests.
+  @visibleForTesting
+  Future<void> get windowCloseHandled => _windowClosing;
 
   /// The Preview button's length, in seconds.
   int get seconds => _seconds;
@@ -274,6 +280,12 @@ class TimedPreviewController extends ChangeNotifier {
     await _host.close();
     await _deleteClip();
     await _deleteScratch();
+  }
+
+  @override
+  void notifyListeners() {
+    // An encode or a window close can finish after the app disposed us.
+    if (!_disposed) super.notifyListeners();
   }
 
   @override

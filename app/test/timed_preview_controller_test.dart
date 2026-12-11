@@ -132,6 +132,7 @@ void main() {
     await controller.start(request());
     final clip = File(runner.started.single.outputPath)..writeAsStringSync('x');
     await host.userCloses();
+    await controller.windowCloseHandled;
     expect(runner.cancelCount, 1);
     expect(clip.existsSync(), isFalse);
     expect(controller.isEncoding, isFalse);
