@@ -13,6 +13,10 @@ abstract interface class PreviewPlayer {
   Future<void> seek(double seconds);
   Future<void> setMuted(bool muted);
 
+  /// Shows the next ([forward]) or previous frame, paused (mpv's
+  /// `frame-step` / `frame-back-step`).
+  Future<void> stepFrame({required bool forward});
+
   /// Stops and closes the file, so it can be deleted (Windows refuses while
   /// it is open). The player stays usable: [open] starts again.
   Future<void> stop();
@@ -89,6 +93,10 @@ class MediaKitPreviewPlayer implements PreviewPlayer {
 
   @override
   Future<void> setMuted(bool muted) => _player.setVolume(muted ? 0 : 100);
+
+  @override
+  Future<void> stepFrame({required bool forward}) =>
+      _native.command([forward ? 'frame-step' : 'frame-back-step']);
 
   @override
   Future<void> stop() => _player.stop();

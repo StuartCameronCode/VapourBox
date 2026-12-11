@@ -62,6 +62,13 @@ class FakePlayer implements PreviewPlayer {
   }
 
   @override
+  Future<void> stepFrame({required bool forward}) async {
+    calls.add(forward ? 'frame +' : 'frame -');
+    isPlayingNow = false;
+    pos = (pos + (forward ? 0.04 : -0.04)).clamp(0, 1e9).toDouble();
+  }
+
+  @override
   Future<void> stop() async {
     calls.add('stop');
     opened = null;
@@ -148,6 +155,24 @@ void main() {
       await model.load(clip);
       await model.unload();
       expect(player.calls, isNot(contains('stop')));
+    });
+
+    test('frame steps pause, and stop at the encoded edge', () async {
+      await model.load(clip);
+      await model.updateStatus(status(3));
+      expect(player.isPlayingNow, isTrue);
+      await model.stepFrame(forward: true);
+      expect(player.isPlayingNow, isFalse);
+      expect(player.calls.last, 'frame +');
+      await model.tick();
+      expect(player.isPlayingNow, isFalse, reason: 'stays paused');
+      player.pos = 2.6; // the seek limit: 0.5 s before the 3.1 s encoded
+      await model.tick();
+      final before = player.calls.length;
+      await model.stepFrame(forward: true);
+      expect(player.calls.length, before, reason: 'nothing encoded past here');
+      await model.stepFrame(forward: false);
+      expect(player.calls.last, 'frame -');
     });
 
     test('waits for a file with data', () async {
@@ -402,6 +427,49 @@ void main() {
       expect(proc.left, closeTo(orig.left - orig.width / 2, 0.01));
       // The box: the area above the controls, 1000 px wide.
       expect(orig.width / 2, closeTo(1000, 0.01));
+    });
+
+    testWidgets('after clicking the controls, Space still pauses / resumes, '
+        '← / → step frames and Esc closes', (tester) async {
+      var closed = false;
+      await pump(tester, onClose: () => closed = true);
+      await tester.runAsync(() async {
+        await model.load(clip);
+        await model.updateStatus(status(5, complete: true));
+      });
+      await tester.pump();
+      // Clicks that would otherwise take the keyboard focus.
+      await tester.tap(find.byKey(const Key('timed-preview-loop')));
+      await tester.tap(find.byKey(const Key('timed-preview-slider')));
+      await tester.pump();
+      await tester.runAsync(() async => model.seek(1));
+      await tester.pump();
+      player.calls.clear();
+
+      expect(player.isPlayingNow, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(player.isPlayingNow, isFalse, reason: 'Space paused, not the Loop button');
+      expect(model.loop, isFalse, reason: 'only the click toggled loop');
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(player.isPlayingNow, isTrue);
+
+      player.calls.clear();
+      await tester.runAsync(() async {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      });
+      await tester.pump();
+      expect(player.calls.where((c) => c.startsWith('frame')),
+          ['frame +', 'frame +', 'frame -']);
+      expect(player.isPlayingNow, isFalse, reason: 'stepping pauses');
+      expect(player.calls.where((c) => c.startsWith('seek')), isEmpty,
+          reason: 'not the slider moving');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      expect(closed, isTrue);
     });
 
     testWidgets('Esc closes', (tester) async {

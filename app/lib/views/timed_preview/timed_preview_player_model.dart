@@ -303,6 +303,21 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
 
   Future<void> stepBy(double seconds) => seek(_position + seconds);
 
+  /// One frame on ([forward]) or back, paused, within what is encoded.
+  Future<void> stepFrame({required bool forward}) async {
+    if (!_opened) return;
+    _waiting = false;
+    _userPaused = true;
+    _ended = false;
+    if (_playing) await player.pause();
+    if (forward && !complete && _position >= seekLimit) {
+      _sync();
+      return;
+    }
+    await player.stepFrame(forward: forward);
+    _sync();
+  }
+
   Future<void> setMuted(bool value) async {
     _muted = value;
     notifyListeners();

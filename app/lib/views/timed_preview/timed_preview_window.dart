@@ -12,8 +12,10 @@ import 'video_comparison_view.dart';
 /// seek slider showing how much is encoded, the time, mute, loop and the
 /// Original / Split / Processed modes, and the recent clips down the side,
 /// to switch between and rename. Keys: Space play/pause, B / S / P the
-/// modes, M mute, ← / → a second back or on, ↑ / ↓ the newer or older clip,
-/// Esc close.
+/// modes, M mute, ← / → a frame back or on (paused), ↑ / ↓ the newer or
+/// older clip, Esc close. The keys work whatever was clicked: the controls
+/// and the list never take the keyboard focus (a focused button would take
+/// Space, the slider the arrows).
 class TimedPreviewWindow extends StatefulWidget {
   const TimedPreviewWindow({
     super.key,
@@ -63,7 +65,8 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
   }
 
   Map<ShortcutActivator, VoidCallback> get _bindings => {
-        const SingleActivator(LogicalKeyboardKey.space): model.togglePlay,
+        const SingleActivator(LogicalKeyboardKey.space, includeRepeats: false):
+            model.togglePlay,
         const SingleActivator(LogicalKeyboardKey.keyB): () =>
             model.setViewMode(ComparisonViewMode.original),
         const SingleActivator(LogicalKeyboardKey.keyS): () =>
@@ -72,11 +75,14 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
             model.setViewMode(ComparisonViewMode.processed),
         const SingleActivator(LogicalKeyboardKey.keyM): () =>
             model.setMuted(!model.muted),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => model.stepBy(-1),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () => model.stepBy(1),
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+            model.stepFrame(forward: false),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+            model.stepFrame(forward: true),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => _selectNeighbour(-1),
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _selectNeighbour(1),
-        const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
+        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+            widget.onClose,
       };
 
   void _selectNeighbour(int step) {
@@ -135,13 +141,13 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
                   child: Column(
                     children: [
                       Expanded(child: _picture()),
-                      _controls(context),
+                      ExcludeFocus(child: _controls(context)),
                     ],
                   ),
                 ),
                 // The controls need ~840 px; a narrower window drops the list.
                 if (model.clips.isNotEmpty && box.maxWidth >= TimedPreviewWindow.minWidthForClips)
-                  _clipList(context),
+                  ExcludeFocus(child: _clipList(context)),
               ],
             )),
           ),

@@ -2503,7 +2503,10 @@ sound, in a second window while it is written. Rules:
   (SIGBUS in mpv's `send_event`). Each runner intercepts the close
   (`PreviewWindowCloser` on macOS, a `WM_CLOSE` subclass on Windows,
   `delete-event` on Linux) and sends `closeRequested`; never make `close`
-  destroy the window.
+  destroy the window. Its keys (Space pause/resume, ← / → a frame, via
+  mpv's `frame-step` / `frame-back-step`, Esc close) are bound at the
+  window's root, and the controls and clip list sit in `ExcludeFocus` so a
+  click never moves them to a button (Space) or the slider (arrows).
 - **Playing a growing file:** mpv opens it as `appending://` with a 1 GiB
   demuxer cache. `TimedPreviewBuffering` decides: start once
   `min(T, max(1, T(1−speed)) + 0.5)` s are encoded (a slow encode waits for
