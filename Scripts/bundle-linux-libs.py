@@ -112,6 +112,34 @@ def main():
             print(f"  RUNPATH $ORIGIN on {os.path.basename(seed)}")
     print(f"bundled {len(wanted)} libraries, {total / 1e6:.1f} MB")
 
+    # Each library's licence travels with it: the Ubuntu package's own
+    # copyright file, under licenses/linux-libraries/<package>.copyright.
+    notices = os.path.join(package, "licenses", "linux-libraries")
+    os.makedirs(notices, exist_ok=True)
+    packages = set()
+    for name, resolved in sorted(wanted.items()):
+        owner = subprocess.run(["dpkg", "-S", os.path.realpath(resolved)],
+                               capture_output=True, text=True)
+        if owner.returncode != 0:
+            owner = subprocess.run(["dpkg", "-S", resolved], capture_output=True, text=True)
+        if owner.returncode != 0:
+            print(f"ERROR: no package owns {resolved}, so its licence is unknown")
+            return 1
+        packages.add(owner.stdout.split(":")[0].strip())
+    for pkg in sorted(packages):
+        src = f"/usr/share/doc/{pkg}/copyright"
+        if not os.path.isfile(src):
+            print(f"ERROR: {src} missing: {pkg}'s licence would not be shipped")
+            return 1
+        shutil.copyfile(src, os.path.join(notices, f"{pkg}.copyright"))
+    with open(os.path.join(notices, "README.txt"), "w", encoding="utf-8") as f:
+        f.write("Libraries copied from Ubuntu into lib/ for the timed preview's player\n"
+                "(libmpv and what it needs), with each Ubuntu package's copyright file.\n"
+                "Their source is in Ubuntu's archive under the same package names.\n\n")
+        for name, resolved in sorted(wanted.items()):
+            f.write(f"{name}\n")
+    print(f"licences of {len(packages)} packages in licenses/linux-libraries/")
+
     # Check: everything resolves, and libmpv from the bundle. LD_LIBRARY_PATH
     # is cleared so the check sees what a user's machine would.
     env = {k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"}

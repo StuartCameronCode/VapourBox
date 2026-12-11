@@ -688,6 +688,18 @@ class _AboutDialogState extends State<AboutDialog> {
                         url: 'https://github.com/facebook/zstd',
                       ),
                       _ComponentTile(
+                        name: 'mpv (libmpv)',
+                        license: 'LGPL 2.1+ (macOS, Windows); GPL 2.0+ (Linux)',
+                        copyright: 'The mpv contributors',
+                        url: 'https://github.com/mpv-player/mpv',
+                      ),
+                      _ComponentTile(
+                        name: 'media_kit',
+                        license: 'MIT',
+                        copyright: 'Hitesh Kumar Saini',
+                        url: 'https://github.com/media-kit/media-kit',
+                      ),
+                      _ComponentTile(
                         name: 'Flutter',
                         license: 'BSD 3-Clause',
                         copyright: 'The Flutter Authors',
