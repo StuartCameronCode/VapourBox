@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:rhttp/rhttp.dart';
@@ -18,10 +21,27 @@ import 'services/whats_new_service.dart';
 import 'viewmodels/main_viewmodel.dart';
 import 'views/dependency_download_dialog.dart';
 import 'views/main_window.dart';
+import 'views/timed_preview/timed_preview_app.dart';
+import 'views/timed_preview/timed_preview_player_model.dart';
+import 'services/timed_preview/timed_preview_protocol.dart';
 import 'views/update_available_dialog.dart';
 
-void main() async {
+Future<void> main() => runVapourBox();
+
+/// The app's main, with [onPlayerWindow] for a development check of the
+/// timed preview's player window (tool/timed_preview_check.dart).
+Future<void> runVapourBox({
+  void Function(TimedPreviewPlayerModel model)? onPlayerWindow,
+}) async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // The timed preview's player window (task #169) is a second engine running
+  // this same main(); it has a window of its own and none of what follows.
+  final windowArgs = await windowArguments();
+  if (windowArgs['kind'] == timedPreviewWindowKind) {
+    await runTimedPreviewWindow(windowArgs, onModel: onPlayerWindow);
+    return;
+  }
 
   // Initialize rhttp (required for Rust FFI on Windows)
   await Rhttp.init();
@@ -73,6 +93,19 @@ void main() async {
   });
 
   runApp(const VapourBoxApp());
+}
+
+/// The arguments desktop_multi_window created this engine's window with;
+/// empty for the main window.
+Future<Map<String, dynamic>> windowArguments() async {
+  try {
+    final window = await WindowController.fromCurrentEngine();
+    if (window.arguments.isEmpty) return const {};
+    final decoded = jsonDecode(window.arguments);
+    return decoded is Map<String, dynamic> ? decoded : const {};
+  } catch (_) {
+    return const {};
+  }
 }
 
 class VapourBoxApp extends StatefulWidget {
@@ -315,7 +348,9 @@ class _AppStartupWrapperState extends State<AppStartupWrapper> {
     // AdvancedModeService is provided above the MaterialApp, so it is in scope
     // here and in every dialog route without being repeated.
     return ChangeNotifierProvider(
-      create: (_) => MainViewModel(),
+      // The Preview button's saved length and a sweep of clips an earlier
+      // session left behind (task #169).
+      create: (_) => MainViewModel()..timedPreview.initialize(),
       child: const MainWindow(),
     );
   }

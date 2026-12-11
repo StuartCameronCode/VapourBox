@@ -1,0 +1,298 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vapourbox/services/timed_preview/timed_preview_protocol.dart';
+import 'package:vapourbox/views/timed_preview/preview_player.dart';
+import 'package:vapourbox/views/timed_preview/timed_preview_player_model.dart';
+import 'package:vapourbox/views/timed_preview/timed_preview_window.dart';
+import 'package:vapourbox/widgets/comparison_view_mode.dart';
+
+/// A player that does what it is told and nothing else; [advance] plays.
+class FakePlayer implements PreviewPlayer {
+  final calls = <String>[];
+  String? opened;
+  double pos = 0;
+  bool isPlayingNow = false;
+  bool eof = false;
+  bool muted = false;
+  double length = 0;
+  double? aspect = 32 / 9;
+
+  /// Plays [seconds], stopping (at EOF) at [readTo].
+  void advance(double seconds, {required double readTo}) {
+    if (!isPlayingNow) return;
+    pos += seconds;
+    if (pos >= readTo) {
+      pos = readTo;
+      isPlayingNow = false;
+      eof = true;
+    }
+  }
+
+  @override
+  Future<void> open(String path) async {
+    calls.add('open');
+    opened = path;
+  }
+
+  @override
+  Future<void> play() async {
+    calls.add('play');
+    isPlayingNow = true;
+    eof = false;
+  }
+
+  @override
+  Future<void> pause() async {
+    calls.add('pause');
+    isPlayingNow = false;
+  }
+
+  @override
+  Future<void> seek(double seconds) async {
+    calls.add('seek ${seconds.toStringAsFixed(2)}');
+    pos = seconds;
+    eof = false;
+  }
+
+  @override
+  Future<void> setMuted(bool value) async {
+    calls.add('muted $value');
+    muted = value;
+  }
+
+  @override
+  double get position => pos;
+  @override
+  bool get isPlaying => isPlayingNow;
+  @override
+  double get duration => length;
+  @override
+  Future<bool> atEnd() async => eof;
+  @override
+  Future<double?> displayAspect() async => aspect;
+  @override
+  Widget video({Key? key}) => ColoredBox(key: key, color: Colors.grey);
+  @override
+  Future<void> dispose() async {}
+}
+
+const clip = TimedPreviewLoad(
+  clipId: 'a',
+  path: '/tmp/a.mkv',
+  title: 'a.mp4',
+  totalSeconds: 5,
+  viewMode: 'split',
+);
+
+TimedPreviewStatus status(double encoded, {double speed = 2, bool complete = false, String? error}) =>
+    TimedPreviewStatus(
+      clipId: 'a',
+      encodedSeconds: encoded,
+      speed: speed,
+      fps: 50,
+      eta: 1,
+      complete: complete,
+      error: error,
+    );
+
+void main() {
+  late FakePlayer player;
+  late TimedPreviewPlayerModel model;
+
+  setUp(() {
+    player = FakePlayer();
+    model = TimedPreviewPlayerModel(player, fileHasData: (_) => true);
+  });
+
+  group('the player window model', () {
+    test('opens and plays once enough is encoded', () async {
+      await model.load(clip);
+      await model.updateStatus(status(1.0));
+      expect(player.opened, isNull, reason: '1.5 s needed at 2x');
+      await model.updateStatus(status(1.6));
+      expect(player.opened, '/tmp/a.mkv');
+      expect(player.calls, containsAllInOrder(['open', 'play']));
+      expect(model.started, isTrue);
+    });
+
+    test('waits for a file with data', () async {
+      model = TimedPreviewPlayerModel(player, fileHasData: (_) => false);
+      await model.load(clip);
+      await model.updateStatus(status(5, complete: true));
+      expect(player.opened, isNull);
+    });
+
+    test('waits at the encoded edge and resumes a second later', () async {
+      await model.load(clip);
+      await model.updateStatus(status(2));
+      player.advance(1.8, readTo: 10);
+      await model.tick();
+      expect(model.waiting, isTrue);
+      expect(player.isPlayingNow, isFalse);
+      expect(model.statusText, startsWith('Buffering'));
+      await model.updateStatus(status(2.5));
+      expect(model.waiting, isTrue, reason: 'only 0.7 s ahead');
+      await model.updateStatus(status(2.9));
+      expect(model.waiting, isFalse);
+      expect(player.isPlayingNow, isTrue);
+      expect(player.calls.last, 'play');
+      expect(player.calls, contains('seek 1.80'));
+    });
+
+    test('revives mpv after it gave up at the edge', () async {
+      await model.load(clip);
+      await model.updateStatus(status(2, speed: 10));
+      // mpv stops at what it had read, before the model's edge margin.
+      player.advance(0.5, readTo: 0.5);
+      expect(player.eof, isTrue);
+      expect(player.isPlayingNow, isFalse);
+      await model.tick();
+      expect(player.isPlayingNow, isTrue, reason: 'more is written: seek + play');
+      expect(player.calls.reversed.take(2), ['play', 'seek 0.50']);
+    });
+
+    test('loops at the end, using the file length once complete', () async {
+      await model.load(clip);
+      await model.updateStatus(status(5, complete: true));
+      player.length = 4.17;
+      expect(model.total, 4.17);
+      player.advance(5, readTo: 4.16);
+      await model.tick();
+      expect(player.calls.reversed.take(2), ['play', 'seek 0.00']);
+    });
+
+    test('with loop off it stays at the end; Play starts again', () async {
+      await model.load(clip);
+      model.setLoop(false);
+      await model.updateStatus(status(5, complete: true));
+      player.length = 5;
+      player.advance(5, readTo: 5);
+      await model.tick();
+      await model.tick();
+      expect(player.isPlayingNow, isFalse);
+      await model.togglePlay();
+      expect(player.isPlayingNow, isTrue);
+      expect(player.calls, contains('seek 0.00'));
+    });
+
+    test('seeks are clamped to what is encoded', () async {
+      await model.load(clip);
+      await model.updateStatus(status(3));
+      await model.seek(4.5);
+      expect(player.pos, 2.5);
+      await model.updateStatus(status(5, complete: true));
+      player.length = 5;
+      await model.seek(4.5);
+      expect(player.pos, 4.5);
+    });
+
+    test('mute reaches the player, before and after it opens', () async {
+      await model.load(clip);
+      await model.setMuted(true);
+      await model.updateStatus(status(5, complete: true));
+      expect(player.muted, isTrue);
+      await model.setMuted(false);
+      expect(player.muted, isFalse);
+    });
+
+    test('a new clip starts again; a late status of the old one is ignored', () async {
+      await model.load(clip);
+      await model.updateStatus(status(5, complete: true));
+      await model.load(const TimedPreviewLoad(
+          clipId: 'b', path: '/tmp/b.mkv', title: 'b', totalSeconds: 2, viewMode: 'processed'));
+      expect(model.started, isFalse);
+      expect(model.viewMode, ComparisonViewMode.processed);
+      await model.updateStatus(status(5, complete: true));
+      expect(model.complete, isFalse, reason: "clip a's status");
+    });
+
+    test('an error is shown', () async {
+      await model.load(clip);
+      await model.updateStatus(status(0, error: 'The VapourSynth script failed: boom'));
+      expect(model.statusText, contains('boom'));
+      expect(player.opened, isNull);
+    });
+  });
+
+  group('the player window', () {
+    Future<void> pump(WidgetTester tester, {VoidCallback? onClose}) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 700));
+      await tester.pumpWidget(MaterialApp(
+        home: TimedPreviewWindow(
+          model: model,
+          onClose: onClose ?? () {},
+          tickInterval: Duration.zero,
+        ),
+      ));
+    }
+
+    testWidgets('shows the status until the clip starts', (tester) async {
+      await pump(tester);
+      await tester.runAsync(() async {
+        await model.load(clip);
+        await model.updateStatus(status(0.4, speed: 0.5));
+      });
+      await tester.pump();
+      expect(find.byKey(const Key('timed-preview-placeholder')), findsOneWidget);
+      expect(find.textContaining('Encoding 8%'), findsOneWidget);
+    });
+
+    testWidgets('Split shows both halves; B / P one; M mutes; Space pauses',
+        (tester) async {
+      await pump(tester);
+      await tester.runAsync(() async {
+        await model.load(clip);
+        await model.updateStatus(status(5, complete: true));
+      });
+      await tester.pump();
+      expect(find.byKey(const ValueKey('original-half')), findsOneWidget);
+      expect(find.byKey(const ValueKey('processed-half')), findsOneWidget);
+      expect(find.byKey(const Key('timed-preview-divider')), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await tester.pump();
+      expect(model.viewMode, ComparisonViewMode.original);
+      expect(find.byKey(const ValueKey('processed-half')), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('original-half')), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+      await tester.pump();
+      expect(player.muted, isTrue);
+      expect(find.byIcon(Icons.volume_off), findsOneWidget);
+
+      expect(player.isPlayingNow, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(player.isPlayingNow, isFalse);
+    });
+
+    testWidgets('each half is the matching side of the frame', (tester) async {
+      await pump(tester);
+      await tester.runAsync(() async {
+        await model.load(clip);
+        await model.updateStatus(status(5, complete: true));
+        await model.tick();
+      });
+      await tester.pump();
+      // Each copy is the whole 32:9 frame, clipped to a 16:9 box: the
+      // original's at the box, the processed one shifted left by a half.
+      final orig = tester.getRect(find.byKey(const ValueKey('original-half')));
+      final proc = tester.getRect(find.byKey(const ValueKey('processed-half')));
+      expect(orig.width / orig.height, closeTo(32 / 9, 0.01));
+      expect(proc.size, orig.size);
+      expect(proc.left, closeTo(orig.left - orig.width / 2, 0.01));
+      // The box: the area above the controls, 1000 px wide.
+      expect(orig.width / 2, closeTo(1000, 0.01));
+    });
+
+    testWidgets('Esc closes', (tester) async {
+      var closed = false;
+      await pump(tester, onClose: () => closed = true);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      expect(closed, isTrue);
+    });
+  });
+}

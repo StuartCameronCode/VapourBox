@@ -104,6 +104,11 @@ enum AppShortcut {
     AppShortcutGroup.preview,
     LogicalKeyboardKey.keyP,
   ),
+  timedPreview(
+    'Play a timed preview of the processed video',
+    AppShortcutGroup.preview,
+    LogicalKeyboardKey.space,
+  ),
   zoomIn(
     'Zoom in',
     AppShortcutGroup.zoom,
@@ -229,6 +234,7 @@ enum AppShortcut {
   String tooltipFor(String description) => '$description ($keyLabel)';
 
   static String _keyName(LogicalKeyboardKey key) {
+    if (key == LogicalKeyboardKey.space) return 'Space';
     if (key == LogicalKeyboardKey.arrowLeft) return '←';
     if (key == LogicalKeyboardKey.arrowRight) return '→';
     if (key == LogicalKeyboardKey.arrowUp) return '↑';
