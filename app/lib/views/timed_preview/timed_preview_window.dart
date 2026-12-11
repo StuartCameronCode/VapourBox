@@ -56,12 +56,45 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
     if (widget.tickInterval > Duration.zero) {
       _timer = Timer.periodic(widget.tickInterval, (_) => model.tick());
     }
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
   }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
     _timer?.cancel();
     super.dispose();
+  }
+
+  ModalRoute<Object?>? _route;
+
+  /// The window's keys, taken from the keyboard itself rather than through
+  /// the focus tree: hiding the window moves Flutter's focus to the root
+  /// (the engine's view goes inactive) and showing it again did not always
+  /// give it back, so focus-bound shortcuts went dead until something was
+  /// clicked. Not while a dialog (Rename) is open or text is being typed.
+  bool _onKey(KeyEvent event) {
+    if (!mounted || event is KeyUpEvent) return false;
+    if (_route != null && !_route!.isCurrent) return false;
+    final focused = FocusManager.instance.primaryFocus?.context;
+    if (focused != null &&
+        (focused.widget is EditableText ||
+            focused.findAncestorWidgetOfExactType<EditableText>() != null)) {
+      return false;
+    }
+    for (final entry in _bindings.entries) {
+      if (entry.key.accepts(event, HardwareKeyboard.instance)) {
+        entry.value();
+        return true;
+      }
+    }
+    return false;
   }
 
   Map<ShortcutActivator, VoidCallback> get _bindings => {
@@ -79,8 +112,10 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
             model.stepFrame(forward: false),
         const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
             model.stepFrame(forward: true),
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _selectNeighbour(-1),
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _selectNeighbour(1),
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+            _selectNeighbour(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+            _selectNeighbour(1),
         const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
             widget.onClose,
       };
@@ -92,7 +127,8 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
 
   Future<void> _rename(TimedPreviewClipInfo info) async {
     final controller = TextEditingController(text: info.name)
-      ..selection = TextSelection(baseOffset: 0, extentOffset: info.name.length);
+      ..selection =
+          TextSelection(baseOffset: 0, extentOffset: info.name.length);
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
@@ -126,31 +162,30 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
 
   @override
   Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: _bindings,
-      child: Focus(
-        autofocus: true,
-        child: ListenableBuilder(
-          listenable: model,
-          builder: (context, _) => Scaffold(
-            backgroundColor: Colors.black,
-            body: LayoutBuilder(builder: (context, box) => Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Column(
+    return Focus(
+      autofocus: true,
+      child: ListenableBuilder(
+        listenable: model,
+        builder: (context, _) => Scaffold(
+          backgroundColor: Colors.black,
+          body: LayoutBuilder(
+              builder: (context, box) => Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(child: _picture()),
-                      ExcludeFocus(child: _controls(context)),
+                      Expanded(
+                        child: Column(
+                          children: [
+                            Expanded(child: _picture()),
+                            ExcludeFocus(child: _controls(context)),
+                          ],
+                        ),
+                      ),
+                      // The controls need ~840 px; a narrower window drops the list.
+                      if (model.clips.isNotEmpty &&
+                          box.maxWidth >= TimedPreviewWindow.minWidthForClips)
+                        ExcludeFocus(child: _clipList(context)),
                     ],
-                  ),
-                ),
-                // The controls need ~840 px; a narrower window drops the list.
-                if (model.clips.isNotEmpty && box.maxWidth >= TimedPreviewWindow.minWidthForClips)
-                  ExcludeFocus(child: _clipList(context)),
-              ],
-            )),
-          ),
+                  )),
         ),
       ),
     );
@@ -202,10 +237,12 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
               child: Tooltip(
-                message: 'The last ${model.clips.length > 1 ? 'clips' : 'clip'} of this '
+                message:
+                    'The last ${model.clips.length > 1 ? 'clips' : 'clip'} of this '
                     'video, to compare settings (↑ / ↓). Cleared when another '
                     'video is selected or the app closes.',
-                child: Text('Recent clips', style: Theme.of(context).textTheme.titleSmall),
+                child: Text('Recent clips',
+                    style: Theme.of(context).textTheme.titleSmall),
               ),
             ),
             Expanded(
@@ -217,7 +254,8 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
                       dense: true,
                       selected: info.clipId == playing,
                       selectedTileColor: scheme.secondaryContainer,
-                      title: Text(info.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      title: Text(info.name,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Text(
                         '${model.clipState(info)}\n${info.title}',
                         maxLines: 2,
@@ -256,7 +294,8 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
     final total = model.total;
     final max = total > 0 ? total : 1.0;
     final value = (_dragging ?? model.position).clamp(0.0, max).toDouble();
-    final encodedFraction = (model.complete ? total : model.encoded).clamp(0.0, max);
+    final encodedFraction =
+        (model.complete ? total : model.encoded).clamp(0.0, max);
     final status = model.statusText;
     return Material(
       color: scheme.surface,
@@ -269,9 +308,13 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
               children: [
                 IconButton(
                   key: const Key('timed-preview-play'),
-                  tooltip: model.playing || model.waiting ? 'Pause (Space)' : 'Play (Space)',
+                  tooltip: model.playing || model.waiting
+                      ? 'Pause (Space)'
+                      : 'Play (Space)',
                   onPressed: model.started ? model.togglePlay : null,
-                  icon: Icon(model.playing || model.waiting ? Icons.pause : Icons.play_arrow),
+                  icon: Icon(model.playing || model.waiting
+                      ? Icons.pause
+                      : Icons.play_arrow),
                 ),
                 Expanded(
                   child: Slider(
@@ -280,7 +323,8 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
                     max: max,
                     secondaryTrackValue: encodedFraction.toDouble(),
                     onChanged: model.started
-                        ? (v) => setState(() => _dragging = v.clamp(0.0, model.seekLimit))
+                        ? (v) => setState(
+                            () => _dragging = v.clamp(0.0, model.seekLimit))
                         : null,
                     onChangeEnd: (v) {
                       setState(() => _dragging = null);
@@ -291,7 +335,8 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
                 Text(
                   '${_time(value)} / ${_time(total)}',
                   key: const Key('timed-preview-time'),
-                  style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
+                  style: const TextStyle(
+                      fontFeatures: [FontFeature.tabularFigures()]),
                 ),
                 IconButton(
                   key: const Key('timed-preview-mute'),
@@ -310,7 +355,8 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
                 SegmentedButton<ComparisonViewMode>(
                   key: const Key('timed-preview-mode'),
                   showSelectedIcon: false,
-                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                  style:
+                      const ButtonStyle(visualDensity: VisualDensity.compact),
                   segments: [
                     for (final mode in ComparisonViewMode.values)
                       ButtonSegment(
@@ -333,7 +379,9 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
                     status,
                     key: const Key('timed-preview-status'),
                     style: TextStyle(
-                      color: model.error != null ? scheme.error : scheme.onSurfaceVariant,
+                      color: model.error != null
+                          ? scheme.error
+                          : scheme.onSurfaceVariant,
                       fontSize: 12,
                     ),
                   ),

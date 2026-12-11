@@ -472,6 +472,52 @@ void main() {
       expect(closed, isTrue);
     });
 
+    testWidgets('keys work after the window lost and regained the focus',
+        (tester) async {
+      var closed = false;
+      await pump(tester, onClose: () => closed = true);
+      await tester.runAsync(() async {
+        await model.load(clip);
+        await model.updateStatus(status(5, complete: true));
+      });
+      await tester.pump();
+      // What hiding the window does: Flutter's focus leaves the window's
+      // own node for a scope above it, and showing it did not always give
+      // it back.
+      FocusManager.instance.primaryFocus!.unfocus(disposition: UnfocusDisposition.scope);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus, isA<FocusScopeNode>());
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(player.isPlayingNow, isFalse);
+      await tester.runAsync(() async {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      });
+      expect(player.calls.last, 'frame +');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      expect(closed, isTrue);
+    });
+
+    testWidgets('typing a name in Rename is text, not player keys', (tester) async {
+      await pump(tester);
+      await tester.runAsync(() async {
+        model.setClips(listed());
+        await model.load(clip);
+        await model.updateStatus(status(5, complete: true));
+      });
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('timed-preview-rename-a')));
+      await tester.pump(const Duration(milliseconds: 400));
+      player.calls.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+      await tester.pump();
+      expect(player.calls, isEmpty);
+      expect(model.muted, isFalse);
+    });
+
     testWidgets('Esc closes', (tester) async {
       var closed = false;
       await pump(tester, onClose: () => closed = true);

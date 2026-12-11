@@ -2507,9 +2507,14 @@ sound, in a second window while it is written. Rules:
   on macOS a full-screen player leaves full screen first (finished in
   `windowDidExitFullScreen`): ordered out in full screen it left a black,
   empty Space. Its keys (Space pause/resume, ← / → a frame, via
-  mpv's `frame-step` / `frame-back-step`, Esc close) are bound at the
-  window's root, and the controls and clip list sit in `ExcludeFocus` so a
-  click never moves them to a button (Space) or the slider (arrows).
+  mpv's `frame-step` / `frame-back-step`, Esc close) are a
+  `HardwareKeyboard` handler, not focus-bound shortcuts (a view that loses
+  focus parks Flutter's at the root), and the controls and clip list sit in
+  `ExcludeFocus` so a click never gives a button Space or the slider the
+  arrows. **The window must take the keyboard when it opens**:
+  desktop_multi_window shows a new window with `orderFront`, so the main
+  window kept it and Space started another preview; each runner's `setSize`
+  (the first call, after the first frame) makes it key / foreground.
 - **Playing a growing file:** mpv opens it as `appending://` with a 1 GiB
   demuxer cache. `TimedPreviewBuffering` decides: start once
   `min(T, max(1, T(1−speed)) + 0.5)` s are encoded (a slow encode waits for

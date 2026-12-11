@@ -142,6 +142,10 @@ enum PreviewWindowChannel {
         } else {
           window.center()
         }
+        // desktop_multi_window shows a new window with orderFront, so the
+        // main window kept the keyboard: Space started another preview
+        // instead of pausing this one. Later shows (window_show) make it key.
+        window.makeKeyAndOrderFront(nil)
         result(nil)
       case "close":
         // Hidden, never closed: see PreviewWindowCloser.

@@ -137,6 +137,9 @@ void OnWindowCreated(void* raw_controller) {
           const int y = (anchor.top + anchor.bottom - h) / 2;
           SetWindowPos(window, nullptr, x, y, w, h,
                        SWP_NOZORDER | SWP_NOACTIVATE);
+          // The player takes the keyboard when it first opens (Space, the
+          // arrows), as on macOS, where the new window did not.
+          SetForegroundWindow(window);
           result->Success();
         } else if (method == "close") {
           // Hidden, never destroyed: see HideOnClose.

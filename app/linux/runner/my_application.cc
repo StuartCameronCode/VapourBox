@@ -62,6 +62,8 @@ static void preview_window_method_cb(FlMethodChannel* channel,
     } else {
       gtk_window_set_position(window, GTK_WIN_POS_CENTER);
     }
+    // The player takes the keyboard when it first opens (Space, the arrows).
+    gtk_window_present(window);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else if (g_strcmp0(method, "close") == 0) {
     // Hidden, never destroyed: see preview_window_delete_cb.
