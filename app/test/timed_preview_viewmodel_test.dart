@@ -155,4 +155,22 @@ void main() {
     expect(AppShortcut.timedPreview.key, LogicalKeyboardKey.space);
     expect(AppShortcut.timedPreview.tooltipFor('x'), contains('Space'));
   });
+
+  test('the clips are cleared when another video is selected', () async {
+    final a = vm.debugAddQueueItemForTest('/videos/a.mp4',
+        width: 720, height: 576, frameCount: 1000, frameRate: 25);
+    final b = vm.debugAddQueueItemForTest('/videos/b.mp4',
+        width: 720, height: 576, frameCount: 1000, frameRate: 25);
+    await vm.selectQueueItem(a.id);
+    await vm.startTimedPreview();
+    await previewRunner.succeed();
+    expect(vm.timedPreview.clips, hasLength(1));
+    expect(vm.timedPreview.sourceId, a.id);
+    await vm.selectQueueItem(b.id);
+    for (var i = 0; i < 5; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(vm.timedPreview.clips, isEmpty);
+    expect(host.clips, isEmpty);
+  });
 }

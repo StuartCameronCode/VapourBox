@@ -88,7 +88,7 @@ class _TimedPreviewAppState extends State<TimedPreviewApp> {
     // The native window holds the view only once it has drawn a frame.
     await WidgetsBinding.instance.endOfFrame;
     PreviewWindowControls.onCloseRequested(_close);
-    await PreviewWindowControls.setSize(960, 640);
+    await PreviewWindowControls.setSize(1180, 640);
     await PreviewWindowControls.setTitle(_title);
     await _channel.setMethodCallHandler((call) async {
       final args = call.arguments is Map ? call.arguments as Map : const {};
@@ -101,6 +101,8 @@ class _TimedPreviewAppState extends State<TimedPreviewApp> {
           await widget.model.load(clip);
         case TimedPreviewMessages.status:
           await widget.model.updateStatus(TimedPreviewStatus.fromMap(args));
+        case TimedPreviewMessages.clips:
+          widget.model.setClips(TimedPreviewClipInfo.listFromMap(args));
         case TimedPreviewMessages.close:
           await _close(notify: false);
       }
@@ -127,6 +129,14 @@ class _TimedPreviewAppState extends State<TimedPreviewApp> {
     }
   }
 
+  Future<void> _ask(String method, Map<String, Object?> args) async {
+    try {
+      await _channel.invokeMethod(method, args);
+    } catch (e) {
+      debugPrint('preview window: $method not delivered: $e');
+    }
+  }
+
   @override
   void dispose() {
     widget.model.player.dispose();
@@ -141,7 +151,13 @@ class _TimedPreviewAppState extends State<TimedPreviewApp> {
       theme: widget.theme.lightTheme,
       darkTheme: widget.theme.darkTheme,
       themeMode: widget.theme.themeMode,
-      home: TimedPreviewWindow(model: widget.model, onClose: _close),
+      home: TimedPreviewWindow(
+        model: widget.model,
+        onClose: _close,
+        onSelectClip: (id) => _ask(TimedPreviewMessages.select, {'clipId': id}),
+        onRenameClip: (id, name) =>
+            _ask(TimedPreviewMessages.rename, {'clipId': id, 'name': name}),
+      ),
     );
   }
 }

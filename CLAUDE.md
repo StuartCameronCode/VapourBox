@@ -2472,9 +2472,17 @@ sound, in a second window while it is written. Rules:
   playable while written. test_276 and the `preview_clip` tests in
   `pipeline_executor.rs`.
 - **Its own `WorkerManager`, never the queue's.** `TimedPreviewController`
-  runs one clip at a time; a new one cancels the last and deletes its file.
+  encodes one clip at a time; a new one cancels the running encode and
+  drops that clip. **The last `maxClips` (5) clips are kept** and listed
+  down the player window's side (newest first, named by the time recorded,
+  renamable; click or ↑/↓ to play one in the current view mode), to
+  compare settings. The main window owns the list and the files
+  (`clips`; the window asks `select` / `rename`, `PreviewWindowHost.requests`);
+  the oldest file is deleted when a sixth starts. **The list is of one
+  video**: `MainViewModel.notifyListeners` calls `clearClips` whenever the
+  selected item is not the clips' `sourceId`, whichever path changed it.
   Starting the queue cancels a running clip (`cancelEncode`); closing the
-  window cancels and deletes. The app has no quit hook, so a clip left by
+  window cancels the encode and drops that clip, keeping finished ones. The app has no quit hook, so a clip left by
   quitting is removed by the next startup's sweep of `<temp>/timed_preview/`
   (`initialize`); `shutdown()` is there for when one is added. It waits for the timestamp check like a job
   (`seeksAllowed`).

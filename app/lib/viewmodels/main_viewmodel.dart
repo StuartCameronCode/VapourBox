@@ -2350,6 +2350,17 @@ class MainViewModel extends ChangeNotifier {
     _shutdownError = null;
   }
 
+  /// The timed preview's clips are of one video: another selected (or the
+  /// selection removed) clears them, whichever path changed it (task #169).
+  @override
+  void notifyListeners() {
+    final clipsOf = timedPreview.sourceId;
+    if (clipsOf != null && clipsOf != _selectedItemId) {
+      unawaited(timedPreview.clearClips());
+    }
+    super.notifyListeners();
+  }
+
   /// The timed preview's range from the playhead (task #169), or null when
   /// the selected video can't be previewed yet.
   TimedPreviewRange? get timedPreviewRangeNow {
@@ -2397,6 +2408,7 @@ class MainViewModel extends ChangeNotifier {
       viewMode: _previewViewMode.name,
       theme: ThemeService.instance.theme.name,
       seeksAllowed: item.seeksAllowed ? null : item.continuityReady,
+      sourceId: item.id,
     ));
   }
 

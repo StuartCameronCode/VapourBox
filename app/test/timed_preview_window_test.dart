@@ -250,12 +250,20 @@ void main() {
   });
 
   group('the player window', () {
-    Future<void> pump(WidgetTester tester, {VoidCallback? onClose}) async {
-      await tester.binding.setSurfaceSize(const Size(1000, 700));
+    final selected = <String>[];
+    final renamed = <(String, String)>[];
+
+    Future<void> pump(WidgetTester tester,
+        {VoidCallback? onClose, Size size = const Size(1200, 700)}) async {
+      selected.clear();
+      renamed.clear();
+      await tester.binding.setSurfaceSize(size);
       await tester.pumpWidget(MaterialApp(
         home: TimedPreviewWindow(
           model: model,
           onClose: onClose ?? () {},
+          onSelectClip: selected.add,
+          onRenameClip: (id, name) => renamed.add((id, name)),
           tickInterval: Duration.zero,
         ),
       ));
@@ -270,6 +278,66 @@ void main() {
       await tester.pump();
       expect(find.byKey(const Key('timed-preview-placeholder')), findsOneWidget);
       expect(find.textContaining('Encoding 8%'), findsOneWidget);
+    });
+
+    List<TimedPreviewClipInfo> listed() => [
+          for (final (id, name, minute) in [('b', 'Second', 6), ('a', '14:05:09', 5)])
+            TimedPreviewClipInfo(
+              clipId: id,
+              name: name,
+              title: '$id.mp4 at 0:04.0 (5.0 s)',
+              recordedAt: DateTime(2026, 12, 12, 14, minute, 9),
+              seconds: 5,
+            ),
+        ];
+
+    testWidgets('no list until there are clips', (tester) async {
+      await pump(tester);
+      expect(find.byKey(const Key('timed-preview-clips')), findsNothing);
+    });
+
+    testWidgets('lists the clips; a click asks for one, the playing one is marked',
+        (tester) async {
+      await pump(tester);
+      await tester.runAsync(() async {
+        model.setClips(listed());
+        await model.load(clip);
+        await model.updateStatus(status(5, complete: true));
+        await model.updateStatus(const TimedPreviewStatus(clipId: 'b', encodedSeconds: 2));
+      });
+      await tester.pump();
+      expect(find.text('Second'), findsOneWidget);
+      expect(find.text('14:05:09'), findsOneWidget);
+      expect(find.textContaining('Encoding 40%'), findsOneWidget);
+      expect(find.textContaining('5.0 s\n'), findsOneWidget);
+      final playing = tester.widget<ListTile>(find.byKey(const Key('timed-preview-clip-a')));
+      expect(playing.selected, isTrue);
+      await tester.tap(find.text('Second'));
+      expect(selected, ['b']);
+      await tester.tap(find.text('14:05:09'));
+      expect(selected, ['b'], reason: 'already playing');
+      // ↑ the newer clip, ↓ none older.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      expect(selected, ['b', 'b']);
+    });
+
+    testWidgets('rename asks the main window with the new name', (tester) async {
+      await pump(tester);
+      await tester.runAsync(() async => model.setClips(listed()));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('timed-preview-rename-a')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.enterText(find.byKey(const Key('timed-preview-rename-field')), 'Slow preset');
+      await tester.tap(find.byKey(const Key('timed-preview-rename-ok')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(renamed, [('a', 'Slow preset')]);
+      // Cancel sends nothing.
+      await tester.tap(find.byKey(const Key('timed-preview-rename-b')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Cancel'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(renamed, hasLength(1));
     });
 
     testWidgets('a long error scrolls instead of overflowing the window', (tester) async {
@@ -318,7 +386,7 @@ void main() {
     });
 
     testWidgets('each half is the matching side of the frame', (tester) async {
-      await pump(tester);
+      await pump(tester, size: const Size(1000, 700));
       await tester.runAsync(() async {
         await model.load(clip);
         await model.updateStatus(status(5, complete: true));

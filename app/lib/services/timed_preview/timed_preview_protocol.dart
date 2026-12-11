@@ -3,10 +3,13 @@
 /// so everything crosses as plain maps on one channel.
 ///
 /// Main → window: [TimedPreviewMessages.load] (a new clip), then
-/// [TimedPreviewMessages.status] as it is encoded, and
-/// [TimedPreviewMessages.close]. Window → main: [TimedPreviewMessages.ready]
-/// (its handler is up: the main window replays the last load and status) and
-/// [TimedPreviewMessages.closed].
+/// [TimedPreviewMessages.status] as it is encoded (every clip's, each
+/// tagged with its id), [TimedPreviewMessages.clips] (the recent clips the
+/// window lists) and [TimedPreviewMessages.close]. Window → main:
+/// [TimedPreviewMessages.ready] (its handler is up: the main window replays
+/// the last load, status and clips), [TimedPreviewMessages.closed],
+/// [TimedPreviewMessages.select] (play another listed clip) and
+/// [TimedPreviewMessages.rename].
 library;
 
 /// The channel both engines register (bidirectional: they pair up).
@@ -22,6 +25,71 @@ class TimedPreviewMessages {
   static const close = 'close';
   static const ready = 'ready';
   static const closed = 'closed';
+  static const clips = 'clips';
+  static const select = 'select';
+  static const rename = 'rename';
+}
+
+/// One of the recent clips the player window lists, newest first, so
+/// settings can be compared (task #169). The main window owns the list and
+/// the files; the window shows it and asks to select or rename.
+class TimedPreviewClipInfo {
+  final String clipId;
+
+  /// The user's name for it; by default the time it was recorded.
+  final String name;
+
+  /// What it shows (`small_clip.mp4 at 0:04.0 (5.0 s)`).
+  final String title;
+
+  /// When its encode started, local time.
+  final DateTime recordedAt;
+
+  /// Its expected length in seconds.
+  final double seconds;
+
+  const TimedPreviewClipInfo({
+    required this.clipId,
+    required this.name,
+    required this.title,
+    required this.recordedAt,
+    this.seconds = 0,
+  });
+
+  /// The default name: the time it was recorded, `14:05:09`.
+  static String defaultName(DateTime at) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(at.hour)}:${two(at.minute)}:${two(at.second)}';
+  }
+
+  Map<String, Object?> toMap() => {
+        'clipId': clipId,
+        'name': name,
+        'title': title,
+        'recordedAt': recordedAt.millisecondsSinceEpoch,
+        'seconds': seconds,
+      };
+
+  factory TimedPreviewClipInfo.fromMap(Map<dynamic, dynamic> m) {
+    final at = DateTime.fromMillisecondsSinceEpoch(
+        (m['recordedAt'] as num?)?.toInt() ?? 0);
+    return TimedPreviewClipInfo(
+      clipId: m['clipId'] as String,
+      name: m['name'] as String? ?? defaultName(at),
+      title: m['title'] as String? ?? '',
+      recordedAt: at,
+      seconds: (m['seconds'] as num?)?.toDouble() ?? 0,
+    );
+  }
+
+  /// The list as [TimedPreviewMessages.clips] carries it.
+  static Map<String, Object?> listToMap(List<TimedPreviewClipInfo> clips) =>
+      {'clips': [for (final c in clips) c.toMap()]};
+
+  static List<TimedPreviewClipInfo> listFromMap(Map<dynamic, dynamic> m) => [
+        for (final c in (m['clips'] as List? ?? const []))
+          if (c is Map) TimedPreviewClipInfo.fromMap(c),
+      ];
 }
 
 /// A clip to play: the file being written and what to call it.
@@ -34,15 +102,16 @@ class TimedPreviewLoad {
   /// The clip's length in seconds, once encoded.
   final double totalSeconds;
 
-  /// The view mode to start in (`ComparisonViewMode.name`).
-  final String viewMode;
+  /// The view mode to start in (`ComparisonViewMode.name`); null keeps the
+  /// window's (a listed clip selected to compare).
+  final String? viewMode;
 
   const TimedPreviewLoad({
     required this.clipId,
     required this.path,
     required this.title,
     required this.totalSeconds,
-    required this.viewMode,
+    this.viewMode,
   });
 
   Map<String, Object?> toMap() => {
@@ -58,7 +127,7 @@ class TimedPreviewLoad {
         path: m['path'] as String,
         title: m['title'] as String? ?? '',
         totalSeconds: (m['totalSeconds'] as num).toDouble(),
-        viewMode: m['viewMode'] as String? ?? 'split',
+        viewMode: m['viewMode'] as String?,
       );
 }
 

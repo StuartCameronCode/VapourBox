@@ -7,6 +7,7 @@ import 'package:vapourbox/services/timed_preview/timed_preview_protocol.dart';
 class FakePreviewWindowHost implements PreviewWindowHost {
   final sent = <(String, Map<String, Object?>)>[];
   final _closed = StreamController<void>.broadcast();
+  final _requests = StreamController<(String, Map<String, Object?>)>.broadcast();
   bool isShown = false;
   int opens = 0;
   int closes = 0;
@@ -17,6 +18,16 @@ class FakePreviewWindowHost implements PreviewWindowHost {
   bool get isReady => isShown;
   @override
   Stream<void> get closed => _closed.stream;
+  @override
+  Stream<(String, Map<String, Object?>)> get requests => _requests.stream;
+
+  /// The window asks for [method] (select, rename).
+  Future<void> windowAsks(String method, Map<String, Object?> args) async {
+    _requests.add((method, args));
+    for (var i = 0; i < 5; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
 
   @override
   Future<void> open({required String theme}) async {
@@ -47,6 +58,14 @@ class FakePreviewWindowHost implements PreviewWindowHost {
         for (final (m, a) in sent)
           if (m == TimedPreviewMessages.status) TimedPreviewStatus.fromMap(a),
       ];
+  /// The last clip list sent.
+  List<TimedPreviewClipInfo> get clips {
+    for (final (m, a) in sent.reversed) {
+      if (m == TimedPreviewMessages.clips) return TimedPreviewClipInfo.listFromMap(a);
+    }
+    return const [];
+  }
+
   List<TimedPreviewLoad> get loads => [
         for (final (m, a) in sent)
           if (m == TimedPreviewMessages.load) TimedPreviewLoad.fromMap(a),

@@ -3,24 +3,37 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../services/timed_preview/timed_preview_protocol.dart';
 import '../../widgets/comparison_view_mode.dart';
 import 'timed_preview_player_model.dart';
 import 'video_comparison_view.dart';
 
 /// The timed preview's player window (task #169): the picture, play/pause, a
 /// seek slider showing how much is encoded, the time, mute, loop and the
-/// Original / Split / Processed modes. Keys: Space play/pause, B / S / P the
-/// modes, M mute, ← / → a second back or on, Esc close.
+/// Original / Split / Processed modes, and the recent clips down the side,
+/// to switch between and rename. Keys: Space play/pause, B / S / P the
+/// modes, M mute, ← / → a second back or on, ↑ / ↓ the newer or older clip,
+/// Esc close.
 class TimedPreviewWindow extends StatefulWidget {
   const TimedPreviewWindow({
     super.key,
     required this.model,
     required this.onClose,
+    this.onSelectClip,
+    this.onRenameClip,
     this.tickInterval = const Duration(milliseconds: 250),
   });
 
   final TimedPreviewPlayerModel model;
   final VoidCallback onClose;
+
+  /// Below this width the recent-clips list is hidden.
+  static const double minWidthForClips = 1060;
+
+  /// The user picked a listed clip to play / renamed one. The main window
+  /// owns the list and answers with a load / a new list.
+  final void Function(String clipId)? onSelectClip;
+  final void Function(String clipId, String name)? onRenameClip;
 
   /// How often the model's rules run; zero for none (tests call `tick`).
   final Duration tickInterval;
@@ -61,8 +74,49 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
             model.setMuted(!model.muted),
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () => model.stepBy(-1),
         const SingleActivator(LogicalKeyboardKey.arrowRight): () => model.stepBy(1),
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _selectNeighbour(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _selectNeighbour(1),
         const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
       };
+
+  void _selectNeighbour(int step) {
+    final id = model.neighbourClip(step);
+    if (id != null) widget.onSelectClip?.call(id);
+  }
+
+  Future<void> _rename(TimedPreviewClipInfo info) async {
+    final controller = TextEditingController(text: info.name)
+      ..selection = TextSelection(baseOffset: 0, extentOffset: info.name.length);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Rename clip'),
+        content: TextField(
+          key: const Key('timed-preview-rename-field'),
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: TimedPreviewClipInfo.defaultName(info.recordedAt),
+            helperText: 'Leave empty for the time it was recorded',
+          ),
+          onSubmitted: (v) => Navigator.of(context).pop(v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('timed-preview-rename-ok'),
+            onPressed: () => Navigator.of(context).pop(controller.text),
+            child: const Text('Rename'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name != null) widget.onRenameClip?.call(info.clipId, name);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -74,12 +128,22 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
           listenable: model,
           builder: (context, _) => Scaffold(
             backgroundColor: Colors.black,
-            body: Column(
+            body: LayoutBuilder(builder: (context, box) => Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(child: _picture()),
-                _controls(context),
+                Expanded(
+                  child: Column(
+                    children: [
+                      Expanded(child: _picture()),
+                      _controls(context),
+                    ],
+                  ),
+                ),
+                // The controls need ~840 px; a narrower window drops the list.
+                if (model.clips.isNotEmpty && box.maxWidth >= TimedPreviewWindow.minWidthForClips)
+                  _clipList(context),
               ],
-            ),
+            )),
           ),
         ),
       ),
@@ -113,6 +177,64 @@ class _TimedPreviewWindowState extends State<TimedPreviewWindow> {
       video: (key) => model.player.video(key: key),
       frameAspect: model.frameAspect,
       viewMode: model.viewMode,
+    );
+  }
+
+  /// The recent clips, newest first: click to play one (in the same view
+  /// mode), the pencil to rename it.
+  Widget _clipList(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playing = model.clip?.clipId;
+    return Material(
+      key: const Key('timed-preview-clips'),
+      color: scheme.surfaceContainerLow,
+      child: SizedBox(
+        width: 220,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+              child: Tooltip(
+                message: 'The last ${model.clips.length > 1 ? 'clips' : 'clip'} of this '
+                    'video, to compare settings (↑ / ↓). Cleared when another '
+                    'video is selected or the app closes.',
+                child: Text('Recent clips', style: Theme.of(context).textTheme.titleSmall),
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                children: [
+                  for (final info in model.clips)
+                    ListTile(
+                      key: Key('timed-preview-clip-${info.clipId}'),
+                      dense: true,
+                      selected: info.clipId == playing,
+                      selectedTileColor: scheme.secondaryContainer,
+                      title: Text(info.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(
+                        '${model.clipState(info)}\n${info.title}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      isThreeLine: true,
+                      onTap: info.clipId == playing
+                          ? null
+                          : () => widget.onSelectClip?.call(info.clipId),
+                      trailing: IconButton(
+                        key: Key('timed-preview-rename-${info.clipId}'),
+                        tooltip: 'Rename',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.edit, size: 16),
+                        onPressed: () => _rename(info),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

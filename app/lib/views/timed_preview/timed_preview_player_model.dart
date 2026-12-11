@@ -50,7 +50,46 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
   double? _aspect;
   bool _busy = false;
 
+  List<TimedPreviewClipInfo> _clips = const [];
+  final Map<String, TimedPreviewStatus> _statuses = {};
+
   TimedPreviewLoad? get clip => _load;
+
+  /// The recent clips the main window keeps, newest first.
+  List<TimedPreviewClipInfo> get clips => _clips;
+
+  /// The last status heard for a listed clip, playing or not.
+  TimedPreviewStatus? statusOf(String clipId) => _statuses[clipId];
+
+  /// What the list says of a clip: encoding, failed, or its length.
+  String clipState(TimedPreviewClipInfo info) {
+    final s = _statuses[info.clipId];
+    if (s == null) return 'Starting…';
+    if (s.error != null) {
+      return s.error!.startsWith('Stopped') ? 'Stopped' : 'Failed';
+    }
+    if (s.complete) return '${info.seconds.toStringAsFixed(1)} s';
+    final pct = info.seconds > 0
+        ? (100 * s.encodedSeconds / info.seconds).clamp(0, 100).round()
+        : 0;
+    return 'Encoding $pct%';
+  }
+
+  void setClips(List<TimedPreviewClipInfo> clips) {
+    _clips = List.unmodifiable(clips);
+    final ids = {for (final c in clips) c.clipId};
+    _statuses.removeWhere((id, _) => !ids.contains(id) && id != _load?.clipId);
+    notifyListeners();
+  }
+
+  /// The listed clip [step] places after (1) or before (-1) the playing one,
+  /// or null.
+  String? neighbourClip(int step) {
+    final i = _clips.indexWhere((c) => c.clipId == _load?.clipId);
+    if (i < 0) return null;
+    final j = i + step;
+    return j >= 0 && j < _clips.length ? _clips[j].clipId : null;
+  }
   ComparisonViewMode get viewMode => _viewMode;
   bool get muted => _muted;
   bool get loop => _loop;
@@ -111,7 +150,10 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
     if (_opened) await player.pause();
     _load = clip;
     _status = null;
-    _viewMode = ComparisonViewMode.values.asNameMap()[clip.viewMode] ?? _viewMode;
+    final mode = clip.viewMode;
+    if (mode != null) {
+      _viewMode = ComparisonViewMode.values.asNameMap()[mode] ?? _viewMode;
+    }
     _opened = _started = _waiting = _userPaused = _ended = false;
     _position = 0;
     _playing = false;
@@ -136,7 +178,17 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
   }
 
   Future<void> updateStatus(TimedPreviewStatus status) async {
-    if (status.clipId != _load?.clipId) return;
+    final before = _statuses[status.clipId];
+    _statuses[status.clipId] = status;
+    if (status.clipId != _load?.clipId) {
+      // Another listed clip's encode: only its line in the list changes.
+      if (before?.complete != status.complete ||
+          before?.error != status.error ||
+          (before?.encodedSeconds ?? -1).floor() != status.encodedSeconds.floor()) {
+        notifyListeners();
+      }
+      return;
+    }
     _status = status;
     notifyListeners();
     await tick();

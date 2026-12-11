@@ -33,7 +33,12 @@ class TimedPreviewRequest {
   /// null when it already may.
   final Future<void>? seeksAllowed;
 
+  /// The video it is of (`QueueItem.id`): a clip of another video clears
+  /// the list first.
+  final String? sourceId;
+
   const TimedPreviewRequest({
+    this.sourceId,
     required this.job,
     required this.seconds,
     required this.title,
@@ -43,35 +48,83 @@ class TimedPreviewRequest {
   });
 }
 
+/// A recent clip: its file, what it shows and how far its encode got.
+class _Clip {
+  _Clip({
+    required this.id,
+    required this.path,
+    required this.title,
+    required this.seconds,
+    required this.viewMode,
+    required this.recordedAt,
+  })  : name = TimedPreviewClipInfo.defaultName(recordedAt),
+        status = TimedPreviewStatus(clipId: id);
+
+  final String id;
+  final String path;
+  final String title;
+  final double seconds;
+  final String viewMode;
+  final DateTime recordedAt;
+  String name;
+
+  /// The last status sent for it, so selecting it again shows where it is.
+  TimedPreviewStatus status;
+
+  TimedPreviewLoad load({bool keepViewMode = false}) => TimedPreviewLoad(
+        clipId: id,
+        path: path,
+        title: title,
+        totalSeconds: seconds,
+        viewMode: keepViewMode ? null : viewMode,
+      );
+
+  TimedPreviewClipInfo get info => TimedPreviewClipInfo(
+      clipId: id, name: name, title: title, recordedAt: recordedAt, seconds: seconds);
+}
+
 /// The main window's side of the timed preview (task #169): the Preview
 /// button's length, the clip's encode (a worker of its own, so it never
 /// touches the queue's), the player window, and the clip files.
 ///
-/// One clip at a time: a new preview cancels the running encode and plays in
-/// the same window. Closing the window cancels the encode and deletes the
-/// file. Starting the queue cancels the encode only (the window keeps what
-/// it has). A clip left by quitting is deleted by the next [initialize].
+/// One encode at a time: a new preview cancels the running encode (that
+/// clip is dropped) and plays in the same window. The last [maxClips] clips
+/// are kept and listed in the window, where the user selects and renames
+/// them to compare settings; the oldest is deleted when a new one starts.
+/// The list is of one video: [clearClips] when the selected video changes
+/// (and a request for another video clears it too). Closing the window
+/// cancels the encode and drops that clip, keeping finished ones. Starting
+/// the queue cancels the encode only. Clips left by quitting are deleted by
+/// the next [initialize].
 class TimedPreviewController extends ChangeNotifier {
   static const prefsKey = 'timedPreviewSeconds';
   static const scratchFolder = 'timed_preview';
+
+  /// How many clips the window lists.
+  static const maxClips = 5;
 
   TimedPreviewController({
     JobRunner Function()? runnerFactory,
     PreviewWindowHost? host,
     Future<Directory> Function()? scratchRoot,
     Future<SharedPreferences> Function()? prefs,
+    DateTime Function()? clock,
   })  : _runnerFactory = runnerFactory ?? WorkerManager.new,
         _host = host ?? MultiWindowPreviewHost(),
         _scratchRoot = scratchRoot ?? TempDirectoryService.instance.resolve,
-        _prefs = prefs ?? SharedPreferences.getInstance {
+        _prefs = prefs ?? SharedPreferences.getInstance,
+        _clock = clock ?? DateTime.now {
     _closedSub = _host.closed.listen((_) => _windowClosing = _onWindowClosed());
+    _requestSub = _host.requests.listen(_onRequest);
   }
 
   final JobRunner Function() _runnerFactory;
   final PreviewWindowHost _host;
   final Future<Directory> Function() _scratchRoot;
   final Future<SharedPreferences> Function() _prefs;
+  final DateTime Function() _clock;
   late final StreamSubscription<void> _closedSub;
+  late final StreamSubscription<(String, Map<String, Object?>)> _requestSub;
 
   JobRunner? _runner;
   StreamSubscription<ProgressInfo>? _progressSub;
@@ -79,9 +132,12 @@ class TimedPreviewController extends ChangeNotifier {
   Completer<void>? _jobDone;
 
   int _seconds = defaultTimedPreviewSeconds;
-  String? _clipId;
-  String? _clipPath;
-  double _clipSeconds = 0;
+
+  /// Newest first.
+  final List<_Clip> _clips = [];
+  String? _encodingId;
+  String? _activeId;
+  String? _sourceId;
   bool _encoding = false;
   bool _disposed = false;
   String? _lastError;
@@ -105,10 +161,19 @@ class TimedPreviewController extends ChangeNotifier {
   bool get windowReady => _host.isReady;
 
   /// The file of the clip being played, if any (tests).
-  String? get clipPath => _clipPath;
+  String? get clipPath => _find(_activeId)?.path;
+
+  /// The listed clips, newest first.
+  List<TimedPreviewClipInfo> get clips => [for (final c in _clips) c.info];
+
+  /// The video the listed clips are of (`QueueItem.id`).
+  String? get sourceId => _sourceId;
 
   /// Why the last clip's encode failed, or null.
   String? get lastError => _lastError;
+
+  _Clip? _find(String? id) =>
+      id == null ? null : _clips.where((c) => c.id == id).firstOrNull;
 
   /// Loads the saved length and removes clips an earlier session left.
   Future<void> initialize() async {
@@ -133,42 +198,55 @@ class TimedPreviewController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Encodes and plays [request], replacing any clip already playing.
+  /// Encodes and plays [request], replacing the encode already running.
   Future<void> start(TimedPreviewRequest request) async {
+    final replaced = _encoding ? _encodingId : null;
     await _stopEncode();
-    await _deleteClip();
+    if (request.sourceId != _sourceId && _clips.isNotEmpty) await clearClips();
+    _sourceId = request.sourceId;
     final clipId = const Uuid().v4();
     final dir = Directory(p.join((await _scratchRoot()).path, scratchFolder));
     await dir.create(recursive: true);
-    final path = p.join(dir.path, '$clipId.mkv');
-    _clipId = clipId;
-    _clipPath = path;
-    _clipSeconds = request.seconds;
+    final clip = _Clip(
+      id: clipId,
+      path: p.join(dir.path, '$clipId.mkv'),
+      title: request.title,
+      seconds: request.seconds,
+      viewMode: request.viewMode,
+      recordedAt: _clock(),
+    );
+    // An encode cancelled by this one has nothing worth keeping.
+    final drop = <_Clip>[
+      if (_find(replaced) case final c?) c,
+    ];
+    _clips.removeWhere(drop.contains);
+    _clips.insert(0, clip);
+    while (_clips.length > maxClips) {
+      drop.add(_clips.removeLast());
+    }
+    _encodingId = clipId;
+    _activeId = clipId;
     _lastError = null;
     _encoding = true;
     notifyListeners();
 
     await _host.open(theme: request.theme);
-    await _host.send(
-      TimedPreviewMessages.load,
-      TimedPreviewLoad(
-        clipId: clipId,
-        path: path,
-        title: request.title,
-        totalSeconds: request.seconds,
-        viewMode: request.viewMode,
-      ).toMap(),
-    );
+    await _host.send(TimedPreviewMessages.load, clip.load().toMap());
     await _sendStatus(TimedPreviewStatus(clipId: clipId));
+    await _sendClips();
+    // After the window has moved to the new clip.
+    for (final c in drop) {
+      await _deleteFile(c.path);
+    }
 
     final wait = request.seeksAllowed;
     if (wait != null) await wait;
-    if (_clipId != clipId || _disposed) return;
+    if (_encodingId != clipId || !_encoding || _disposed) return;
 
     final runner = _runner ??= _attach(_runnerFactory());
     _jobDone = Completer<void>();
     try {
-      await runner.startJob(request.job(path));
+      await runner.startJob(request.job(clip.path));
     } catch (e) {
       _finish(clipId, CompletionResult(success: false, errorMessage: '$e'));
     }
@@ -177,20 +255,21 @@ class TimedPreviewController extends ChangeNotifier {
   JobRunner _attach(JobRunner runner) {
     _progressSub = runner.progressStream.listen(_onProgress);
     _completionSub = runner.completionStream.listen((r) {
-      final clipId = _clipId;
+      final clipId = _encodingId;
       if (clipId != null) _finish(clipId, r);
     });
     return runner;
   }
 
   void _onProgress(ProgressInfo info) {
-    final clipId = _clipId;
-    if (clipId == null || !_encoding) return;
+    final clip = _find(_encodingId);
+    if (clip == null || !_encoding) return;
     final total = info.totalFrames;
-    final outFps = total > 0 && _clipSeconds > 0 ? total / _clipSeconds : 0.0;
+    final seconds = clip.seconds;
+    final outFps = total > 0 && seconds > 0 ? total / seconds : 0.0;
     _sendStatus(TimedPreviewStatus(
-      clipId: clipId,
-      encodedSeconds: total > 0 ? _clipSeconds * info.frame / total : 0,
+      clipId: clip.id,
+      encodedSeconds: total > 0 ? seconds * info.frame / total : 0,
       speed: outFps > 0 ? info.fps / outFps : 0,
       fps: info.fps,
       eta: info.eta,
@@ -202,7 +281,7 @@ class TimedPreviewController extends ChangeNotifier {
     final done = _jobDone;
     _jobDone = null;
     if (done != null && !done.isCompleted) done.complete();
-    if (clipId != _clipId || !_encoding) return;
+    if (clipId != _encodingId || !_encoding) return;
     _encoding = false;
     if (!result.cancelled && !result.success) {
       _lastError = result.errorMessage ?? 'The preview failed.';
@@ -211,21 +290,64 @@ class TimedPreviewController extends ChangeNotifier {
     if (result.cancelled) return;
     _sendStatus(TimedPreviewStatus(
       clipId: clipId,
-      encodedSeconds: result.success ? _clipSeconds : 0,
+      encodedSeconds: result.success ? (_find(clipId)?.seconds ?? 0) : 0,
       complete: result.success,
       error: result.success ? null : (result.errorMessage ?? 'The preview failed.'),
     ));
   }
 
-  Future<void> _sendStatus(TimedPreviewStatus s) =>
-      _host.send(TimedPreviewMessages.status, s.toMap());
+  /// Sends [s] to the window (which shows the playing clip's and lists the
+  /// others') and keeps it for when the clip is selected again.
+  Future<void> _sendStatus(TimedPreviewStatus s) async {
+    _find(s.clipId)?.status = s;
+    await _host.send(TimedPreviewMessages.status, s.toMap());
+  }
+
+  Future<void> _sendClips() => _host.send(
+      TimedPreviewMessages.clips, TimedPreviewClipInfo.listToMap(clips));
+
+  void _onRequest((String, Map<String, Object?>) request) {
+    final (method, args) = request;
+    final clipId = args['clipId'];
+    if (clipId is! String) return;
+    switch (method) {
+      case TimedPreviewMessages.select:
+        unawaited(select(clipId));
+      case TimedPreviewMessages.rename:
+        unawaited(rename(clipId, args['name'] as String? ?? ''));
+    }
+  }
+
+  /// Plays the listed clip [clipId] in the window, in its current view mode.
+  Future<void> select(String clipId) async {
+    final clip = _find(clipId);
+    if (clip == null) return;
+    _activeId = clipId;
+    notifyListeners();
+    await _host.send(
+        TimedPreviewMessages.load, clip.load(keepViewMode: true).toMap());
+    await _host.send(TimedPreviewMessages.status, clip.status.toMap());
+  }
+
+  /// Renames the listed clip [clipId]; a blank name restores the default.
+  Future<void> rename(String clipId, String name) async {
+    final clip = _find(clipId);
+    if (clip == null) return;
+    final trimmed = name.trim();
+    clip.name = trimmed.isEmpty
+        ? TimedPreviewClipInfo.defaultName(clip.recordedAt)
+        : trimmed;
+    notifyListeners();
+    await _sendClips();
+  }
 
   /// Stops the encode, keeping the window and what it has played (the queue
   /// is starting and needs the machine).
   Future<void> cancelEncode() async {
-    final clipId = _clipId;
+    final clipId = _encodingId;
+    final wasEncoding = _encoding;
     await _stopEncode();
-    if (clipId != null && clipId == _clipId) {
+    if (wasEncoding && clipId != null && clipId == _encodingId) {
       await _sendStatus(TimedPreviewStatus(
         clipId: clipId,
         error: 'Stopped: the queue started.',
@@ -250,17 +372,39 @@ class TimedPreviewController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The window was closed: the encode stops and its clip is dropped;
+  /// finished clips stay listed for the next preview.
   Future<void> _onWindowClosed() async {
+    final stopped = _encoding ? _find(_encodingId) : null;
     await _stopEncode();
-    await _deleteClip();
-    _clipId = null;
+    _activeId = null;
+    if (stopped != null) {
+      _clips.remove(stopped);
+      await _deleteFile(stopped.path);
+      await _sendClips();
+    }
     notifyListeners();
   }
 
-  Future<void> _deleteClip() async {
-    final path = _clipPath;
-    _clipPath = null;
-    if (path == null) return;
+  /// Empties the list: stops the encode, hides the window and deletes every
+  /// clip. The selected video changed (`MainViewModel`), or the app is
+  /// quitting.
+  Future<void> clearClips() async {
+    final gone = List.of(_clips);
+    _clips.clear();
+    _sourceId = null;
+    _activeId = null;
+    await _stopEncode();
+    _encodingId = null;
+    if (_host.isOpen) await _host.close();
+    await _sendClips();
+    for (final c in gone) {
+      await _deleteFile(c.path);
+    }
+    notifyListeners();
+  }
+
+  Future<void> _deleteFile(String path) async {
     try {
       await File(path).delete();
     } catch (_) {}
@@ -276,9 +420,7 @@ class TimedPreviewController extends ChangeNotifier {
   /// Stop, close the window, delete every clip. Not called yet: the app has
   /// no quit hook, and [initialize] sweeps what a quit leaves.
   Future<void> shutdown() async {
-    await _stopEncode();
-    await _host.close();
-    await _deleteClip();
+    await clearClips();
     await _deleteScratch();
   }
 
@@ -292,6 +434,7 @@ class TimedPreviewController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _closedSub.cancel();
+    _requestSub.cancel();
     _progressSub?.cancel();
     _completionSub?.cancel();
     _runner?.dispose();

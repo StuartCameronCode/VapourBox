@@ -24,6 +24,10 @@ abstract interface class PreviewWindowHost {
   /// Fires when the user closes the window.
   Stream<void> get closed;
 
+  /// What the window asks for: [TimedPreviewMessages.select] and
+  /// [TimedPreviewMessages.rename], with their arguments.
+  Stream<(String, Map<String, Object?>)> get requests;
+
   bool get isOpen;
 
   /// The open window has said it is listening.
@@ -39,6 +43,7 @@ abstract interface class PreviewWindowHost {
 class MultiWindowPreviewHost implements PreviewWindowHost {
   final _channel = const WindowMethodChannel(timedPreviewChannel);
   final _closed = StreamController<void>.broadcast();
+  final _requests = StreamController<(String, Map<String, Object?>)>.broadcast();
   WindowController? _window;
   bool _visible = false;
   bool _ready = false;
@@ -54,6 +59,9 @@ class MultiWindowPreviewHost implements PreviewWindowHost {
 
   @override
   Stream<void> get closed => _closed.stream;
+
+  @override
+  Stream<(String, Map<String, Object?>)> get requests => _requests.stream;
 
   @override
   Future<void> open({required String theme}) async {
@@ -101,12 +109,21 @@ class MultiWindowPreviewHost implements PreviewWindowHost {
     switch (call.method) {
       case TimedPreviewMessages.ready:
         _ready = true;
-        for (final method in [TimedPreviewMessages.load, TimedPreviewMessages.status]) {
+        for (final method in [
+          TimedPreviewMessages.load,
+          TimedPreviewMessages.status,
+          TimedPreviewMessages.clips,
+        ]) {
           final args = _latest[method];
           if (args != null) await _invoke(method, args);
         }
       case TimedPreviewMessages.closed:
         _hidden();
+      case TimedPreviewMessages.select || TimedPreviewMessages.rename:
+        final args = call.arguments is Map
+            ? Map<String, Object?>.from(call.arguments as Map)
+            : <String, Object?>{};
+        _requests.add((call.method, args));
     }
     return null;
   }
@@ -137,5 +154,6 @@ class MultiWindowPreviewHost implements PreviewWindowHost {
   void dispose() {
     _windowsChanged?.cancel();
     _closed.close();
+    _requests.close();
   }
 }
