@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Copy the libraries the Linux app needs beyond Flutter's own into its lib/.
+
+The timed preview's player (task #169) is media_kit, whose Linux plugin
+(libmedia_kit_video_plugin.so) links libmpv by soname. The app is built on
+ubuntu-22.04, where that is libmpv.so.1; Ubuntu 24.04 ships only
+libmpv.so.2, and a machine without mpv has neither. The executable loads
+every plugin at start, so without this the app would not start at all there.
+
+What is copied: every library the bundle's ELF files resolve (by `ldd`) that
+is not already in the bundle and that the system must provide anyway:
+
+  * whatever Flutter's own engine library (libflutter_linux_gtk.so) needs —
+    GTK, GLib, cairo, X11/Wayland, libstdc++: a system that runs Flutter has
+    them, and a copy could clash with the desktop's own;
+  * the names matched by packaging/linux/bundle-libs-exclude.txt — glibc,
+    the GPU drivers' interfaces (GL, EGL, Vulkan, DRM, VA-API, VDPAU) and
+    ALSA, which must match the machine's drivers and sound server.
+
+Each copied library and each plugin library that needs one gets RUNPATH
+$ORIGIN, so it is found beside it; AppRun still exports nothing.
+
+Usage: bundle-linux-libs.py PACKAGE_DIR EXCLUDE_FILE
+Exit 1 if anything is unresolved before or after, or if libmpv ends up
+outside the bundle.
+"""
+
+import fnmatch
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+LDD_LINE = re.compile(r"^\s*(\S+)\s+=>\s+(\S+|not found)")
+
+
+def is_elf(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def ldd(path, env=None):
+    """{soname: resolved path or None} for every library `path` needs."""
+    out = subprocess.run(["ldd", path], capture_output=True, text=True, env=env)
+    deps = {}
+    for line in out.stdout.splitlines():
+        m = LDD_LINE.match(line)
+        if m:
+            deps[m.group(1)] = None if m.group(2) == "not found" else m.group(2)
+    return deps
+
+
+def read_patterns(path):
+    with open(path, encoding="utf-8") as f:
+        text = f.read().replace("\r\n", "\n")
+    return [l.strip() for l in text.split("\n") if l.strip() and not l.startswith("#")]
+
+
+def main():
+    if len(sys.argv) != 3:
+        print(__doc__)
+        return 2
+    package, exclude_file = sys.argv[1], sys.argv[2]
+    libdir = os.path.join(package, "lib")
+    patterns = read_patterns(exclude_file)
+    flutter = os.path.join(libdir, "libflutter_linux_gtk.so")
+    if not os.path.isfile(flutter):
+        print(f"ERROR: {flutter} not found: not a Flutter Linux bundle")
+        return 1
+
+    system = {os.path.basename(p) for p in ldd(flutter).values() if p}
+    system |= set(ldd(flutter).keys())
+
+    seeds = [os.path.join(libdir, n) for n in sorted(os.listdir(libdir))]
+    seeds = [p for p in seeds if is_elf(p)]
+    wanted = {}
+    unresolved = []
+    for seed in seeds:
+        for name, resolved in ldd(seed).items():
+            if resolved is None:
+                if not os.path.exists(os.path.join(libdir, name)):
+                    unresolved.append(f"{os.path.basename(seed)} needs {name}")
+                continue
+            if os.path.realpath(resolved).startswith(os.path.realpath(package) + os.sep):
+                continue
+            if name in system or any(fnmatch.fnmatch(name, pat) for pat in patterns):
+                continue
+            wanted[name] = resolved
+    if unresolved:
+        print("ERROR: unresolved before bundling (is libmpv-dev installed?):")
+        print("\n".join(f"  {u}" for u in unresolved))
+        return 1
+
+    total = 0
+    for name, resolved in sorted(wanted.items()):
+        dest = os.path.join(libdir, name)
+        shutil.copy2(os.path.realpath(resolved), dest)
+        os.chmod(dest, 0o755)
+        subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", dest], check=True)
+        total += os.path.getsize(dest)
+        print(f"  bundled {name}  ({resolved})")
+    # Plugins that need a bundled library find it beside them.
+    for seed in seeds:
+        needs = subprocess.run(["patchelf", "--print-needed", seed],
+                               capture_output=True, text=True, check=True).stdout.split()
+        if any(n in wanted for n in needs):
+            subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", seed], check=True)
+            print(f"  RUNPATH $ORIGIN on {os.path.basename(seed)}")
+    print(f"bundled {len(wanted)} libraries, {total / 1e6:.1f} MB")
+
+    # Check: everything resolves, and libmpv from the bundle. LD_LIBRARY_PATH
+    # is cleared so the check sees what a user's machine would.
+    env = {k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"}
+    problems = []
+    mpv_seen = False
+    for path in [os.path.join(libdir, n) for n in sorted(os.listdir(libdir))]:
+        if not is_elf(path):
+            continue
+        for name, resolved in ldd(path, env).items():
+            if resolved is None:
+                problems.append(f"{os.path.basename(path)}: {name} not found")
+            elif name.startswith("libmpv.so"):
+                mpv_seen = True
+                if not os.path.realpath(resolved).startswith(os.path.realpath(libdir)):
+                    problems.append(f"{os.path.basename(path)}: {name} from {resolved}, not the bundle")
+    if not mpv_seen:
+        problems.append("no library in the bundle needs libmpv: was media_kit built in?")
+    if problems:
+        print("ERROR: after bundling:")
+        print("\n".join(f"  {p}" for p in problems))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

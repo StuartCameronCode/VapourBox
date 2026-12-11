@@ -218,7 +218,7 @@ VapourBox/
   `C:\Program Files\7-Zip\7z.exe` — `download-deps-windows.ps1` skips the `.7z`
   plugins (mvtools, nnedi3cl, znedi3, …) with a warning if it's missing
 - macOS: Xcode Command Line Tools
-- Linux: `clang cmake git ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev`
+- Linux: `clang cmake git ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libmpv-dev patchelf` (libmpv for the timed preview's player, task #169; patchelf for `package-linux.sh`)
 
 ### Download Dependencies
 
