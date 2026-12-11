@@ -2503,7 +2503,10 @@ sound, in a second window while it is written. Rules:
   (SIGBUS in mpv's `send_event`). Each runner intercepts the close
   (`PreviewWindowCloser` on macOS, a `WM_CLOSE` subclass on Windows,
   `delete-event` on Linux) and sends `closeRequested`; never make `close`
-  destroy the window. Its keys (Space pause/resume, ← / → a frame, via
+  destroy the window. Hiding hands the focus back to the main window, and
+  on macOS a full-screen player leaves full screen first (finished in
+  `windowDidExitFullScreen`): ordered out in full screen it left a black,
+  empty Space. Its keys (Space pause/resume, ← / → a frame, via
   mpv's `frame-step` / `frame-back-step`, Esc close) are bound at the
   window's root, and the controls and clip list sit in `ExcludeFocus` so a
   click never moves them to a button (Space) or the slider (arrows).

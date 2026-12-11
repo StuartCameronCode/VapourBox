@@ -48,17 +48,51 @@ class MainFlutterWindow: NSWindow {
 /// callback, and the whole app crashed (SIGBUS in mpv's `send_event`). The
 /// Dart side is told (`closeRequested`), stops the player and tells the main
 /// window, which shows the same window for the next preview.
+///
+/// A full-screen player window leaves full screen before it is hidden:
+/// ordered out in full screen, it left its own Space behind, black, until
+/// the user switched away and back. Hidden, it hands the focus back to the
+/// main window, which brings back the main window's Space (its own full
+/// screen included).
 final class PreviewWindowCloser: NSObject, NSWindowDelegate {
   let channel: FlutterMethodChannel
+  private var hideAfterFullScreen = false
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
-    sender.orderOut(nil)
+    hide(sender)
     channel.invokeMethod("closeRequested", arguments: nil)
     return false
+  }
+
+  func hide(_ window: NSWindow) {
+    if window.styleMask.contains(.fullScreen) {
+      // Finished in windowDidExitFullScreen, after the animation: ordering
+      // a window out while it leaves full screen strands the Space too.
+      hideAfterFullScreen = true
+      window.toggleFullScreen(nil)
+      return
+    }
+    window.orderOut(nil)
+    if let main = NSApp.windows.first(where: { $0 is MainFlutterWindow }) {
+      main.makeKeyAndOrderFront(nil)
+    }
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) {
+    guard hideAfterFullScreen, let window = notification.object as? NSWindow else {
+      return
+    }
+    hideAfterFullScreen = false
+    hide(window)
+  }
+
+  /// Entered full screen again before the exit finished: nothing to hide.
+  func windowWillEnterFullScreen(_ notification: Notification) {
+    hideAfterFullScreen = false
   }
 }
 
@@ -86,6 +120,9 @@ enum PreviewWindowChannel {
       // observes notifications instead).
       if window.delegate !== closer {
         window.delegate = closer
+        // Over a full-screen main window it opens in that Space, beside it,
+        // not on the desktop's; it can still go full screen on its own.
+        window.collectionBehavior.insert([.fullScreenAuxiliary, .fullScreenPrimary])
       }
       let args = call.arguments as? [String: Any] ?? [:]
       switch call.method {
@@ -108,7 +145,7 @@ enum PreviewWindowChannel {
         result(nil)
       case "close":
         // Hidden, never closed: see PreviewWindowCloser.
-        window.orderOut(nil)
+        closer.hide(window)
         result(nil)
       default:
         result(FlutterMethodNotImplemented)

@@ -19,6 +19,7 @@ struct _MyApplication {
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
 static GtkWindow* main_window = nullptr;
+static void hide_preview_window(GtkWidget* window);
 
 // The player window's own controls (task #169): desktop_multi_window shows
 // and hides a window, nothing more. Method names match PreviewWindowControls
@@ -64,12 +65,21 @@ static void preview_window_method_cb(FlMethodChannel* channel,
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else if (g_strcmp0(method, "close") == 0) {
     // Hidden, never destroyed: see preview_window_delete_cb.
-    gtk_widget_hide(toplevel);
+    hide_preview_window(toplevel);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
   fl_method_call_respond(method_call, response, nullptr);
+}
+
+// Hides the player window, leaving full screen first, and gives the main
+// window the focus back (task #169): a full-screen window hidden as it is
+// can leave the screen blank until the user switches away and back.
+static void hide_preview_window(GtkWidget* window) {
+  gtk_window_unfullscreen(GTK_WINDOW(window));
+  gtk_widget_hide(window);
+  if (main_window != nullptr) gtk_window_present(main_window);
 }
 
 // Hides the player window instead of closing it (task #169). Closing would
@@ -78,7 +88,7 @@ static void preview_window_method_cb(FlMethodChannel* channel,
 // the player and tells the main window, which shows the same window again.
 static gboolean preview_window_delete_cb(GtkWidget* window, GdkEvent* event,
                                          gpointer user_data) {
-  gtk_widget_hide(window);
+  hide_preview_window(window);
   fl_method_channel_invoke_method(FL_METHOD_CHANNEL(user_data), "closeRequested",
                                   nullptr, nullptr, nullptr, nullptr);
   return TRUE;

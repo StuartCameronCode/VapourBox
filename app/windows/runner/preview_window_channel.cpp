@@ -20,6 +20,16 @@ using PreviewChannel = flutter::MethodChannel<flutter::EncodableValue>;
 
 constexpr UINT_PTR kCloseSubclassId = 169;
 
+// Hides the player window and gives the main window the focus back, so
+// Windows does not activate whatever was behind the player (another app, or
+// nothing, over a maximised main window).
+void HidePreview(HWND window) {
+  ShowWindow(window, SW_HIDE);
+  if (g_main_window && IsWindowVisible(g_main_window)) {
+    SetForegroundWindow(g_main_window);
+  }
+}
+
 // Hides the player window instead of closing it (task #169). Closing would
 // destroy its engine while libmpv's threads still call into it: a freed
 // callback, and the whole app crashed. Dart is told (closeRequested), stops
@@ -27,7 +37,7 @@ constexpr UINT_PTR kCloseSubclassId = 169;
 LRESULT CALLBACK HideOnClose(HWND window, UINT message, WPARAM wparam,
                              LPARAM lparam, UINT_PTR, DWORD_PTR ref) {
   if (message == WM_CLOSE) {
-    ShowWindow(window, SW_HIDE);
+    HidePreview(window);
     reinterpret_cast<PreviewChannel*>(ref)->InvokeMethod("closeRequested",
                                                           nullptr);
     return 0;
@@ -130,7 +140,7 @@ void OnWindowCreated(void* raw_controller) {
           result->Success();
         } else if (method == "close") {
           // Hidden, never destroyed: see HideOnClose.
-          ShowWindow(window, SW_HIDE);
+          HidePreview(window);
           result->Success();
         } else {
           result->NotImplemented();
