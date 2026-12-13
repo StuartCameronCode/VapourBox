@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task #169: Timed Preview Playback</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f3f0; --surface-1: #fcfcfb; --border: #dddcd7;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77756f;
+    --code-bg: #efeeea; --best: #e3f1e6; --bad: #f6e3e1; --warn: #9a6700;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #121211; --surface-1: #1a1a19; --border: #34332f;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #96958c;
+      --code-bg: #242422; --best: #1d3324; --bad: #3a2321; --warn: #d9a400;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 44px 0 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+  .sub { color: var(--text-secondary); margin: 0 0 20px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  .limit { border-left: 3px solid var(--warn); padding: 6px 12px; margin: 12px 0; color: var(--text-secondary); }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; margin: 14px 0 22px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 4px 10px; text-align: right; }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+  tr.best td { background: var(--best); }
+  tr.bad td { background: var(--bad); }
+  figure { margin: 18px 0 26px; }
+  figure img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+  figcaption { color: var(--text-secondary); font-size: 13.5px; margin-top: 6px; }
+</style>
+
+</head>
+<body>
+<main>
+<h1>Task #169: a timed preview that plays while it encodes</h1>
+<p class="sub">2026-12-11 · macOS arm64 (M-series) only · what was tried, what it measured, and why the feature is built the way it is</p>
+
+<div class="card">
+<p><strong>The question.</strong> Can VapourBox play a few seconds of the processed video, with sound, in a separate player window, starting before the encode has finished? Three things had to hold: a player that reads a file another process is still writing; that player in a second desktop window; and a clip that shows the original beside the processed picture without a second render.</p>
+<p><strong>The answer.</strong> Yes, with libmpv (through media_kit) in a second Flutter engine (desktop_multi_window), playing a Matroska file that FFmpeg writes with a cluster every 0.5 s and flushes as it goes. The clip is an ordinary encode of the job, flagged <code>previewClip</code>; the worker stacks the source to the left of the processed picture in the script. Mid-encode, ffprobe decoded 34 → 88 → 153 → 258 → 358 → 497 of 900 frames as the file grew; each half matches its reference within 1 level.</p>
+</div>
+
+<h2>1. Can the player read a growing file?</h2>
+<p>A throwaway Flutter app (<code>scripts/spike_main.dart</code>, <code>scripts/spike_pubspec.yaml</code>) ran FFmpeg with <code>-readrate</code> (so it writes slower than real time), waiting for the first 20 KB, then opened a second window that played the file with media_kit. Every state change was logged: <code>data/run*.main.log</code> (the main window) and <code>data/run*.player.log</code> (the player: position in ms, mpv's duration and cache end, EOF, playing, buffering).</p>
+<ul>
+<li><strong><code>appending://</code> plus a large demuxer cache works.</strong> mpv opened the file at 0.92 s of content and played on as it grew (run 1: position 0 → 919 ms in the first second, mpv's duration growing with the file; the end at 9.98 s, 10 s of content, after FFmpeg exited).</li>
+<li><strong>Seeking inside the written part works</strong>, back and forward (run 1 and 4, 7.6 s and 9.6 s: "seek back to 1.0 s", "seek forward to 6.0 s").</li>
+<li><strong>A writer slower than playback makes mpv give up.</strong> In runs 2 and 3 the player caught up with the file at 0.48 s, buffered for about two seconds and then reported EOF (<code>eof=yes playing=false</code>) although the file went on growing (run 3 reached 8.72 s at 150 s). So the app must stop before the edge itself, and when mpv has given up, seek to where it was and play again. That is <code>TimedPreviewBuffering</code> and the player model's revive.</li>
+<li><strong>Two windows, two engines.</strong> desktop_multi_window's second window ran its own engine with media_kit initialised there only; video and sound played in it while the main window stayed responsive. Each runner registers only the plugins that window needs.</li>
+</ul>
+<p class="limit">The spike logs do not record the <code>-readrate</code> each run used, only what the player saw. The point they support is qualitative: mpv follows a growing file while data comes, and stops for good after about two seconds without it.</p>
+
+<h2>2. Is the clip playable while the worker writes it?</h2>
+<p><code>app/test/integration_timed_preview_test.dart</code> (heavy) runs a 900-frame <code>previewClip</code> job on <code>Tests/TestResources/small_clip.mp4</code> (frames 1000–1899, 320x240, Noise Reduction at its default) through the worker binary, and polls the output with <code>ffprobe -count_frames</code> every 150 ms while the worker runs.</p>
+<div class="tablewrap"><table>
+<caption>Frames ffprobe could decode, each poll while the worker ran</caption>
+<tr><th>Poll</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>8</th><th>9</th><th>10</th></tr>
+<tr><td>Frames</td><td>34</td><td>88</td><td>88</td><td>88</td><td>88</td><td>153</td><td>258</td><td>358</td><td>497</td><td>900</td></tr>
+</table></div>
+<p>The last poll caught the file complete while the worker was still exiting. A shorter job (300 frames) finished before the first frames appeared (polls read 0, then 300), which is why the test encodes 900: it is a property of the test, not of the file.</p>
+
+<h2>3. Is each half the right picture?</h2>
+<figure>
+<img src="img/composite-frame-450.png" alt="One frame of the preview clip: the source on the left, the denoised picture on the right, side by side at twice the source's width" style="max-width:100%;image-rendering:pixelated">
+<figcaption>Frame 450 of the clip, as stored: the source (left) beside the processed picture (right), 640x240 for a 320x240 source. Shown at its stored size.</figcaption>
+</figure>
+<div class="tablewrap"><table>
+<caption>Mean absolute difference (8-bit RGB levels) of each half against its reference</caption>
+<tr><th>Clip frame</th><th>Right half vs a lossless (FFV1) encode of the same job</th><th>Left half vs the source frame</th><th>Left half vs the processed frame (control)</th></tr>
+<tr><td>0</td><td>0.986</td><td>0.940</td><td>1.160</td></tr>
+<tr><td>450</td><td>0.974</td><td>0.953</td><td>1.033</td></tr>
+<tr><td>899</td><td>0.748</td><td>0.650</td><td>0.823</td></tr>
+</table></div>
+<p>The differences are x264 at CRF 14 (the clip's codec) plus FFmpeg's default YUV → RGB decode of both sides; the test's bound is 1.5. The control column is how far the left half is from the processed picture: always further than from the source, so the halves are not swapped.</p>
+<p class="limit">Noise Reduction's default changes small_clip only a little, so the control's margin is small (0.08–0.22 levels). The composite's geometry for rate changes (double-rate deinterlacing, a fractional Frame Rate target) and anamorphic sources is checked by <code>test_276</code> (script text) and was encoded by hand during development (75 frames at 1:1; 24 frames at 1440x576 for double-rate + FlowFPS to 24 on <code>interlaced_test.avi</code>), not by this test.</p>
+
+<h2>4. The whole path on a desktop</h2>
+<p><code>app/tool/timed_preview_check.dart</code> is the real app with a hook that logs the player window's state; run with <code>flutter run -d macos -t tool/timed_preview_check.dart</code>, it previews 5 s of small_clip through the real worker and window. On this machine the encode finished in about 0.8 s, the window opened, played from 0 to the end (4.16 s: 125 frames at 29.97 fps), and looped.</p>
+<p>It found two faults, both fixed: the length came from the request (frames ÷ the source's rate rounded, 5 s) rather than the file, so the slider ran past the end and the end was never reached; and the window's title and size were set before the native window held the view, so they were silently ignored. The length is now the file's once the encode is complete, and the title and size wait for the first frame.</p>
+<p class="limit">No screenshot of the player window: capturing a window needs a screen-recording permission this session did not have, and driving the UI by injected keystrokes was ruled out. Windows and Linux were not run: their runner code is compiled by CI only, and Linux's libmpv bundling (<code>Scripts/bundle-linux-libs.py</code>) runs only in <code>build-linux.yml</code>.</p>
+
+<h2>5. What was decided, and why</h2>
+<ul>
+<li><strong>A real encode of the job</strong>, not a new preview path: what plays is what the queue would write, apart from the codec, the trim and the side-by-side frame.</li>
+<li><strong>libmpv via media_kit</strong>: the one Flutter player on all three desktops that reads a growing file and plays its sound. Its prebuilt libraries on macOS and Windows are built without GPL parts (mpv <code>-Dgpl=false</code>; FFmpeg LGPL-3.0-or-later, read from the binaries' own configuration strings). Linux uses Ubuntu's libmpv, copied into the app because the build's soname (<code>libmpv.so.1</code> on 22.04) does not exist on 24.04.</li>
+<li><strong>Matroska with 0.5 s clusters, flushed</strong>: MP4 cannot be read before its index is written.</li>
+<li><strong>Play when the rest will be ready in time</strong>: start at <code>min(T, max(1, T(1 − speed)) + 0.5)</code> s, wait 0.3 s before the encoded edge, resume 1 s past it.</li>
+</ul>
+
+<h2>Files</h2>
+<ul>
+<li><code>scripts/spike_main.dart</code>, <code>scripts/spike_pubspec.yaml</code>: the spike app (its log and output paths default to the system temp folder; <code>FFMPEG</code>, <code>SPIKE_RATE</code>, <code>SPIKE_OUT</code>, <code>SPIKE_LOG</code> set the rest).</li>
+<li><code>data/run1</code>–<code>run4</code>: the spike's logs, paths replaced by <code>&lt;scratch&gt;</code>.</li>
+<li>In the repository: <code>app/test/integration_timed_preview_test.dart</code> (sections 2 and 3) and <code>app/tool/timed_preview_check.dart</code> (section 4).</li>
+</ul>
+</main>
+</body>
+</html>

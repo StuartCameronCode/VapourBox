@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../models/app_shortcut.dart';
 import '../services/image_dimensions.dart';
 import '../services/whats_new_service.dart';
+import 'comparison_divider.dart';
 import 'comparison_view_mode.dart';
 import 'comparison_zoom_controller.dart';
 import 'new_badge.dart';
@@ -456,7 +457,7 @@ class _BeforeAfterComparisonWidgetState
                   // with the divider), whole in Original mode.
                   if (widget.viewMode != ComparisonViewMode.processed)
                     ClipRect(
-                      clipper: _SplitClipper(
+                      clipper: ComparisonSplitClipper(
                         dividerPosition: _isSplit ? _dividerPosition : 1.0,
                       ),
                       child: Transform(
@@ -479,13 +480,13 @@ class _BeforeAfterComparisonWidgetState
                     Positioned(
                       left: 12,
                       top: 12,
-                      child: _buildLabel('Original', colorScheme),
+                      child: const ComparisonLabel('Original'),
                     ),
                   if (widget.viewMode != ComparisonViewMode.original)
                     Positioned(
                       right: 12,
                       top: 12,
-                      child: _buildLabel('Processed', colorScheme),
+                      child: const ComparisonLabel('Processed'),
                     ),
 
                   // Divider line. It reaches both edges of the panel; drawn
@@ -497,18 +498,7 @@ class _BeforeAfterComparisonWidgetState
                           .clamp(0.0, math.max(0.0, constraints.maxWidth - 3)),
                       top: 0,
                       bottom: 0,
-                      child: Container(
-                        width: 3,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.5),
-                              blurRadius: 4,
-                            ),
-                          ],
-                        ),
-                      ),
+                      child: const ComparisonDividerLine(),
                     ),
 
                   // Divider handle, inset at the edges so it stays fully on
@@ -519,26 +509,7 @@ class _BeforeAfterComparisonWidgetState
                       left: (constraints.maxWidth * _dividerPosition - 20)
                           .clamp(0.0, math.max(0.0, constraints.maxWidth - 40)),
                       top: (constraints.maxHeight - 40) / 2,
-                      child: Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.3),
-                              blurRadius: 4,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: const Icon(
-                          Icons.drag_handle,
-                          color: Colors.black54,
-                          size: 20,
-                        ),
-                      ),
+                      child: const ComparisonDividerHandle(),
                     ),
 
                   // Gesture detector for dragging divider and double-tap reset
@@ -803,41 +774,5 @@ class _BeforeAfterComparisonWidgetState
         ),
       ),
     );
-  }
-
-  Widget _buildLabel(String text, ColorScheme colorScheme) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Text(
-        text,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 12,
-          fontWeight: FontWeight.w500,
-        ),
-      ),
-    );
-  }
-}
-
-/// Custom clipper that clips the widget to show only the left portion
-/// up to the divider position.
-class _SplitClipper extends CustomClipper<Rect> {
-  final double dividerPosition;
-
-  _SplitClipper({required this.dividerPosition});
-
-  @override
-  Rect getClip(Size size) {
-    return Rect.fromLTWH(0, 0, size.width * dividerPosition, size.height);
-  }
-
-  @override
-  bool shouldReclip(_SplitClipper oldClipper) {
-    return oldClipper.dividerPosition != dividerPosition;
   }
 }

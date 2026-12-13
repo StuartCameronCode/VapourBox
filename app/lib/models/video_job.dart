@@ -76,6 +76,12 @@ class VideoJob {
   @JsonKey(fromJson: _sourceFromJson, toJson: _sourceToJson)
   final SourceModel? source;
 
+  /// A timed preview (task #169): a few seconds encoded through the real
+  /// pipeline for the player window. The worker alone decides what that
+  /// means (x264 in a growing MKV, the original stacked beside the processed
+  /// picture); the app only marks the job.
+  final bool previewClip;
+
   VideoJob({
     String? id,
     required this.inputPath,
@@ -102,6 +108,7 @@ class VideoJob {
     this.pitchFactorsPath,
     this.continuityChecked = false,
     this.source,
+    this.previewClip = false,
   })  : id = id ?? const Uuid().v4(),
         qtgmcParameters = qtgmcParameters ?? QTGMCParameters(),
         encodingSettings = encodingSettings ?? EncodingSettings();
@@ -141,6 +148,7 @@ class VideoJob {
     String? pitchFactorsPath,
     bool? continuityChecked,
     SourceModel? source,
+    bool? previewClip,
   }) {
     return VideoJob(
       id: id ?? this.id,
@@ -168,6 +176,7 @@ class VideoJob {
       pitchFactorsPath: pitchFactorsPath ?? this.pitchFactorsPath,
       continuityChecked: continuityChecked ?? this.continuityChecked,
       source: source ?? this.source,
+      previewClip: previewClip ?? this.previewClip,
     );
   }
 }

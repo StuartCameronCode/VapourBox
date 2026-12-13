@@ -29,7 +29,7 @@ VapourBox runs [VapourSynth](https://www.vapoursynth.com/), QTGMC and FFmpeg for
 
 1. **Add a source.** Drop in a file, a folder, or a `VIDEO_TS` folder, or open a DVD. VapourBox reports what it found (interlaced, telecined or progressive), so you don't have to guess.
 2. **Choose the output and any processing.** Pick a format, then start from a preset named after your source (VHS Cleanup, DV Camcorder Tape, Anime DVD, …) or switch filters on yourself. Filters that suit the source are marked **Suggested** — Noise Reduction and Dehalo too, when a quick measurement of the picture (run in the background as the video loads) finds it clearly noisy or ringing around its edges. For a noisy source the Noise Reduction panel also says which Strength suits the noise it measured.
-3. **Check the preview, then run.** A before/after preview updates as you change settings. Queue as many files as you like and leave them to run.
+3. **Check the preview, then run.** A before/after preview updates as you change settings, and **Preview** plays a few seconds of the result with sound. Queue as many files as you like and leave them to run.
 
 ## Download
 
@@ -169,6 +169,7 @@ Every filter explains in place what it does and when to use it. Where two filter
 - Zoom the preview with the **mouse wheel** or **pinch**; **double-click** resets it. **1:1** shows actual pixels, the way to judge fine detail, and **Fit** shows the whole frame.
 - The **mouse wheel** or **pinch** also zooms the timeline around the cursor, and **Shift+wheel** or a **two-finger swipe** pans it.
 - **Set In** / **Set Out** process only part of the source, handy for trying settings on a short section.
+- **Preview** (or **Space**) plays the processed video, with sound, in a player window of its own: 1, 2, 5, 10 or 30 seconds from the playhead (pick the length from the menu beside the button). It is encoded with your settings as you watch, and starts playing as soon as enough is ready; you can seek within what has been encoded, switch between Original, Split and Processed (B / S / P), and mute it (M). The clip is a temporary file, deleted when you close the window.
 - When one source frame becomes several output frames — a frame rate conversion, or double-rate deinterlacing — the frame buttons step through the output's frames one at a time. The readout shows the output frame number and where it falls in the source (fractional between source frames, e.g. `Src 12.4 · Dest 31`; hover it for the totals), and marks frames the conversion **generated**. They are exactly the frames the final video will contain.
 
 </details>
@@ -187,6 +188,7 @@ Every button with a shortcut shows it in its tooltip, and **?** lists them all. 
 | Go to in / out point | ⇧I / ⇧O | Shift+I / Shift+O |
 | Clear in and out points | ⌥X | Alt+X |
 | Preview at actual pixels (1:1) / fit | ⌘1 / ⌘0 | Ctrl+1 / Ctrl+0 |
+| Play a timed preview | Space | Space |
 | Show original / split / processed | B / S / P | B / S / P |
 | Zoom timeline in / out / to fit | = / - / \ | = / - / \ |
 | Add videos | ⌘O | Ctrl+O |
@@ -319,6 +321,7 @@ VapourBox is a front end to other people's work. Thanks in particular to:
 - **cathar** by the cathar Authors — the adaptive de-hum behind Audio Restoration's tracking hum removal and the lag estimate behind its stereo alignment, ported into the worker (MIT or Apache-2.0)
 - **libdvdread** by VideoLAN — DVD reading
 - **FFmpeg** — encoding and decoding
+- **mpv** (libmpv) by the mpv contributors, through **media_kit** by Hitesh Kumar Saini — the timed preview's player (libmpv LGPL-2.1-or-later as built on macOS and Windows, GPL-2.0-or-later from Ubuntu on Linux; media_kit MIT)
 - **Hybrid** by Selur — the inspiration for this project
 
 Full licence texts, copyright holders and every bundled component are listed in [`licenses/NOTICES.txt`](licenses/NOTICES.txt). If an attribution there is wrong, please [open an issue](https://github.com/StuartCameronCode/VapourBox/issues) and it will be fixed.
@@ -339,6 +342,7 @@ Components taken pre-built rather than compiled from source come unmodified from
 - **[ldesoras.fr](https://ldesoras.fr/)** — fmtconv on Windows
 - **[fftw.org](https://www.fftw.org/install/windows.html)** — FFTW on Windows
 - **[ShiftMediaProject/libdvdread](https://github.com/ShiftMediaProject/libdvdread)** — libdvdread on Windows
+- **[media-kit/libmpv-darwin-build](https://github.com/media-kit/libmpv-darwin-build)** and **[media-kit/libmpv-win32-video-build](https://github.com/media-kit/libmpv-win32-video-build)** — libmpv for the timed preview's player on macOS and Windows; on Linux it is Ubuntu's, copied into the app
 - **[Ubuntu's archive](https://snapshot.ubuntu.com)** — on Linux, the FFTW, Boost, libdvdread and OpenCL ICD loader libraries, at the versions of one pinned archive snapshot
 - **[styler00dollar/VapourSynth-RIFE-ncnn-Vulkan](https://github.com/styler00dollar/VapourSynth-RIFE-ncnn-Vulkan)** — the RIFE plugin
 - **[AmusementClub/vs-mlrt](https://github.com/AmusementClub/vs-mlrt)** — VSNCNN on Windows (macOS and Linux build it from source)

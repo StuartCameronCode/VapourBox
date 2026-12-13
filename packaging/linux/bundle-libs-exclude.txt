@@ -1,0 +1,46 @@
+# Libraries Scripts/bundle-linux-libs.py never copies into the Linux app's
+# lib/, even when the timed preview's libmpv (task #169) needs them: the
+# machine's own copy must be used. Shell-style patterns on the soname.
+# Whatever Flutter's own engine library needs (GTK, GLib, X11, Wayland,
+# libstdc++, fontconfig, ...) is left out without being listed here.
+
+# glibc and the toolchain runtime
+ld-linux*.so*
+libc.so.*
+libm.so.*
+libdl.so.*
+libpthread.so.*
+librt.so.*
+libresolv.so.*
+libutil.so.*
+libanl.so.*
+libnsl.so.*
+libmvec.so.*
+libgcc_s.so.*
+libstdc++.so.*
+
+# GPU: must match the installed driver
+libGL.so.*
+libGLX*.so.*
+libGLdispatch.so.*
+libOpenGL.so.*
+libEGL*.so.*
+libgbm.so.*
+libdrm*.so.*
+libvulkan.so.*
+libva*.so.*
+libvdpau.so.*
+libnvidia*.so*
+libcuda.so.*
+
+# Display server and session
+libX*.so.*
+libxcb*.so.*
+libwayland*.so.*
+libxkbcommon*.so.*
+libdbus-1.so.*
+libsystemd.so.*
+libudev.so.*
+
+# Sound: the machine's ALSA configuration and plugins
+libasound.so.*
