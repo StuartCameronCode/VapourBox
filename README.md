@@ -233,6 +233,7 @@ All under **Settings → General**:
 - **Appearance:** Auto (follows the system), Light, Dark, Monokai or Pride.
 - **Temporary Files:** where scratch files go. DVD extraction can need several GB, so move this off a small or slow drive if needed.
 - **Existing Output Files:** ask (the default), always overwrite, or always write a new numbered file (`name (2).ext`).
+- **Stalled Jobs:** a conversion that makes no progress for 10 minutes is stopped with an error instead of hanging. Raise the limit if long jobs on a slow network drive, or with very slow filters, are stopped while still working, or turn it off.
 
 </details>
 

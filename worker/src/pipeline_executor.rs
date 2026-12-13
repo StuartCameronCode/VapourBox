@@ -691,6 +691,68 @@ impl StallWatchdog {
     }
 }
 
+/// The worker's stall limit when neither the job nor the environment sets one.
+const DEFAULT_STALL_TIMEOUT_SECS: u64 = 600;
+
+/// The environment variable that overrides the job's stall limit.
+const STALL_TIMEOUT_ENV: &str = "VAPOURBOX_STALL_TIMEOUT_SECS";
+
+/// Where the encode's stall limit came from, so the error names the control
+/// that changes it (issue #314).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StallLimitSource {
+    /// `VAPOURBOX_STALL_TIMEOUT_SECS`, a debugging override.
+    Env,
+    /// The job's `stallTimeoutSecs`: Settings -> General -> Stalled Jobs.
+    Settings,
+    /// Neither: [`DEFAULT_STALL_TIMEOUT_SECS`].
+    Default,
+}
+
+/// The one decision of the encode's stall limit (#50, #314): the environment
+/// variable when it parses, then the job's value, then the default. `None`
+/// disables the watchdog (an explicit 0 from either). An unparsable variable
+/// is ignored, never read as "off".
+fn resolve_stall_timeout(env: Option<&str>, job: Option<u64>) -> (Option<Duration>, StallLimitSource) {
+    let as_limit = |secs: u64| (secs > 0).then(|| Duration::from_secs(secs));
+    if let Some(secs) = env.and_then(|value| value.trim().parse::<u64>().ok()) {
+        return (as_limit(secs), StallLimitSource::Env);
+    }
+    match job {
+        Some(secs) => (as_limit(secs), StallLimitSource::Settings),
+        None => (as_limit(DEFAULT_STALL_TIMEOUT_SECS), StallLimitSource::Default),
+    }
+}
+
+/// What the stall error tells the user to do about it.
+fn stall_remedy(source: StallLimitSource) -> String {
+    match source {
+        StallLimitSource::Env => format!(
+            "The limit comes from {STALL_TIMEOUT_ENV}: raise it, or set it to 0 to wait forever."
+        ),
+        StallLimitSource::Settings | StallLimitSource::Default => {
+            "Raise the limit, or turn it off, in Settings → General → Stalled Jobs.".to_string()
+        }
+    }
+}
+
+/// The job-log line stating a limit that is not the default, or `None`.
+fn stall_limit_note(limit: Option<Duration>, source: StallLimitSource) -> Option<String> {
+    let origin = match source {
+        StallLimitSource::Default => return None,
+        StallLimitSource::Env => STALL_TIMEOUT_ENV,
+        StallLimitSource::Settings => "Settings → General → Stalled Jobs",
+    };
+    Some(match limit {
+        Some(limit) => format!(
+            "Stall limit: a job with no progress for {}s is stopped (from {}).",
+            limit.as_secs(),
+            origin
+        ),
+        None => format!("Stall limit: off, a stalled job waits until cancelled (from {}).", origin),
+    })
+}
+
 impl PipelineExecutor {
     /// Create a new pipeline executor.
     pub fn new(reporter: ProgressReporter) -> Result<Self> {
@@ -1048,7 +1110,11 @@ impl PipelineExecutor {
         // never reports `complete`, and the UI sits on "processing" with no
         // diagnostics at all. That is the hang reported in #50, and whatever its
         // root cause, hanging silently is the wrong failure mode.
-        let mut watchdog = StallWatchdog::new(Self::stall_timeout(), Instant::now());
+        let (stall_limit, stall_source) = Self::stall_timeout(job);
+        if let Some(note) = stall_limit_note(stall_limit, stall_source) {
+            reporter.send_log(LogLevel::Info, &note);
+        }
+        let mut watchdog = StallWatchdog::new(stall_limit, Instant::now());
         // Set when the guard stopped vspipe inside the loop.
         let mut guarded_exit: Option<vspipe_exit::ExitOutcome> = None;
 
@@ -1177,10 +1243,10 @@ impl PipelineExecutor {
                 self.terminate();
                 let _ = fs::remove_file(&progress_file);
                 bail!(
-                    "Stalled: no progress for {}s while {}. Set \
-                     VAPOURBOX_STALL_TIMEOUT_SECS to change this limit, or 0 to wait forever.",
+                    "Stalled: no progress for {}s while {}. {}",
                     stalled_for.as_secs(),
-                    stage
+                    stage,
+                    stall_remedy(stall_source)
                 );
             }
 
@@ -2358,24 +2424,15 @@ impl PipelineExecutor {
     }
 
     /// How long the pipeline may make no progress before the job is failed
-    /// instead of hanging (#50).
+    /// instead of hanging (#50), and where that limit came from (#314).
     ///
     /// `None` disables the watchdog. The default is deliberately generous: a
     /// single frame of QTGMC at Placebo on a large frame can take a long time,
     /// and finalizing a big MP4 can pause the frame counter. What it catches is
     /// the case where nothing will ever move again.
-    fn stall_timeout() -> Option<Duration> {
-        const DEFAULT_SECS: u64 = 600;
-
-        match std::env::var("VAPOURBOX_STALL_TIMEOUT_SECS") {
-            Ok(value) => match value.trim().parse::<u64>() {
-                // An explicit 0 means "wait forever", for debugging a stall.
-                Ok(0) => None,
-                Ok(secs) => Some(Duration::from_secs(secs)),
-                Err(_) => Some(Duration::from_secs(DEFAULT_SECS)),
-            },
-            Err(_) => Some(Duration::from_secs(DEFAULT_SECS)),
-        }
+    fn stall_timeout(job: &VideoJob) -> (Option<Duration>, StallLimitSource) {
+        let env = std::env::var(STALL_TIMEOUT_ENV).ok();
+        resolve_stall_timeout(env.as_deref(), job.stall_timeout_secs)
     }
 
     /// Stop a cancelled encode so its output is a playable partial file
@@ -3014,28 +3071,48 @@ mod tests {
     }
 
     #[test]
-    fn test_stall_timeout_default_and_override() {
-        // Serial within this test: the env var is process-global.
-        let restore = std::env::var("VAPOURBOX_STALL_TIMEOUT_SECS").ok();
+    fn test_stall_timeout_default_and_job_value() {
+        use StallLimitSource::*;
+        assert_eq!(resolve_stall_timeout(None, None), (Some(Duration::from_secs(600)), Default));
+        assert_eq!(resolve_stall_timeout(None, Some(90)), (Some(Duration::from_secs(90)), Settings));
+        // 0 from Settings turns the watchdog off.
+        assert_eq!(resolve_stall_timeout(None, Some(0)), (None, Settings));
+    }
 
-        std::env::remove_var("VAPOURBOX_STALL_TIMEOUT_SECS");
-        assert_eq!(PipelineExecutor::stall_timeout(), Some(Duration::from_secs(600)));
-
-        std::env::set_var("VAPOURBOX_STALL_TIMEOUT_SECS", "90");
-        assert_eq!(PipelineExecutor::stall_timeout(), Some(Duration::from_secs(90)));
-
+    #[test]
+    fn test_stall_timeout_env_overrides_the_job() {
+        use StallLimitSource::*;
+        assert_eq!(resolve_stall_timeout(Some("90"), None), (Some(Duration::from_secs(90)), Env));
+        assert_eq!(resolve_stall_timeout(Some(" 90 "), Some(1200)), (Some(Duration::from_secs(90)), Env));
         // 0 means "wait forever", for debugging an actual stall.
-        std::env::set_var("VAPOURBOX_STALL_TIMEOUT_SECS", "0");
-        assert_eq!(PipelineExecutor::stall_timeout(), None);
+        assert_eq!(resolve_stall_timeout(Some("0"), Some(1200)), (None, Env));
+        assert_eq!(resolve_stall_timeout(Some("0"), None), (None, Env));
+    }
 
-        // Garbage falls back to the default rather than disabling the guard.
-        std::env::set_var("VAPOURBOX_STALL_TIMEOUT_SECS", "soon");
-        assert_eq!(PipelineExecutor::stall_timeout(), Some(Duration::from_secs(600)));
+    #[test]
+    fn test_stall_timeout_ignores_an_unparsable_env() {
+        use StallLimitSource::*;
+        // Garbage never disables the guard: it falls through to the job, then the default.
+        assert_eq!(resolve_stall_timeout(Some("soon"), None), (Some(Duration::from_secs(600)), Default));
+        assert_eq!(resolve_stall_timeout(Some("soon"), Some(1800)), (Some(Duration::from_secs(1800)), Settings));
+        assert_eq!(resolve_stall_timeout(Some(""), Some(0)), (None, Settings));
+    }
 
-        match restore {
-            Some(value) => std::env::set_var("VAPOURBOX_STALL_TIMEOUT_SECS", value),
-            None => std::env::remove_var("VAPOURBOX_STALL_TIMEOUT_SECS"),
+    #[test]
+    fn test_stall_messages_name_the_control_that_set_the_limit() {
+        use StallLimitSource::*;
+        assert!(stall_remedy(Env).contains("VAPOURBOX_STALL_TIMEOUT_SECS"));
+        for source in [Settings, Default] {
+            let remedy = stall_remedy(source);
+            assert!(remedy.contains("Settings → General → Stalled Jobs"), "{remedy}");
+            assert!(!remedy.contains("VAPOURBOX_STALL_TIMEOUT_SECS"), "{remedy}");
         }
+        // The default limit adds nothing to the job log.
+        assert_eq!(stall_limit_note(Some(Duration::from_secs(600)), Default), None);
+        let note = stall_limit_note(Some(Duration::from_secs(1800)), Settings).unwrap();
+        assert!(note.contains("1800s") && note.contains("Stalled Jobs"), "{note}");
+        let off = stall_limit_note(None, Env).unwrap();
+        assert!(off.contains("off") && off.contains("VAPOURBOX_STALL_TIMEOUT_SECS"), "{off}");
     }
 
     #[test]
@@ -4121,6 +4198,7 @@ mod tests {
             input_color_range: None,
             burn_in_subtitle_path: None,
             pitch_factors_path: None,
+            stall_timeout_secs: None,
             video_start_offset: None,
             seek_plan: None,
             decoder_delay_frames: None,

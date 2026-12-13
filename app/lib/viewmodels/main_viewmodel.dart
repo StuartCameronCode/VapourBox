@@ -39,6 +39,7 @@ import '../services/preview_generator.dart';
 import '../services/temp_directory_service.dart';
 import '../services/failure_log_writer.dart';
 import '../services/job_runner.dart';
+import '../services/stall_timeout_service.dart';
 import '../services/system_shutdown.dart';
 import '../services/timestamp_continuity_service.dart';
 import '../services/worker_manager.dart';
@@ -92,6 +93,8 @@ class MainViewModel extends ChangeNotifier {
   EncodingSettings _encodingSettings;
   // Remembers the settings for the next launch on every change.
   final void Function(EncodingSettings settings) _saveEncodingSettings;
+  // The encode's stall limit (issue #314), read when each job starts.
+  final int? Function() _stallTimeoutSecs;
   bool _autoFieldOrder = true;
   FieldOrder _manualFieldOrder = FieldOrder.topFieldFirst;
 
@@ -1096,7 +1099,10 @@ class MainViewModel extends ChangeNotifier {
     EncodingSettings? initialEncodingSettings,
     void Function(EncodingSettings settings)? saveEncodingSettings,
     TimedPreviewController? timedPreview,
+    int? Function()? stallTimeoutSecs,
   })  : timedPreview = timedPreview ?? TimedPreviewController(),
+        _stallTimeoutSecs =
+            stallTimeoutSecs ?? (() => StallTimeoutService.instance.jobValue),
         _encodingSettings =
             initialEncodingSettings ?? EncodingSettingsStore.instance.initial,
         _saveEncodingSettings =
@@ -2475,6 +2481,8 @@ class MainViewModel extends ChangeNotifier {
           : _processingPipeline.subtitles.burnInPath.trim(),
       // Per video, never per preset: a factor log belongs to one film.
       pitchFactorsPath: item.pitchFactorsPath,
+      // Per machine, never per preset (issue #314).
+      stallTimeoutSecs: _stallTimeoutSecs(),
       previewClip: previewClip,
     );
   }
