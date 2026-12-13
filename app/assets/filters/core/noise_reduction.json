@@ -916,20 +916,23 @@
       "default": false,
       "ui": {
         "label": "Restore detail after denoising",
-        "description": "Adds back the fine detail the denoiser removed. Unlike a sharpener it cannot invent detail that was not there, so it is safe to leave on when denoising hard.",
+        "description": "Adds back fine detail the denoiser removed, and never more than it removed, so unlike a sharpener it cannot invent detail. The effect is subtle: it is largest after a strong denoise, and after a light one there is little to give back. Compare at 1:1 zoom to see it.",
         "widget": "checkbox"
       }
     },
     "contraSharpenRep": {
       "type": "integer",
       "default": 13,
-      "min": 0,
+      "min": 1,
       "max": 24,
       "step": 1,
       "ui": {
         "label": "Detail restore mode",
-        "description": "Repair mode used when restoring detail. The default suits almost everything.",
-        "widget": "slider"
+        "description": "Which neighbourhood limit decides how much detail comes back (a Repair mode). 13 suits almost everything; the other modes differ only slightly.",
+        "widget": "slider",
+        "visibleWhen": {
+          "contraSharpen": true
+        }
       }
     },
     "mcleanStrength": {
