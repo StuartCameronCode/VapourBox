@@ -4187,6 +4187,16 @@ with the format sweep (`--tags sweep`) as a parallel leg of each.
 Fixtures (`small_clip.mp4`, telecine/interlaced clips) are
 committed under `Tests/TestResources/`. The Linux jobs of both keep core
 dumps and print a gdb backtrace when a step fails (see Debugging Tips #11).
+**Every Windows job runs `.github/scripts/provide-unzip.sh` right before
+Setup Flutter** (task #172): runner image 20261207 has no `unzip` (Git for
+Windows stopped shipping it), and flutter-action's `setup.sh` unpacks the SDK
+zip with it. When the image has none, the script puts
+`.github/scripts/windows-unzip/unzip` on PATH, which handles only
+`unzip [-q] [-o] ARCHIVE -d DEST` through Windows' own `tar.exe` (checked
+out LF by its own `.gitattributes`, so its shebang survives a CRLF checkout),
+after a zip round trip through it; it also logs what the image has. `workflow_windows_unzip_test.dart` (push gate) fails on a
+Windows job that reaches flutter-action without it. Remove both once
+flutter-action ships its fix (upstream PR #409) or the image has `unzip` again.
 
 > **Old-CPU behaviour cannot be tested on the runners, or on Apple Silicon.**
 > Every hosted runner is a v3 CPU, and Rosetta 2 translates AVX/AVX2 on macOS

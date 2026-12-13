@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vapourbox/models/progress_info.dart';
 import 'package:vapourbox/models/video_job.dart';
@@ -81,7 +82,9 @@ void main() {
     final job = runner.started.single;
     expect(job.previewClip, isTrue);
     expect(job.outputPath, endsWith('.mkv'));
-    expect(job.outputPath, startsWith('${scratch.path}/timed_preview/'));
+    // The platform's separator: Windows writes '\\' (task #172's CI run).
+    expect(p.equals(p.dirname(job.outputPath), p.join(scratch.path, 'timed_preview')), isTrue,
+        reason: job.outputPath);
     expect(host.loads.single.path, job.outputPath);
     expect(host.loads.single.totalSeconds, 5);
     expect(controller.isEncoding, isTrue);

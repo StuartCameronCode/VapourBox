@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# An `unzip` for Windows runners that no longer have one (task #172).
+#
+# subosito/flutter-action's setup.sh unpacks the Flutter SDK zip with
+# `unzip -q -o ARCHIVE -d DEST` under Git Bash. Git for Windows stopped
+# shipping unzip (actions/runner-images#15504, git-for-windows/git#6585), so
+# from runner image 20261207 every Windows "Setup Flutter" failed with
+# `unzip: command not found`. Windows' own tar.exe (bsdtar, in System32)
+# reads zip archives, which is what upstream's fix (flutter-action PR #409,
+# open at the time of writing) does too.
+#
+# .github/scripts/provide-unzip.sh puts this directory on PATH only when the
+# image has no unzip. Remove both once flutter-action ships #409 or the image
+# has unzip again.
+#
+# Only the form flutter-action uses is accepted: -q and -o (tar is quiet and
+# overwrites anyway), -d DEST, and one archive. Anything else is refused
+# rather than half-done.
+set -euo pipefail
+
+usage() {
+  echo "unzip shim (task #172): unsupported arguments: $*" >&2
+  echo "usage: unzip [-q] [-o] ARCHIVE [-d DEST]" >&2
+  exit 2
+}
+
+all_args="$*"
+archive=""
+dest="."
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -q | -o | -qo | -oq) shift ;;
+    -d)
+      [ $# -ge 2 ] || usage "$all_args"
+      dest="$2"
+      shift 2
+      ;;
+    -*) usage "$all_args" ;;
+    *)
+      [ -z "$archive" ] || usage "$all_args"
+      archive="$1"
+      shift
+      ;;
+  esac
+done
+[ -n "$archive" ] || usage "$all_args"
+[ -f "$archive" ] || { echo "unzip shim (task #172): no such archive: $archive" >&2; exit 9; }
+
+mkdir -p "$dest"
+
+if command -v cygpath > /dev/null 2>&1; then
+  # Git Bash on Windows: System32's tar.exe takes Windows paths.
+  tar_exe="$(cygpath --sysdir)/tar.exe"
+  exec "$tar_exe" -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$dest")"
+fi
+
+# Elsewhere (testing the shim on macOS, whose tar is bsdtar too).
+exec tar -xf "$archive" -C "$dest"

@@ -20,6 +20,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Put an unzip on PATH (Windows)
+        # Runner image 20261207 dropped unzip, which flutter-action's
+        # setup.sh needs for the SDK zip (task #172).
+        if: runner.os == 'Windows'
+        shell: bash
+        run: bash .github/scripts/provide-unzip.sh
+
       - name: Setup Flutter
         # Not cached (tasks #84, #121): ~2 GB a platform overflowed the
         # repository's 10 GB of caches and saved under a minute on a hit.

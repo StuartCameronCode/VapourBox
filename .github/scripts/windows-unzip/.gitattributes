@@ -1,0 +1,3 @@
+# The unzip shim is run through its shebang by Git Bash on Windows, where
+# a CRLF checkout would make it look for "bash\r" (task #172).
+* text eol=lf

@@ -126,7 +126,7 @@ fail["always_cached"] = False; fail["cached"] = 0
 
 # Pruning: an older identity of the same model, and an entry compiled from
 # another path inside this identity's directory.
-shutil.rmtree(root)
+shutil.rmtree(root, ignore_errors=True)  # never made without fcntl (Windows)
 own = ai_runtime.coreml_cache_dir(model, root, "CPUAndGPU")
 stale = os.path.join(root, "face-codeformer-v0.1.0-1-2-CPUAndGPU")
 os.makedirs(stale); open(stale + ".lock", "w").close()
@@ -143,7 +143,7 @@ out["prune"] = {"stale": os.path.exists(stale), "staleLock": os.path.exists(stal
 
 # The size limit is shared: building a model evicts others, least recently
 # used first; a model larger than the limit is not kept.
-shutil.rmtree(root); os.makedirs(root)
+shutil.rmtree(root, ignore_errors=True); os.makedirs(root)
 def other_entry(name, nbytes, mtime):
     d = os.path.join(root, name)
     os.makedirs(os.path.join(d, "1"))
@@ -159,7 +159,7 @@ fresh(); ai_runtime.session(model, coreml_units="CPUAndGPU", coreml_cache=root)
 out["evict"] = {"old": os.path.exists(old), "recent": os.path.exists(recent), "own": os.path.exists(own),
                 "state": ai_runtime.last_coreml_cache["state"]}
 os.environ["STUB_ENTRY_BYTES"] = str(2 * 1024 * 1024)
-shutil.rmtree(own)
+shutil.rmtree(own, ignore_errors=True)
 fresh(); r = ai_runtime.Runner(model, coreml_units="CPUAndGPU", coreml_cache=root)
 out["tooLarge"] = {"state": r.coreml_cache["state"], "own": os.path.exists(own), "note": r.coreml_cache_note(),
                    "recent": os.path.exists(recent)}
