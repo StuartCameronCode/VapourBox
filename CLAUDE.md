@@ -2533,7 +2533,10 @@ sound, in a second window while it is written. Rules:
   LGPL libmpv from the pub packages (MD5-checked download on Windows).
 - `tool/timed_preview_check.dart` (`flutter run -d <desktop> -t …`) runs the
   real two-window path and logs both windows' state, the way to check a
-  change to the player on a real desktop; no CI runner has a display. Tests:
+  change to the player on a real desktop; no CI runner has a display.
+  `--dart-define=CLOSE_AFTER=<s>` closes the window mid-encode, to check the
+  worker, vspipe and ffmpeg exit (about 0.5 s on macOS). Killing the app
+  ends them too: they exit on their broken stdout/stderr pipes. Tests:
   `timed_preview_test` (range, buffering), `timed_preview_controller_test`,
   `timed_preview_window_test` (model and window with a fake player),
   `timed_preview_viewmodel_test` (the job, the button, Space),
