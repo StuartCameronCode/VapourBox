@@ -17,6 +17,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vapourbox/models/video_job.dart';
 import 'package:vapourbox/services/advanced_mode_service.dart';
+import 'package:vapourbox/services/coreml_cache_service.dart';
 import 'package:vapourbox/services/stall_timeout_service.dart';
 import 'package:vapourbox/services/theme_service.dart';
 import 'package:vapourbox/services/whats_new_service.dart';
@@ -62,7 +63,25 @@ Future<Uint8List> _png(int width, int height) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final service = WhatsNewService.instance;
-  tearDown(service.resetForTesting);
+  // The Add-ons tab's Core ML model cache section (stamped 1.10.0) exists on
+  // Apple Silicon only: test a platform without it unless a test says so.
+  setUp(() => CoreMlCacheService.instance.debugPlatformId = 'linux-x64');
+  tearDown(() {
+    service.resetForTesting();
+    CoreMlCacheService.instance.debugPlatformId = null;
+  });
+
+  test('the Core ML model cache section badges the Add-ons tab on Apple Silicon only (task #171)',
+      () async {
+    await _launch('1.10.0', lastRun: '1.9.0');
+    expect(CoreMlCacheSection.sinceAppVersion, '1.10.0');
+    expect(AddonsSettingsTab.isNew, isFalse);
+    CoreMlCacheService.instance.debugPlatformId = 'macos-arm64';
+    expect(AddonsSettingsTab.isNew, isTrue);
+    expect(SettingsDialog.hasNew, isTrue);
+    await _launch('1.11.0', lastRun: '1.10.0');
+    expect(AddonsSettingsTab.isNew, isFalse);
+  });
 
   group('stamps', () {
     test('AV1 and v210 are the codecs stamped 1.8.0, and no other codec is stamped', () {

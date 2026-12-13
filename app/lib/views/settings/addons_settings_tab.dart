@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/addon_service.dart';
+import '../../services/coreml_cache_service.dart';
 import '../../services/whats_new_service.dart';
 import '../../widgets/new_badge.dart';
 import '../addon_dialogs.dart';
@@ -11,10 +12,18 @@ import '../addon_dialogs.dart';
 /// [AddonService] call, so both show the same state.
 class AddonsSettingsTab extends StatefulWidget {
   final AddonService? service;
-  const AddonsSettingsTab({super.key, this.service});
+  final CoreMlCacheService? cacheService;
+  const AddonsSettingsTab({super.key, this.service, this.cacheService});
 
   /// The app version this tab shipped in, for its "NEW" badge.
   static const sinceAppVersion = '1.5.0';
+
+  /// Whether the tab holds something new since the last update: the tab
+  /// itself, or the Core ML model cache section where it is shown.
+  static bool get isNew =>
+      WhatsNewService.instance.isNew(sinceAppVersion) ||
+      (CoreMlCacheService.instance.applies &&
+          WhatsNewService.instance.isNew(CoreMlCacheSection.sinceAppVersion));
 
   @override
   State<AddonsSettingsTab> createState() => _AddonsSettingsTabState();
@@ -96,6 +105,10 @@ class _AddonsSettingsTabState extends State<AddonsSettingsTab> {
               const SizedBox(height: 4),
               for (final info in infos) _row(context, info),
             ],
+            if (widget.cacheService?.applies ?? CoreMlCacheService.instance.applies) ...[
+              const SizedBox(height: 24),
+              CoreMlCacheSection(service: widget.cacheService),
+            ],
           ],
         );
       },
@@ -176,8 +189,136 @@ class AddonsTabLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return NewCornerBadge(
-      visible: WhatsNewService.instance.isNew(AddonsSettingsTab.sinceAppVersion),
+      visible: AddonsSettingsTab.isNew,
       child: const Text('Add-ons'),
+    );
+  }
+}
+
+/// Settings → Add-ons → Core ML model cache (task #171), on Apple Silicon
+/// only: keep the models Core ML compiles for the graphics card on disk, up
+/// to a size shared by every model, so a job or preview does not compile them
+/// again (CodeFormer: 40–45 s on an M1, then under a second).
+class CoreMlCacheSection extends StatefulWidget {
+  final CoreMlCacheService? service;
+  const CoreMlCacheSection({super.key, this.service});
+
+  /// The app version this section shipped in, for its "NEW" badge.
+  static const sinceAppVersion = '1.10.0';
+
+  @override
+  State<CoreMlCacheSection> createState() => _CoreMlCacheSectionState();
+}
+
+class _CoreMlCacheSectionState extends State<CoreMlCacheSection> {
+  CoreMlCacheService get _service => widget.service ?? CoreMlCacheService.instance;
+  int? _usage;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshUsage();
+  }
+
+  Future<void> _refreshUsage() async {
+    final bytes = await _service.usageBytes();
+    if (mounted) setState(() => _usage = bytes);
+  }
+
+  static String _size(int mb) => mb % 1024 == 0 ? '${mb ~/ 1024} GB' : '$mb MB';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      listenable: _service,
+      builder: (context, _) {
+        final usage = _usage;
+        return Card(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(
+                              child: Text('Core ML model cache', style: theme.textTheme.titleSmall)),
+                          if (WhatsNewService.instance.isNew(CoreMlCacheSection.sinceAppVersion)) ...[
+                            const SizedBox(width: 8),
+                            const NewBadge(),
+                          ],
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      key: const ValueKey('coreml-cache-enabled'),
+                      value: _service.enabled,
+                      onChanged: (v) => _service.setEnabled(v),
+                    ),
+                  ],
+                ),
+                Text(
+                  'On this Mac, AI models run on the graphics card once Core ML has '
+                  'prepared them for it. Some take a long time to prepare (CodeFormer: '
+                  'about a minute) and would be prepared again for every preview and '
+                  'job. The cache keeps them prepared on disk, and CodeFormer is '
+                  'prepared in the background as soon as you choose it.',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Text('Size limit', style: theme.textTheme.bodyMedium),
+                    const SizedBox(width: 12),
+                    DropdownButton<int>(
+                      key: const ValueKey('coreml-cache-limit'),
+                      value: CoreMlCacheService.sizeChoicesMb.contains(_service.maxMb)
+                          ? _service.maxMb
+                          : null,
+                      hint: Text(_size(_service.maxMb)),
+                      items: [
+                        for (final mb in CoreMlCacheService.sizeChoicesMb)
+                          DropdownMenuItem(value: mb, child: Text(_size(mb))),
+                      ],
+                      onChanged: _service.enabled
+                          ? (mb) {
+                              if (mb != null) _service.setMaxMb(mb);
+                            }
+                          : null,
+                    ),
+                    const Spacer(),
+                    Text(
+                      usage == null ? '' : '${formatAddonSize(usage)} used',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      key: const ValueKey('coreml-cache-clear'),
+                      onPressed: usage == null || usage == 0
+                          ? null
+                          : () async {
+                              await _service.clear();
+                              await _refreshUsage();
+                            },
+                      child: const Text('Clear'),
+                    ),
+                  ],
+                ),
+                Text(
+                  'Shared by every model; the least recently used is removed first '
+                  'when a new one would not fit. A model is removed with its add-on.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -27,6 +27,7 @@ pub mod chunked_helper;
 pub mod hum_tracking;
 pub mod stereo_align;
 pub mod avi_header;
+pub mod ai_model_prep;
 pub mod ai_runtime;
 pub mod animejanai;
 pub mod upscale_addons;
