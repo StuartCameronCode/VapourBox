@@ -14,6 +14,7 @@ import '../../services/dependency_manager.dart';
 import '../../services/file_reveal.dart';
 import '../../services/hardware_encoder_detector.dart';
 import '../../services/overwrite_behavior_service.dart';
+import '../../services/stall_timeout_service.dart';
 import '../../services/temp_directory_service.dart';
 import '../../services/theme_service.dart';
 import '../../services/update_checker.dart';
@@ -24,6 +25,7 @@ import '../../widgets/new_badge.dart';
 import '../../widgets/release_notes_text.dart';
 import '../../widgets/warning_banner.dart';
 import 'addons_settings_tab.dart';
+import 'stall_timeout_section.dart';
 
 /// The output colour format explanation, shown in a scrollable dialog.
 ///
@@ -334,7 +336,15 @@ class SettingsDialog extends StatefulWidget {
   /// Whether any Settings tab carries a NEW badge: the toolbar's Settings
   /// button marks itself while this is true.
   static bool get hasNew =>
-      isOutputTabNew || WhatsNewService.instance.isNew(AddonsSettingsTab.sinceAppVersion);
+      isOutputTabNew ||
+      isGeneralTabNew ||
+      WhatsNewService.instance.isNew(AddonsSettingsTab.sinceAppVersion);
+
+  /// Whether Settings → General holds something new since the last update:
+  /// the Stalled Jobs section (issue #314). Anything else new in the General
+  /// tab must be added here.
+  static bool get isGeneralTabNew =>
+      WhatsNewService.instance.isNew(StallTimeoutService.sinceAppVersion);
 
   @override
   State<SettingsDialog> createState() => _SettingsDialogState();
@@ -396,7 +406,7 @@ class _SettingsDialogState extends State<SettingsDialog>
             TabBar(
               controller: _tabController,
               tabs: [
-                const Tab(text: 'General'),
+                const Tab(child: GeneralTabLabel()),
                 const Tab(child: OutputTabLabel()),
                 const Tab(text: 'Input'),
                 const Tab(child: AddonsTabLabel()),
@@ -734,6 +744,18 @@ class _ChangesSettingsTabState extends State<_ChangesSettingsTab> {
       ),
     );
   }
+}
+
+/// The General tab's label, with its NEW badge overlaid on the corner (as
+/// [AddonsTabLabel]).
+class GeneralTabLabel extends StatelessWidget {
+  const GeneralTabLabel({super.key});
+
+  @override
+  Widget build(BuildContext context) => NewCornerBadge(
+        visible: SettingsDialog.isGeneralTabNew,
+        child: const Text('General'),
+      );
 }
 
 /// The Output tab's label, with its NEW badge overlaid on the corner (as
@@ -2344,6 +2366,15 @@ class _GeneralSettingsTabState extends State<_GeneralSettingsTab> {
 
         _buildSection(
           context,
+          title: 'Stalled Jobs',
+          isNew: SettingsDialog.isGeneralTabNew,
+          child: const StallTimeoutSection(),
+        ),
+
+        const SizedBox(height: 24),
+
+        _buildSection(
+          context,
           title: 'About & Feedback',
           child: Column(
             children: [
@@ -2440,16 +2471,25 @@ class _GeneralSettingsTabState extends State<_GeneralSettingsTab> {
     BuildContext context, {
     required String title,
     required Widget child,
+    bool isNew = false,
   }) {
+    final heading = Text(
+      title,
+      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          title,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-        ),
+        if (isNew)
+          Row(children: [
+            Flexible(child: heading),
+            const SizedBox(width: 6),
+            const NewBadge(),
+          ])
+        else
+          heading,
         const SizedBox(height: 12),
         child,
       ],

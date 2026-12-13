@@ -86,6 +86,7 @@ fn test_preview_10bit_422_matches_source_frame() {
         input_color_range: None,
         burn_in_subtitle_path: None,
         pitch_factors_path: None,
+        stall_timeout_secs: None,
         video_start_offset: None,
         seek_plan: None,
         decoder_delay_frames: None,

@@ -196,6 +196,7 @@ VapourBox/
 | `app/lib/services/temp_directory_service.dart` | Configurable scratch-file directory (see "Temporary Files Directory") |
 | `app/lib/services/pitch_factor_file.dart` | Per-video pitch factor files: sidecar lookup + summary (see "Stabilize") |
 | `app/lib/services/overwrite_behavior_service.dart` | Default action for existing output files (see "Existing Output Files") |
+| `app/lib/services/stall_timeout_service.dart` | The encode's stall limit, Settings → General → Stalled Jobs (see "Stalled Jobs") |
 | `app/lib/models/native_res_report.dart` | What `--detect-native` found, as the Descale panel's Detect shows and applies it |
 | `app/lib/models/crop_detect_report.dart` | What `--detect-crop` found, and which suggestion (`CropApply`) the panel applies |
 | `app/lib/models/noise_halo_report.dart` | What `--detect-noise-halo` measured; stored on `QueueItem.noiseHalo`, read by `relevanceFor` |
@@ -2225,6 +2226,29 @@ configurable in **Settings → General → Existing Output Files**):
   `QueueItem.outputPath` directly needs a `notifyListeners()` call afterward —
   `MainViewModel.notifyOutputPathsChanged()` is that call for callers outside
   the view model.
+
+### Stalled Jobs (issue #314)
+
+The worker's `StallWatchdog` fails an encode with no frame progress for the
+limit (600 s by default) rather than letting it hang. The limit is set in
+**Settings → General → Stalled Jobs** (`StallTimeoutService`,
+`StallTimeoutSection`): a switch and a number of minutes. Rules, asserted in
+`stall_timeout_test.dart` and `pipeline_executor`'s `test_stall_timeout_*`:
+
+- **Seconds on the wire, minutes in the panel.** The encode job carries
+  `VideoJob.stallTimeoutSecs`: `null` = never set (the worker's default),
+  `0` = off, otherwise seconds. Saved as `stallTimeoutSecs` in
+  shared_preferences; nothing is saved until the user changes it.
+- **Per machine, never per preset.** It is on the job, like
+  `pitchFactorsPath`, and never in `EncodingSettings`: a slow network drive
+  belongs to the computer, not to a preset someone shares.
+- **One decision in the worker: `resolve_stall_timeout`.** It takes
+  `VAPOURBOX_STALL_TIMEOUT_SECS` when it parses (a debugging override, and
+  what the heavy tests set), then the job's value, then 600 s; an unparsable
+  variable is ignored, never read as off. The stall error and the job log
+  name whichever set the limit (`stall_remedy`, `stall_limit_note`; the
+  default logs nothing).
+- Only the encode has a watchdog; previews and detectors have none.
 
 ### Cancelling a Job Keeps the Partial Output (task #148)
 
@@ -4746,8 +4770,9 @@ sigma slider moved the picture a seventh as far. macOS/Linux built
    ffmpeg after install and on every startup, reporting the `xattr -cr` fix.
 10. **Job appears to hang**: `StallWatchdog` in `pipeline_executor.rs` fails the
     job after **600s with no frame progress** rather than hanging forever.
-    Raise/disable with `VAPOURBOX_STALL_TIMEOUT_SECS=<secs>` (`0` = wait
-    forever) when deliberately debugging a stall.
+    Users raise or disable it in **Settings → General → Stalled Jobs**
+    (issue #314, see "Stalled Jobs"); `VAPOURBOX_STALL_TIMEOUT_SECS=<secs>`
+    (`0` = wait forever) overrides that when deliberately debugging a stall.
     **A vspipe that printed its final line is given 30 s to exit, then
     stopped (task #122).** `vspipe_exit.rs` knows the lines R78's `main`
     prints just before it returns (`Output N frames in …`, `Script evaluation

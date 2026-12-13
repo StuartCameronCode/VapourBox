@@ -3,7 +3,9 @@
 // preview's Original / Split / Processed control
 // (ComparisonViewMode.sinceAppVersion). Each badge leads to what is new: a
 // codec badges its radio, the Video Codec heading, the Output tab and the
-// toolbar's Settings button (SettingsDialog.hasNew).
+// toolbar's Settings button (SettingsDialog.hasNew). Settings → General →
+// Stalled Jobs (StallTimeoutService.sinceAppVersion, issue #314) badges its
+// heading, the General tab and the Settings button.
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -15,6 +17,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vapourbox/models/video_job.dart';
 import 'package:vapourbox/services/advanced_mode_service.dart';
+import 'package:vapourbox/services/stall_timeout_service.dart';
 import 'package:vapourbox/services/theme_service.dart';
 import 'package:vapourbox/services/whats_new_service.dart';
 import 'package:vapourbox/viewmodels/main_viewmodel.dart';
@@ -70,6 +73,7 @@ void main() {
       // Pinned: a shipped stamp must never change.
       expect(stamped, {VideoCodec.av1: '1.8.0', VideoCodec.v210: '1.8.0'});
       expect(ComparisonViewMode.sinceAppVersion, '1.8.0');
+      expect(StallTimeoutService.sinceAppVersion, '1.10.0');
     });
 
     test('no stamp is ahead of the app version', () {
@@ -95,11 +99,14 @@ void main() {
       expect(SettingsDialog.hasNew, isTrue);
     });
 
+    // A fresh install of a version no stamp is newer than (the Stalled Jobs
+    // stamp is ahead of pubspec until 1.10.0 is cut, issue #314).
     test('a fresh install badges nothing', () async {
-      await _launch('1.8.0');
+      await _launch(_newestStamp);
       expect(VideoCodec.values.where((c) => service.isNew(c.sinceAppVersion)), isEmpty);
       expect(service.isNew(ComparisonViewMode.sinceAppVersion), isFalse);
       expect(SettingsDialog.isOutputTabNew, isFalse);
+      expect(SettingsDialog.isGeneralTabNew, isFalse);
       expect(SettingsDialog.hasNew, isFalse);
     });
 
@@ -107,8 +114,21 @@ void main() {
       await _launch('1.9.0', lastRun: '1.8.0');
       expect(SettingsDialog.isOutputTabNew, isFalse);
       expect(service.isNew(ComparisonViewMode.sinceAppVersion), isFalse);
+      // Only the newer Stalled Jobs stamp (and Add-ons, if stamped later) may
+      // still badge Settings.
       expect(SettingsDialog.hasNew,
-          service.isNew(AddonsSettingsTab.sinceAppVersion));
+          SettingsDialog.isGeneralTabNew ||
+              service.isNew(AddonsSettingsTab.sinceAppVersion));
+    });
+
+    test('upgrading to 1.10.0 badges Stalled Jobs, the General tab and Settings', () async {
+      await _launch('1.10.0', lastRun: '1.9.0');
+      expect(SettingsDialog.isGeneralTabNew, isTrue);
+      expect(SettingsDialog.hasNew, isTrue);
+      expect(SettingsDialog.isOutputTabNew, isFalse);
+
+      await _launch('1.11.0', lastRun: '1.10.0');
+      expect(SettingsDialog.isGeneralTabNew, isFalse);
       expect(SettingsDialog.hasNew, isFalse);
     });
   });
@@ -131,6 +151,23 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'overflow at $width px');
       expect(find.text('NEW'), findsOneWidget);
       expect(find.byType(NewBadge), findsNothing, reason: 'overlaid, not set beside');
+    }
+    await tester.binding.setSurfaceSize(null);
+  });
+
+  testWidgets('the General tab label fits its tab with the NEW badge on', (tester) async {
+    await _launch('1.10.0', lastRun: '1.9.0');
+    for (final width in [600.0, 480.0]) {
+      await tester.binding.setSurfaceSize(Size(width, 200));
+      await tester.pumpWidget(const MaterialApp(
+        home: DefaultTabController(
+          length: 5,
+          child: Scaffold(appBar: _TabsBar(general: GeneralTabLabel())),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'overflow at $width px');
+      expect(find.text('NEW'), findsOneWidget, reason: 'General only, not Output');
     }
     await tester.binding.setSurfaceSize(null);
   });
@@ -189,7 +226,7 @@ void main() {
     });
 
     testWidgets('badges nothing on a fresh install', (tester) async {
-      await _launch('1.8.0');
+      await _launch(_newestStamp);
       await pumpOutputTab(tester, MainViewModel());
       await reveal(tester, find.text(VideoCodec.av1.displayName));
       expect(find.text('Video Codec'), findsOneWidget);
@@ -245,20 +282,27 @@ void main() {
   });
 }
 
+/// The newest stamp outside the schemas: launching it as a fresh install
+/// must badge nothing.
+const _newestStamp = '1.10.0';
+
 class _TabsBar extends StatelessWidget implements PreferredSizeWidget {
-  const _TabsBar();
+  const _TabsBar({this.general = const Text('General')});
+
+  /// The General tab's label: plain by default, [GeneralTabLabel] to test it.
+  final Widget general;
 
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight + kTextTabBarHeight);
 
   @override
   Widget build(BuildContext context) => AppBar(
-        bottom: const TabBar(tabs: [
-          Tab(text: 'General'),
-          Tab(child: OutputTabLabel()),
-          Tab(text: 'Input'),
-          Tab(text: 'Add-ons'),
-          Tab(text: 'Changes'),
+        bottom: TabBar(tabs: [
+          Tab(child: general),
+          const Tab(child: OutputTabLabel()),
+          const Tab(text: 'Input'),
+          const Tab(text: 'Add-ons'),
+          const Tab(text: 'Changes'),
         ]),
       );
 }

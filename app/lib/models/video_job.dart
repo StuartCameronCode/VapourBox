@@ -66,6 +66,13 @@ class VideoJob {
   /// are saved into presets shared by every video in the queue.
   final String? pitchFactorsPath;
 
+  /// How long the encode may make no frame progress before the worker fails
+  /// it (issue #314, Settings -> General -> Stalled Jobs). `null`: the
+  /// worker's default (600 s); 0: never; otherwise seconds. Per machine, so
+  /// on the job and never in [EncodingSettings], which presets carry.
+  /// `VAPOURBOX_STALL_TIMEOUT_SECS` overrides it in the worker.
+  final int? stallTimeoutSecs;
+
   /// True when the app scanned the source for timestamp resets and, finding
   /// one, sent its joined copy as [inputPath] (task #21). When false the
   /// worker scans and warns.
@@ -106,6 +113,7 @@ class VideoJob {
     this.inputColorRange,
     this.burnInSubtitlePath,
     this.pitchFactorsPath,
+    this.stallTimeoutSecs,
     this.continuityChecked = false,
     this.source,
     this.previewClip = false,
@@ -146,6 +154,7 @@ class VideoJob {
     String? inputColorRange,
     String? burnInSubtitlePath,
     String? pitchFactorsPath,
+    int? stallTimeoutSecs,
     bool? continuityChecked,
     SourceModel? source,
     bool? previewClip,
@@ -174,6 +183,7 @@ class VideoJob {
       inputColorRange: inputColorRange ?? this.inputColorRange,
       burnInSubtitlePath: burnInSubtitlePath ?? this.burnInSubtitlePath,
       pitchFactorsPath: pitchFactorsPath ?? this.pitchFactorsPath,
+      stallTimeoutSecs: stallTimeoutSecs ?? this.stallTimeoutSecs,
       continuityChecked: continuityChecked ?? this.continuityChecked,
       source: source ?? this.source,
       previewClip: previewClip ?? this.previewClip,

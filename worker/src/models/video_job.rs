@@ -97,6 +97,15 @@ pub struct VideoJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pitch_factors_path: Option<String>,
 
+    /// How long the encode may make no frame progress before it is failed
+    /// rather than left hanging (issue #314, Settings -> General -> Stalled
+    /// Jobs). `None`: the worker's default (600 s); `Some(0)`: never give
+    /// up; `Some(n)`: n seconds. Per machine, so on the job and never in
+    /// `EncodingSettings` (which presets carry). `VAPOURBOX_STALL_TIMEOUT_SECS`
+    /// overrides it (`pipeline_executor::resolve_stall_timeout`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stall_timeout_secs: Option<u64>,
+
     /// Seconds from the container's start to the video's first picture
     /// (`source_decode::video_start_from_probe`). Non-zero when the audio
     /// starts first, as on broadcast captures. Every seek adds it, and the
@@ -3219,6 +3228,27 @@ mod video_start_tests {
         p.audio.enabled = true;
         p.audio.start_with_picture = true;
         job.processing_pipeline = Some(p);
+    }
+
+    #[test]
+    fn stall_timeout_secs_is_optional_on_the_wire() {
+        // Issue #314: a job from an older app, or from a user who never set
+        // the limit, carries no field and means the worker's default.
+        let mut j = job(None);
+        assert_eq!(j.stall_timeout_secs, None);
+        assert!(!serde_json::to_string(&j).unwrap().contains("stallTimeoutSecs"));
+        for secs in [0u64, 1800] {
+            j.stall_timeout_secs = Some(secs);
+            let text = serde_json::to_string(&j).unwrap();
+            assert!(text.contains(&format!("\"stallTimeoutSecs\":{secs}")), "{text}");
+            let back: VideoJob = serde_json::from_str(&text).unwrap();
+            assert_eq!(back.stall_timeout_secs, Some(secs));
+        }
+        // The app writes an unset value as null.
+        let mut value = serde_json::to_value(&j).unwrap();
+        value["stallTimeoutSecs"] = serde_json::Value::Null;
+        let back: VideoJob = serde_json::from_value(value).unwrap();
+        assert_eq!(back.stall_timeout_secs, None);
     }
 
     #[test]
