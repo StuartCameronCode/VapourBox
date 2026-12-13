@@ -48,7 +48,7 @@
           "gfpgan": "GFPGAN v1.4 (download, non-commercial)",
           "codeFormer": "CodeFormer (download, non-commercial)"
         },
-        "description": "The network that redraws the faces. RestoreFormer++ is natural-looking and free for any use. GFPGAN gives stronger, more stylised detail; CodeFormer is good on very damaged faces and has a fidelity control. Both are separate downloads for non-commercial use only",
+        "description": "The network that redraws the faces. RestoreFormer++ is natural-looking and free for any use. GFPGAN gives stronger, more stylised detail; CodeFormer is good on very damaged faces and has a fidelity control. Both are separate downloads for non-commercial use only. On an Apple Silicon Mac, CodeFormer is prepared for the graphics card once, in the background when you choose it (about a minute), and kept in Settings → Add-ons → Core ML model cache",
         "widget": "dropdown"
       }
     },

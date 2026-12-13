@@ -158,6 +158,7 @@ VapourBox/
 | `worker/src/addons.rs` | Manifest add-ons (compiled in from `app/assets/addons/` by `worker/build.rs`): install state, `require`, `addon_dir` (see "Add-ons", docs/ADDONS.md) |
 | `worker/src/ai_runtime.rs` | The AI runtime add-on's `--probe-ai-runtime`: runs the self-test model through `templates/ai_runtime.py`, classifies failures |
 | `worker/templates/ai_runtime.py` | ONNX Runtime helpers for passes: `setup`, `session` (provider choice), `map_frames`, NCHW frame conversion, `to_rgbs`/`from_rgbs` and `zimg_args` (the colour space a conversion names, task #88), `shifted`, `FrameMemo`, `Runner` |
+| `worker/src/ai_model_prep.rs` | `--prepare-ai-model <add-on>`: builds a model's Core ML model cache entry in advance, as a job would open it (task #171) |
 | `worker/templates/face_restore.py` | The Face Restoration pass: RetinaFace decode, FFHQ alignment, restore, BiSeNet mask, temporal smoothing, bit-exact merge (see "Face Restoration") |
 | `worker/src/models/face_restore_parameters.rs` | Face Restoration's parameters, its add-ons per model, and its temporal reach |
 | `worker/templates/colorize.py` | The Colourisation pass: model run at a fixed square size, temporal smoothing, Lab/RGB to chroma, luma kept bit-exact (see "Colourisation") |
@@ -206,6 +207,7 @@ VapourBox/
 | `app/lib/services/manifest_addon.dart` | `AddonManifest` + `ManifestAddonInstaller`: the generic installer for `app/assets/addons/*.json` (docs/ADDONS.md) |
 | `app/lib/models/audio_restoration_parameters.dart` | The Audio Restoration pass (`ProcessingPipeline.audio`, `PassType.audioRestoration`) and the DeepFilterNet and UVR-DeNoise-Lite add-on prompts |
 | `app/lib/models/ai_runtime_status.dart` | The worker's `--probe-ai-runtime` result |
+| `app/lib/services/coreml_cache_service.dart` | Settings → Add-ons → Core ML model cache: the setting, the worker's environment, the background build when CodeFormer is chosen, cleanup (task #171) |
 | `app/lib/models/face_restore_parameters.dart` | Face Restoration's parameters and the add-ons each model needs (`faceRestoreAddonIds`) |
 | `app/lib/models/colorize_parameters.dart` | Colourisation's parameters and the add-on each model needs (`colorizeAddonSelectedBy`) |
 | `app/lib/models/color_tags.dart` | FFmpeg's accepted colour-tag lists and the matrices its scaler converts (twin of `color_metadata.rs`), `scaleMatrix` / `scalerStandIn`, and `decodeNeutraliser`, the filter that fixes tags the scaler can't convert before the app's decodes |
@@ -3080,6 +3082,35 @@ it to the face itself with BiSeNet and blends it back
 - The panel prompts for the model's add-ons (`AddonPrompt.ensure`) when the
   pass is turned on or the model changes, and shows the non-commercial note
   for GFPGAN/CodeFormer; the worker refuses through `required_addons()`.
+- **CodeFormer on Apple Silicon uses Core ML's model cache (task #171).** Core
+  ML compiled it in every vspipe process (39–45 s on an M1; it then runs at
+  RestoreFormer++'s speed). `face_restore.COREML_SETTINGS` gives it
+  `MLComputeUnits=CPUAndGPU` (same output and speed as `ALL`, and a cached
+  load in under a second where `ALL` re-specialises for 13–15 s) and
+  `coreml_cache=True`: `ai_runtime.session` stores the compile in
+  `VAPOURBOX_COREML_CACHE_DIR` (set by `CoreMlCacheService` through
+  `ToolLocator.workerEnvironment`; empty = off) and evicts least recently used
+  entries past `VAPOURBOX_COREML_CACHE_MAX_MB`, across every model. Rules:
+  - **An entry is named for the file's identity** (`<stem>-<size>-<mtime_ns>-<units>`):
+    ONNX Runtime keys the cache by the model's *path*, so a replaced file
+    would load the old compile.
+  - **Creation holds an `flock` on `<entry>.lock`**: two processes compiling
+    into one empty entry broke it (2 of 3 failed). A cached creation is
+    strict (never `_create`'s option-less retry); a broken entry is deleted
+    and rebuilt, then the session is made without the cache. A cache never
+    fails a job.
+  - **The app builds it when CodeFormer is chosen** (any pipeline change,
+    `MainViewModel`'s listener → `CoreMlCacheService.want`), once per run, as
+    `vapourbox-worker --prepare-ai-model face-codeformer`, which writes the
+    restorer path exactly as the script generator does (the cache's key).
+    `coreMlCachedAddonIds` and `COREML_SETTINGS` must agree
+    (`ai_runtime_coreml_cache_test.dart`).
+  - Removing an add-on deletes its entries (`clearForAddon`, by `model.txt`).
+    Other models keep their sessions: they compile in ~2 s. DDColor's cache
+    is task #173. `integration_face_restore_test.dart`'s Core ML cache test
+    (heavy) checks the prepare, three concurrent previews loading it and the
+    picture against an uncached preview
+    (docs/reports/task-171-codeformer-apple-silicon).
 
 `integration_face_restore_test.dart` (heavy) checks the face changes and every
 sample outside it is bit-exact (8- and 10-bit), each model runs, and preview =
@@ -3119,7 +3150,9 @@ model (`worker/templates/colorize.py`, on `ai_runtime`). Rules:
   previews on the CPU (`colorize.PREVIEW_ON_CPU`); outputs agree to <0.001
   CIELAB units. That choice matters on Apple Silicon only: Intel Macs run
   both models on the CPU for previews and encodes alike (task #94, above). Don't add `ModelCacheDirectory` casually: its cache is ~900 MB
-  per render size and the key is the model path, not the overridden shape.
+  per render size and the key is the model path, not the overridden shape
+  (so a `dims` override needs its own entry). Face Restoration's CodeFormer
+  uses the cache through `ai_runtime` (task #171, above); DDColor is task #173.
 - **Temporal smoothing is a pure function of frames n-r..n+r**: each frame's
   render-size prediction is averaged with its neighbours' (`shifted` +
   `FrameMemo`), weighted to zero where the grey picture differs

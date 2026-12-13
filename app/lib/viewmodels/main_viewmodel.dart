@@ -26,6 +26,7 @@ import '../models/unblend_parameters.dart';
 import '../models/subtitle_parameters.dart';
 import '../models/video_job.dart';
 import '../models/processing_preset.dart';
+import '../services/coreml_cache_service.dart';
 import '../services/disc_detector.dart';
 import '../services/encoding_settings_store.dart';
 import '../services/dvd_service.dart';
@@ -100,6 +101,7 @@ class MainViewModel extends ChangeNotifier {
 
   // Processing pipeline
   ProcessingPipeline _processingPipeline = const ProcessingPipeline();
+  final void Function(ProcessingPipeline pipeline) _prepareAiModels;
   /// Pass whose settings are expanded inline in the pass list, or null when
   /// every pass is collapsed. Starts collapsed, and collapses again whenever a
   /// preset or source auto-configuration rewrites the pipeline, so the list
@@ -1098,9 +1100,11 @@ class MainViewModel extends ChangeNotifier {
     FieldOrderDetector? fieldOrderDetector,
     EncodingSettings? initialEncodingSettings,
     void Function(EncodingSettings settings)? saveEncodingSettings,
+    void Function(ProcessingPipeline pipeline)? prepareAiModels,
     TimedPreviewController? timedPreview,
     int? Function()? stallTimeoutSecs,
-  })  : timedPreview = timedPreview ?? TimedPreviewController(),
+  })  : _prepareAiModels = prepareAiModels ?? CoreMlCacheService.instance.want,
+        timedPreview = timedPreview ?? TimedPreviewController(),
         _stallTimeoutSecs =
             stallTimeoutSecs ?? (() => StallTimeoutService.instance.jobValue),
         _encodingSettings =
@@ -1116,6 +1120,11 @@ class MainViewModel extends ChangeNotifier {
         _detectCrop = cropDetector ?? WorkerManager.detectCrop,
         _detectNoiseHalo = noiseHaloDetector ?? WorkerManager.detectNoiseHalo {
     _setupSubscriptions();
+    // A model kept in the Core ML model cache (CodeFormer) is built in the
+    // background as soon as the pipeline uses it, however it got there (the
+    // panel, the pass row, a preset), so even the first preview is quick
+    // (task #171).
+    addListener(() => _prepareAiModels(_processingPipeline));
     _initializePreviewGenerator();
     _probeGpuCapabilities();
     for (final plugin in GpuPlugin.values) {

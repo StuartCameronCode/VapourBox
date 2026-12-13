@@ -14,6 +14,7 @@ import '../../models/strength_advice.dart';
 import '../../models/unblend_parameters.dart';
 import '../../models/gpu_plugin_status.dart';
 import '../../services/addon_service.dart';
+import '../../services/coreml_cache_service.dart';
 import '../../services/pitch_factor_file.dart';
 import '../../services/whisper_addon_manager.dart';
 import '../../utils/pixel_format.dart';
@@ -819,7 +820,8 @@ class _UpscaleAddonNoticeState extends State<UpscaleAddonNotice> {
 class FaceRestoreNotice extends StatefulWidget {
   final FaceRestoreModel model;
   final AddonService? service;
-  const FaceRestoreNotice({super.key, required this.model, this.service});
+  final CoreMlCacheService? cacheService;
+  const FaceRestoreNotice({super.key, required this.model, this.service, this.cacheService});
 
   @override
   State<FaceRestoreNotice> createState() => _FaceRestoreNoticeState();
@@ -827,6 +829,23 @@ class FaceRestoreNotice extends StatefulWidget {
 
 class _FaceRestoreNoticeState extends State<FaceRestoreNotice> {
   AddonService get _service => widget.service ?? AddonService.instance;
+  CoreMlCacheService get _cache => widget.cacheService ?? CoreMlCacheService.instance;
+
+  /// What the background build of the model's Core ML cache is doing (task
+  /// #171), or null when there is nothing to say.
+  String? _cacheLine() {
+    final state = _cache.stateOf(widget.model.addonId);
+    final name = widget.model.displayName;
+    return switch (state) {
+      CoreMlPrepareState.preparing =>
+        'Preparing $name for the graphics card (about a minute, once)…',
+      CoreMlPrepareState.ready => '$name is prepared for the graphics card.',
+      CoreMlPrepareState.failed =>
+        '$name could not be prepared in advance; each job will prepare it '
+            '(${_cache.errorOf(widget.model.addonId)}).',
+      null => null,
+    };
+  }
 
   @override
   void initState() {
@@ -837,9 +856,10 @@ class _FaceRestoreNoticeState extends State<FaceRestoreNotice> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _service,
+      listenable: Listenable.merge([_service, _cache]),
       builder: (context, _) {
         final ids = faceRestoreAddonIds(widget.model);
+        final cacheLine = _cacheLine();
         final info = _service.info(widget.model.addonId);
         if (info == null) return const SizedBox.shrink();
         final missing = _service.missing(ids);
@@ -862,6 +882,8 @@ class _FaceRestoreNoticeState extends State<FaceRestoreNotice> {
                           : 'The ${widget.model.displayName} add-on is not installed.',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
+                    if (installed && cacheLine != null)
+                      Text(cacheLine, style: Theme.of(context).textTheme.bodySmall),
                     AddonTerms(info: info),
                   ],
                 ),

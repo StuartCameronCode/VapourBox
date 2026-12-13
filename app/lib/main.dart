@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'models/filter_registry.dart';
 import 'services/advanced_mode_service.dart';
+import 'services/coreml_cache_service.dart';
 import 'services/dependency_manager.dart';
 import 'services/encoding_settings_store.dart';
 import 'services/hardware_encoder_detector.dart';
@@ -50,6 +51,7 @@ Future<void> runVapourBox({
   // Load the temp directory override before anything writes a scratch file
   // (the dependency download on first run is the earliest of them).
   await TempDirectoryService.instance.initialize();
+  await CoreMlCacheService.instance.initialize();
 
   // Load the advanced-mode choice before the first panel builds, so the filter
   // settings don't flash from simple to advanced on startup.

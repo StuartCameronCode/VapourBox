@@ -1,0 +1,6 @@
+{"model": "face-codeformer-v0.1.0.onnx", "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU"}, "session_s": 23.6, "first_ms": 975, "ms": 573}
+{"model": "face-codeformer-v0.1.0.onnx", "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndNeuralEngine"}, "session_s": 24.4, "first_ms": 1597, "ms": 1519}
+{"model": "face-codeformer-v0.1.0.onnx", "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL", "SpecializationStrategy": "FastPrediction"}, "session_s": 35.6, "first_ms": 923, "ms": 568}
+{"model": "face-codeformer-v0.1.0.onnx", "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL", "AllowLowPrecisionAccumulationOnGPU": "1"}, "session_s": 35.6, "first_ms": 1121, "ms": 583}
+{"model": "face-codeformer-v0.1.0.onnx", "opts": {"ModelFormat": "NeuralNetwork", "MLComputeUnits": "ALL"}, "session_s": 12.5, "first_ms": 13919, "ms": 92646}
+{"model": "face-codeformer-v0.1.0.onnx", "opts": {}, "session_s": 0.3, "first_ms": 3946, "ms": 5995}

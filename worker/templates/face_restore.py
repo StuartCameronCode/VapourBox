@@ -81,6 +81,36 @@ MASK_FLOOR = 1.0 / 1024.0
 
 MODELS = ("restoreformer", "gfpgan", "codeformer")
 
+# Core ML settings per restorer (task #171). Core ML compiles CodeFormer for
+# 40-45 s in every process (every preview too) on an M1, against ~2 s for the
+# other models, so its compiled model goes in the app's Core ML model cache
+# (ai_runtime, ~0.9 GB; the app builds it in the background when CodeFormer
+# is chosen, `vapourbox-worker --prepare-ai-model`). On the CPU and GPU only:
+# it runs on the GPU either way (bit-identical output, same speed), and with
+# the Neural Engine allowed each cached load re-specialises for it (13-15 s
+# instead of 0.6 s). The other models keep ai_runtime's defaults.
+COREML_SETTINGS = {"codeformer": {"coreml_units": "CPUAndGPU", "coreml_cache": True}}
+
+
+def restorer_runner(model, restorer, lock=None):
+    """The ai_runtime.Runner a job restores faces with: the one place the
+    restorer's session settings are chosen, so prepare() fills the cache a
+    job then reads."""
+    settings = COREML_SETTINGS.get(model, {})
+    return ai_runtime.Runner(restorer, lock=lock, coreml_units=settings.get("coreml_units"),
+                             coreml_cache=settings.get("coreml_cache"))
+
+
+def prepare(model, restorer):
+    """Create `model`'s restorer session once, so its compiled Core ML model
+    is cached before the first job or preview needs it. Returns what happened
+    (provider, fallback, cache) for `vapourbox-worker --prepare-ai-model`."""
+    if model not in MODELS:
+        raise ValueError("face_restore: unknown model %r" % model)
+    runner = restorer_runner(model, restorer)
+    return {"provider": runner.provider, "fallback": runner.fallback, "coremlCache": runner.coreml_cache,
+            "note": runner.coreml_cache_note()}
+
 # The runners of the most recent restore_faces() call ({"detector", "parser",
 # "restorer"} -> ai_runtime.Runner), for diagnostics: which provider each
 # model runs on and any fallback to the CPU.
@@ -364,7 +394,7 @@ class FaceRestorer:
         lock = threading.Lock()
         self.det = ai_runtime.Runner(detector, lock=lock)
         self.parse = ai_runtime.Runner(parser, lock=lock)
-        self.restore = ai_runtime.Runner(restorer, lock=lock)
+        self.restore = restorer_runner(model, restorer, lock)
         self.model = model
         self.fidelity = float(fidelity)
         self.restore_input = self.restore.get_inputs()[0].name
@@ -486,8 +516,8 @@ def restore_faces(
     last_restorer.update(detector=models.det, parser=models.parse, restorer=models.restore)
     import sys
 
-    sys.stderr.write("Face restoration: %s on %s%s\n" % (
-        model, models.restore.provider, models.restore.provider_note()))
+    sys.stderr.write("Face restoration: %s on %s%s%s\n" % (
+        model, models.restore.provider, models.restore.provider_note(), models.restore.coreml_cache_note()))
 
     rgbs = ai_runtime.to_rgbs(clip, matrix, color_range)
     scale = min(1.0, DET_SIZE / max(clip.width, clip.height))

@@ -7736,6 +7736,39 @@ bundling are checked by CI's build workflows.
 
 Report: [docs/reports/task-169-live-preview-playback](reports/task-169-live-preview-playback/index.html).
 
+### CodeFormer on Apple Silicon: the compile, not the run (task #171, 2026-12-13)
+
+"CodeFormer is incredibly slow on an M1": it was on the GPU already (Core ML
+takes 1,112 of 1,119 nodes; only the codebook's TopK/ScatterElements stay on
+the CPU), at ~555 ms a face, about RestoreFormer++'s speed. The cost was Core
+ML compiling it in **every vspipe process**: 39–45 s on an M1 Air, so every
+preview and every job started with it.
+
+- **The model cache works in ONNX Runtime 1.31.1**, correcting the 2026-11
+  face report (a second session from it failed then). Under
+  `MLComputeUnits=ALL` a cached load still took 13–15 s (Core ML specialises
+  it for the Neural Engine on each load); under **CPUAndGPU it loads in
+  0.3–0.8 s**, same output to the bit, same speed (the Neural Engine is never
+  used for CodeFormer anyway, and is 2.7× slower forced). ~0.9 GB on disk.
+- **Its key is the model's path**, not the file: entries are named
+  `<stem>-<size>-<mtime_ns>-<units>`, and a stale identity is removed.
+- **Two processes compiling into one empty cache broke it** (2 of 3 failed,
+  "A valid manifest does not exist"), so creation holds an `flock` on the
+  entry; the others wait and load.
+- **A cached creation must be strict**: `_create`'s "older runtime, use the
+  defaults" retry swallowed a cache that failed to load (found by the stub
+  test).
+- NeuralNetwork format gives NaN; fp16 is 6× slower; graph folding changes
+  nothing. Run time is the GPU's.
+
+Built: CodeFormer only (the other models compile in ~2 s). The cache is a
+setting (Settings → Add-ons, Apple Silicon only, on, 2 GB shared by every
+model, LRU) passed as `VAPOURBOX_COREML_CACHE_DIR` / `_MAX_MB`, and the app
+builds CodeFormer's entry in the background when it is chosen
+(`--prepare-ai-model`). One M1 under load; other Apple Silicon not measured.
+
+Report: [docs/reports/task-171-codeformer-apple-silicon](reports/task-171-codeformer-apple-silicon/index.html).
+
 ### Windows runners lost `unzip`; Setup Flutter failed (task #172, 2026-12-13)
 
 From GitHub's Windows image `20261207` every job running

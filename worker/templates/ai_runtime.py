@@ -33,24 +33,46 @@ fallback above can catch it. cpu_reason() says why, for the probe and the
 passes' logs. VAPOURBOX_AI_COREML_ON_INTEL=1 offers Core ML there again; it is
 a switch for measuring, not for users.
 
+A pass can ask for a Core ML model cache (task #171): session(...,
+coreml_cache=True) stores the model Core ML compiles on disk, so the next
+process loads it instead of compiling again (CodeFormer: 40-45 s a process
+on an M1, 0.6 s from the cache with coreml_units="CPUAndGPU"; with "ALL" a
+cached load still re-specialises for the Neural Engine, 13-15 s). ONNX
+Runtime keys its cache by the model's path, not its contents, and two
+processes compiling into one empty cache at once break it, so the cache sits
+in a directory named for the file's size and modification time, created
+under an exclusive file lock; a cache that fails to load is deleted and
+rebuilt, and without one the session is made as before. Ignored wherever
+Core ML is not used. The cache is the app's setting (Settings -> Add-ons):
+VAPOURBOX_COREML_CACHE_DIR names its directory (unset or empty: no cache)
+and VAPOURBOX_COREML_CACHE_MAX_MB caps its size across every model, the
+least recently used model's entry going first.
+
 `vapourbox-worker --probe-ai-runtime` calls self_test() through vspipe.
 """
 
 import base64
 import os
 import platform
+import re
+import shutil
 import sys
 import threading
+import time
 
 ADDON_ID = "ai-runtime"
 FORCE_CPU_ENV = "VAPOURBOX_AI_FORCE_CPU"
 COREML_ON_INTEL_ENV = "VAPOURBOX_AI_COREML_ON_INTEL"
+COREML_CACHE_DIR_ENV = "VAPOURBOX_COREML_CACHE_DIR"
+COREML_CACHE_MAX_MB_ENV = "VAPOURBOX_COREML_CACHE_MAX_MB"
 
 # What cpu_reason() says on an Intel Mac.
 INTEL_MAC_CPU_REASON = (
     "Core ML is not used on Intel Macs: Metal Performance Shaders can abort the "
     "process while compiling a model's kernels (task #94)"
 )
+
+COREML_PROVIDER = "CoreMLExecutionProvider"
 
 # Most-preferred first. Only those the installed onnxruntime reports as
 # available are used; the CPU is always last.
@@ -84,6 +106,13 @@ _ort = None
 
 # Why the last session() call fell back to the CPU, or None.
 last_fallback = None
+
+# What the last session() call did with its Core ML model cache, or None when
+# it asked for none (or Core ML was not used): {"state": "built" | "loaded" |
+# "rebuilt" | "unavailable", "seconds": session creation time, "error": why a
+# cached load failed or the cache could not be used}.
+last_coreml_cache = None
+_coreml_cache_status = {}
 
 
 def setup(*addon_dirs):
@@ -168,19 +197,205 @@ def _session_options(providers, dims=None):
     return opts
 
 
-def _create(model, providers, dims=None):
+def _with_options(providers, coreml=None):
+    """Each provider with its options: PROVIDER_OPTIONS, and `coreml`'s on
+    top for Core ML."""
+    out = []
+    for p in providers:
+        opts = dict(PROVIDER_OPTIONS.get(p, {}))
+        if p == COREML_PROVIDER and coreml:
+            opts.update(coreml)
+        out.append((p, opts) if opts else p)
+    return out
+
+
+def _create(model, providers, dims=None, coreml=None, strict=False):
+    """An InferenceSession with PROVIDER_OPTIONS and `coreml`'s overrides.
+    Unless `strict`, a failure is retried with the providers' defaults (an
+    older runtime that doesn't know an option). A session with a Core ML
+    model cache is always strict: a cache that fails to load must be seen,
+    not turn into a session without it (task #171)."""
     rt = ort()
-    with_options = [(p, PROVIDER_OPTIONS[p]) if p in PROVIDER_OPTIONS else p for p in providers]
+    with_options = _with_options(providers, coreml)
     try:
         return rt.InferenceSession(model, sess_options=_session_options(providers, dims), providers=with_options)
     except Exception:
-        if with_options == providers:
+        if strict or with_options == providers:
             raise
         # An older runtime that doesn't know an option: the provider's defaults.
         return rt.InferenceSession(model, sess_options=_session_options(providers, dims), providers=providers)
 
 
-def session(model, force_cpu=False, providers=None, dims=None):
+def coreml_cache_root():
+    """The Core ML model cache's directory (the app's setting), or None when
+    the cache is off."""
+    root = os.environ.get(COREML_CACHE_DIR_ENV, "").strip()
+    return root or None
+
+
+def coreml_cache_limit():
+    """The cache's size limit in bytes across every model, or None for none."""
+    try:
+        mb = int(os.environ.get(COREML_CACHE_MAX_MB_ENV, "").strip())
+    except ValueError:
+        return None
+    return mb * 1024 * 1024 if mb > 0 else None
+
+
+def _tree_size(path):
+    total = 0
+    for dirpath, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(dirpath, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _evict_coreml_cache(cache, limit):
+    """Keep the cache under `limit` bytes: delete other models' entries, least
+    recently used first (an entry's directory is touched whenever it is
+    loaded), skipping any another process holds. Returns False when `cache`
+    alone is over the limit (the caller deletes it)."""
+    if limit is None:
+        return True
+    root = os.path.dirname(cache)
+    entries = []
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        try:
+            if os.path.isdir(path):
+                entries.append((os.path.getmtime(path), path, _tree_size(path)))
+        except OSError:
+            continue  # removed meanwhile (another process evicting or clearing)
+    own = sum(size for _, path, size in entries if path == cache)
+    if own > limit:
+        return False
+    total = sum(size for _, _, size in entries)
+    import fcntl
+
+    for _, path, size in sorted(entries):
+        if total <= limit:
+            break
+        if path == cache:
+            continue
+        try:
+            with open(path + ".lock", "a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                shutil.rmtree(path, ignore_errors=True)
+            os.remove(path + ".lock")
+        except OSError:
+            continue  # in use by another process: leave it
+        total -= size
+    return True
+
+
+def coreml_cache_dir(model, cache_root, units):
+    """The directory a model's compiled Core ML model is cached in: named for
+    the file's stem, size and modification time and the compute units, since
+    ONNX Runtime keys its cache by path only."""
+    st = os.stat(model)
+    stem = os.path.splitext(os.path.basename(model))[0]
+    return os.path.join(cache_root, "%s-%d-%d-%s" % (stem, st.st_size, st.st_mtime_ns, units))
+
+
+def _prune_coreml_cache(cache, model):
+    """Remove what `cache` replaces: the same model's directories for another
+    file identity (an older install), and entries inside it compiled from
+    another path (ONNX Runtime writes the path to each entry's model.txt)."""
+    root, name = os.path.split(cache)
+    stem = os.path.splitext(os.path.basename(model))[0]
+    pattern = re.compile(re.escape(stem) + r"-\d+-\d+-\w+(\.lock)?$")
+    for other in os.listdir(root):
+        if other in (name, name + ".lock") or not pattern.match(other):
+            continue
+        path = os.path.join(root, other)
+        if os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    if not os.path.isdir(cache):
+        return
+    for entry in os.listdir(cache):
+        path = os.path.join(cache, entry)
+        try:
+            with open(os.path.join(path, "model.txt")) as f:
+                if f.read().strip() == model:
+                    continue
+        except OSError:
+            pass
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _coreml_cache_warm(cache):
+    """Whether `cache` holds a compiled model (ONNX Runtime writes model.txt
+    into each entry)."""
+    if not os.path.isdir(cache):
+        return False
+    return any(os.path.isfile(os.path.join(cache, e, "model.txt")) for e in os.listdir(cache))
+
+
+def _create_cached(model, providers, dims, coreml, cache):
+    """_create() with Core ML's model cache in `cache`, under an exclusive
+    lock on `cache`.lock: a second process waits for the first one's compile
+    and then loads it (two compiling into one empty cache broke it, task
+    #171). A cache that fails to load is deleted and built again; if that
+    fails too, or no lock can be had, the session is made without a cache.
+    Returns (session, status)."""
+    t0 = time.perf_counter()
+    try:
+        import fcntl
+
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        lock = open(cache + ".lock", "a")
+    except (ImportError, OSError) as e:
+        sess = _create(model, providers, dims, coreml)
+        return sess, {"state": "unavailable", "seconds": time.perf_counter() - t0, "error": str(e)}
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            try:
+                _prune_coreml_cache(cache, model)
+                warm = _coreml_cache_warm(cache)
+            except OSError:
+                warm = False  # housekeeping only: never let it fail the session
+            cached = dict(coreml or {}, ModelCacheDirectory=cache)
+            try:
+                sess = _create(model, providers, dims, cached, strict=True)
+                state, error = ("loaded" if warm else "built"), None
+                if warm:
+                    try:
+                        os.utime(cache)  # most recently used, for eviction
+                    except OSError:
+                        pass
+            except Exception as e:
+                error = str(e)
+                shutil.rmtree(cache, ignore_errors=True)
+                try:
+                    sess = _create(model, providers, dims, cached, strict=True)
+                    state = "rebuilt"
+                except Exception:
+                    shutil.rmtree(cache, ignore_errors=True)
+                    sess = _create(model, providers, dims, coreml)
+                    state = "unavailable"
+            try:
+                fits = state not in ("built", "rebuilt") or _evict_coreml_cache(cache, coreml_cache_limit())
+            except OSError:
+                fits = True  # eviction is housekeeping; the next build tries again
+            if not fits:
+                # The session is made; only the stored copy goes.
+                shutil.rmtree(cache, ignore_errors=True)
+                state, error = "too-large", "larger than the cache's size limit"
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+    return sess, {"state": state, "seconds": time.perf_counter() - t0, "error": error}
+
+
+def session(model, force_cpu=False, providers=None, dims=None, coreml_units=None, coreml_cache=None):
     """An InferenceSession for `model` (a path, or the model's bytes), on the
     preferred providers unless `providers` is given. Cached per model,
     provider list and `dims`, so a pass calling this from a frame callback
@@ -189,17 +404,39 @@ def session(model, force_cpu=False, providers=None, dims=None):
     `dims` ({"height": 512, "width": 512}) fixes a model's named dynamic
     dimensions for this session (ONNX Runtime's free-dimension overrides):
     one exported file serves several input sizes, and each session still has
-    the static shapes Core ML needs to take the whole graph."""
-    global last_fallback
+    the static shapes Core ML needs to take the whole graph.
+
+    `coreml_units` sets Core ML's MLComputeUnits for this session and
+    `coreml_cache` caches its compiled model (see the module docstring): True
+    for the app's cache (coreml_cache_root(); nothing when that is off), or a
+    directory. Both apply only where Core ML is among the providers, and the
+    cache only to a model given as a path. last_coreml_cache says what the
+    cache did."""
+    global last_fallback, last_coreml_cache
     chosen = list(providers) if providers else preferred_providers(force_cpu)
+    coreml, cache = None, None
+    if COREML_PROVIDER in chosen:
+        if coreml_units:
+            coreml = {"MLComputeUnits": coreml_units}
+        if coreml_cache is True:
+            coreml_cache = coreml_cache_root()
+        if coreml_cache and isinstance(model, str):
+            units = (coreml or PROVIDER_OPTIONS[COREML_PROVIDER])["MLComputeUnits"]
+            cache = coreml_cache_dir(model, coreml_cache, units)
     key = (model if isinstance(model, str) else hash(bytes(model)), tuple(chosen),
-           tuple(sorted((dims or {}).items())))
+           tuple(sorted((dims or {}).items())), tuple(sorted((coreml or {}).items())), cache)
     with _lock:
         cached = _sessions.get(key)
         if cached is not None:
+            last_coreml_cache = _coreml_cache_status.get(key)
             return cached
+        last_coreml_cache = None
         try:
-            sess = _create(model, chosen, dims)
+            if cache:
+                sess, status = _create_cached(model, chosen, dims, coreml, cache)
+                _coreml_cache_status[key] = last_coreml_cache = status
+            else:
+                sess = _create(model, chosen, dims, coreml)
             last_fallback = None
         except Exception as e:
             if chosen == [CPU_PROVIDER]:
@@ -465,14 +702,18 @@ class Runner:
     Mac) cannot be caught here, which is why Intel Macs are never offered
     Core ML (task #94)."""
 
-    def __init__(self, model, force_cpu=False, lock=None, dims=None):
+    def __init__(self, model, force_cpu=False, lock=None, dims=None, coreml_units=None, coreml_cache=None):
         """`lock`: share one between the runners of a pass to serialise all
         of its models' runs, not just each model's. `dims`: fixed sizes for
-        the model's named dynamic dimensions (see session())."""
+        the model's named dynamic dimensions (see session()).
+        `coreml_units` / `coreml_cache`: Core ML's compute units and model
+        cache for this model (see session())."""
         self.model = model
         self.dims = dims
-        self.session = session(model, force_cpu=force_cpu, dims=dims)
+        self.session = session(model, force_cpu=force_cpu, dims=dims, coreml_units=coreml_units,
+                               coreml_cache=coreml_cache)
         self.fallback = last_fallback
+        self.coreml_cache = last_coreml_cache if self.provider == COREML_PROVIDER else None
         self._reason = None if force_cpu or force_cpu_requested() else cpu_reason()
         self._lock = lock or threading.Lock()
 
@@ -488,6 +729,22 @@ class Runner:
         if self.provider == CPU_PROVIDER and self._reason:
             return " (%s)" % self._reason
         return ""
+
+    def coreml_cache_note(self):
+        """", <what the Core ML model cache did>" for a pass's log line, or
+        "" without one."""
+        c = self.coreml_cache
+        if not c:
+            return ""
+        secs = c["seconds"]
+        if c["state"] == "loaded":
+            return ", Core ML model loaded from its cache in %.1f s" % secs
+        if c["state"] in ("built", "rebuilt"):
+            return ", Core ML model compiled in %.0f s and cached for next time" % secs
+        if c["state"] == "too-large":
+            return (", Core ML model compiled in %.0f s; not cached: it is larger than the cache's "
+                    "size limit (Settings -> Add-ons)" % secs)
+        return ", Core ML model compiled in %.0f s; it could not be cached (%s)" % (secs, c.get("error"))
 
     def get_inputs(self):
         return self.session.get_inputs()

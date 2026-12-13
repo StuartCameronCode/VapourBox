@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 
 import 'addon_manager.dart';
+import 'coreml_cache_service.dart';
 import 'dependency_manager.dart';
 import 'manifest_addon.dart';
 import 'whisper_addon_manager.dart';
@@ -138,10 +139,16 @@ class AddonService extends ChangeNotifier {
   })  : _downloader = downloader ?? AddonManager(),
         _addonsDirOverride = addonsDir {
     _setInstallers(installers);
+    removeCompiledModels = (_, __) async {};
   }
 
   final AddonManager _downloader;
   Directory? _addonsDirOverride;
+
+  /// Deletes an add-on's compiled Core ML models when it is removed; tests
+  /// replace it.
+  @visibleForTesting
+  Future<void> Function(Directory addonsDir, String id)? removeCompiledModels;
   final Map<String, AddonInstaller> _installers = {};
   final Set<String> _installed = {};
   Future<void>? _loading;
@@ -274,6 +281,8 @@ class AddonService extends ChangeNotifier {
     final dir = await addonsDir();
     for (final d in [...dependants(id), id]) {
       await _installers[d]!.remove(dir);
+      // Its compiled Core ML models go with it (task #171).
+      await (removeCompiledModels ?? CoreMlCacheService.instance.clearForAddon)(dir, d);
     }
     await refresh();
   }
