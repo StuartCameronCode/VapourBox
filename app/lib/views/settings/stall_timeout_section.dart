@@ -36,6 +36,13 @@ class _StallTimeoutSectionState extends State<StallTimeoutSection> {
 
   @override
   void dispose() {
+    // Closing Settings while the field still has focus disposes it before
+    // the focus change is delivered, so save a typed value here too.
+    final typed = int.tryParse(_minutes.text.trim());
+    if (_service.enabled && typed != null) {
+      final clamped = StallTimeoutService.clampMinutes(typed);
+      if (clamped != _service.minutes) _service.setMinutes(clamped);
+    }
     _minutes.dispose();
     _focus.dispose();
     super.dispose();
@@ -54,11 +61,14 @@ class _StallTimeoutSectionState extends State<StallTimeoutSection> {
       return;
     }
     final clamped = StallTimeoutService.clampMinutes(typed);
-    if (clamped != _service.minutes || _service.jobValue == null) {
+    // Leaving the field unchanged saves nothing: an untouched setting keeps
+    // sending null, the worker's default.
+    if (clamped != _service.minutes) {
       await _service.setMinutes(clamped);
     }
+    if (!mounted) return;
     if (_minutes.text != '$clamped') _minutes.text = '$clamped';
-    if (mounted) setState(() {});
+    setState(() {});
   }
 
   @override

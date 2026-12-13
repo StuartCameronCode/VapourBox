@@ -127,6 +127,27 @@ void main() {
       expect(service.minutes, StallTimeoutService.maxMinutes);
       expect(field(tester).controller!.text, '${StallTimeoutService.maxMinutes}');
     });
+
+    testWidgets('submitting the default unchanged saves nothing',
+        (tester) async {
+      final service = await pump(tester);
+      await tester.tap(find.byKey(const ValueKey('stallTimeoutMinutes')));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(service.jobValue, isNull,
+          reason: 'an untouched setting must keep the worker default');
+    });
+
+    testWidgets('a typed value is kept when Settings closes with focus in it',
+        (tester) async {
+      final service = await pump(tester);
+      await tester.enterText(
+          find.byKey(const ValueKey('stallTimeoutMinutes')), '40');
+      // Close without pressing Enter or moving focus.
+      await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+      await tester.pumpAndSettle();
+      expect(service.jobValue, 40 * 60);
+    });
   });
 
   group('the encode job', () {
