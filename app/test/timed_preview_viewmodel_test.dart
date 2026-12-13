@@ -119,7 +119,7 @@ void main() {
 
         await tester.runAsync(() async {
           await tester.tap(find.byKey(const Key('timed-preview-button')));
-          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await _until(() => previewRunner.started.isNotEmpty);
         });
         expect(previewRunner.started, hasLength(1));
       });
@@ -136,7 +136,7 @@ void main() {
       }
       await tester.runAsync(() async {
         await tester.tap(find.text('10 seconds'));
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await _until(() => vm.timedPreview.seconds == 10);
       });
       await tester.pumpAndSettle();
       expect(vm.timedPreview.seconds, 10);
@@ -173,4 +173,15 @@ void main() {
     expect(vm.timedPreview.clips, isEmpty);
     expect(host.clips, isEmpty);
   });
+}
+
+/// Waits for [done] in real time, up to 10 s: the tap starts work (the
+/// preferences write, the scratch directory) that a slow CI runner can take
+/// well over a fixed 50 ms to finish. The test's own expectation then says
+/// what was missing.
+Future<void> _until(bool Function() done) async {
+  final stop = DateTime.now().add(const Duration(seconds: 10));
+  while (!done() && DateTime.now().isBefore(stop)) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
 }
