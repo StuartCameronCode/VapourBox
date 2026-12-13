@@ -1,0 +1,113 @@
+name: Measure vspipe's exit on the Intel Mac
+
+# Task #159: the 2026-11-30 macOS x64 v2 nightly's colorize 10-bit encode
+# left a vspipe that printed `Output 16 frames`, had not exited 30 s later,
+# and was still there 10 s after the worker's SIGKILL. This runs that encode
+# through the worker in a loop, times every vspipe's exit after its last
+# frame, and examines one that does not go before killing it
+# (.github/scripts/repro-vspipe-unkillable-macos.py).
+#
+# Dispatch it, or push a change to this file on a `stuart/159-*` branch: a
+# workflow not on the default branch cannot be dispatched, and a push runs
+# it with the defaults below.
+
+on:
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: 'Runs per slot'
+        default: '8'
+      parallel:
+        description: 'Encodes side by side (the nightly runs test files concurrently)'
+        default: '2'
+  push:
+    branches: ['stuart/159-*']
+    paths: ['.github/workflows/repro-vspipe-unkillable-macos.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        asset: [macos-x64, macos-x64-v2]
+    name: measure (${{ matrix.asset }})
+    runs-on: macos-15-intel
+    timeout-minutes: 300
+    env:
+      VAPOURBOX_DEPS_DIR: ${{ github.workspace }}/deps/macos-x64
+      VAPOURBOX_ADDON_MIRROR: ${{ github.workspace }}/.addon-mirror
+      ITER: ${{ inputs.iterations || '8' }}
+      PARALLEL: ${{ inputs.parallel || '2' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Resolve deps tag
+        id: deps
+        run: |
+          TAG=$(python3 -c "import json;print(json.load(open('app/assets/deps-version.json'))['releaseTag'])")
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "ver=${TAG#deps-v}" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: false
+          pub-cache-path: ${{ runner.temp }}/pub-cache
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Download dependencies (${{ matrix.asset }})
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash .github/scripts/install-deps-bundle.sh "${{ matrix.asset }}" \
+            "${{ steps.deps.outputs.tag }}" "${{ steps.deps.outputs.ver }}" deps/macos-x64
+          xattr -cr deps/macos-x64 2>/dev/null || true
+
+      - name: Restore add-on mirror
+        # Saved by nightly.yml on main.
+        uses: actions/cache/restore@v5
+        with:
+          path: .addon-mirror
+          key: addon-mirror-v1-${{ hashFiles('app/assets/addons/*.json') }}
+          restore-keys: addon-mirror-v1-
+          enableCrossOsArchive: true
+
+      - name: Build worker and generate Dart serialization
+        run: |
+          cd worker
+          cargo build
+          cd ../app
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
+
+      - name: Write the job
+        run: |
+          cd app
+          VAPOURBOX_REPRO_DUMP="$GITHUB_WORKSPACE/repro-job" flutter test test/repro_colorize_exit_test.dart
+          ls -la ../repro-job
+
+      - name: Machine
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          vm_stat
+          memory_pressure -Q || true
+
+      - name: Measure
+        run: |
+          python3 .github/scripts/repro-vspipe-unkillable-macos.py \
+            repro-job repro-out "$ITER" "$PARALLEL" \
+            || echo "::warning::the measuring script failed"
+          cat repro-out/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v6
+        if: ${{ always() }}
+        with:
+          name: repro-vspipe-unkillable-${{ matrix.asset }}
+          path: |
+            repro-out
+            !repro-out/*.mkv
