@@ -4031,8 +4031,9 @@ Setup Flutter** (task #172): runner image 20261207 has no `unzip` (Git for
 Windows stopped shipping it), and flutter-action's `setup.sh` unpacks the SDK
 zip with it. When the image has none, the script puts
 `.github/scripts/windows-unzip/unzip` on PATH, which handles only
-`unzip [-q] [-o] ARCHIVE -d DEST` through Windows' own `tar.exe`; it also logs
-what the image has. `workflow_windows_unzip_test.dart` (push gate) fails on a
+`unzip [-q] [-o] ARCHIVE -d DEST` through Windows' own `tar.exe` (checked
+out LF by its own `.gitattributes`, so its shebang survives a CRLF checkout),
+after a zip round trip through it; it also logs what the image has. `workflow_windows_unzip_test.dart` (push gate) fails on a
 Windows job that reaches flutter-action without it. Remove both once
 flutter-action ships its fix (upstream PR #409) or the image has `unzip` again.
 
