@@ -7707,3 +7707,25 @@ refuses, if a current install's program writes 16-bit anyway.
 Measured on macOS arm64, one speech clip and synthetic fades.
 
 Report: [docs/reports/task-161-deepfilternet-float-output](reports/task-161-deepfilternet-float-output/index.html).
+
+### Windows runners lost `unzip`; Setup Flutter failed (task #172, 2026-12-13)
+
+From GitHub's Windows image `20261207` every job running
+`subosito/flutter-action@v2` failed in Setup Flutter with `setup.sh: line 54:
+unzip: command not found` (exit 127): the action unpacks the Flutter SDK zip
+with a bare `unzip` under Git Bash, and Git for Windows stopped shipping one
+(actions/runner-images#15504, git-for-windows/git#6585). Main last passed on
+`20261111.635` (run 48225806808); PR #315's runs 48847051244 and 49069573270
+failed. No flutter-action release avoids it (v2.23.0 and main both call
+`unzip`); upstream issue #408 is open and PR #409 (open) falls back to
+Windows' `tar.exe`, which reads zip.
+
+So every Windows job runs `.github/scripts/provide-unzip.sh` first. When the
+image has no `unzip` it puts `.github/scripts/windows-unzip/unzip` on PATH
+via `$GITHUB_PATH`: a shim that accepts only `[-q] [-o] ARCHIVE -d DEST` and
+runs System32's `tar.exe` (nothing downloaded, nothing unpinned; Chocolatey's
+`unzip` was the other workaround). When the image has one, nothing changes.
+The script logs what the image has (unzip, tar, 7-Zip) each run.
+`workflow_windows_unzip_test.dart` (push gate) fails on a Windows job that
+reaches flutter-action without it. Remove both once flutter-action ships #409
+or the image regains `unzip`.

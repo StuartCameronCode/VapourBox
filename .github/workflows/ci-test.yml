@@ -188,6 +188,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP"
           (cd worker && nohup cargo build > "$RUNNER_TEMP/worker-build.log" 2>&1 &)
 
+      - name: Put an unzip on PATH (Windows)
+        # Runner image 20261207 dropped unzip, which flutter-action's
+        # setup.sh needs for the SDK zip (task #172).
+        if: runner.os == 'Windows'
+        shell: bash
+        run: bash .github/scripts/provide-unzip.sh
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
