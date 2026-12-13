@@ -338,7 +338,7 @@ class SettingsDialog extends StatefulWidget {
   static bool get hasNew =>
       isOutputTabNew ||
       isGeneralTabNew ||
-      WhatsNewService.instance.isNew(AddonsSettingsTab.sinceAppVersion);
+      AddonsSettingsTab.isNew;
 
   /// Whether Settings → General holds something new since the last update:
   /// the Stalled Jobs section (issue #314). Anything else new in the General

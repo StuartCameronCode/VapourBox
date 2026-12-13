@@ -218,6 +218,52 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 75)));
 
+  // Task #171: on Apple Silicon CodeFormer runs on the CPU and GPU from a
+  // compiled model kept in the Core ML model cache, built in advance by
+  // `--prepare-ai-model` (the app runs it when CodeFormer is chosen). The
+  // cached model must give the uncached one's picture exactly, a second
+  // process must load it rather than compile it, and three previews at once
+  // must all load it (two compiling into one cache broke it).
+  test('CodeFormer\'s Core ML model cache: built in advance, loaded by previews, same picture',
+      () async {
+    final cache = Directory(p.join(_dir, 'coreml-cache'));
+    if (await cache.exists()) await cache.delete(recursive: true);
+    await cache.create(recursive: true);
+    const fr = FaceRestoreParameters(enabled: true, model: FaceRestoreModel.codeFormer);
+    final env = {'VAPOURBOX_COREML_CACHE_DIR': cache.path, 'VAPOURBOX_COREML_CACHE_MAX_MB': '4096',
+        'VAPOURBOX_STALL_TIMEOUT_SECS': '1200'};
+    Future<PreviewResult> preview(Map<String, String> extra) => WorkerHarness.runPreview(
+        _job('coreml_cache', fr, trimmed: false), frame: _start + 5,
+        timeout: const Duration(minutes: 20), extraEnv: extra);
+
+    final uncached = await preview(const {'VAPOURBOX_COREML_CACHE_DIR': '',
+        'VAPOURBOX_STALL_TIMEOUT_SECS': '1200'});
+    expect(uncached.success, isTrue, reason: uncached.errorTail);
+    expect(uncached.logs, isNot(contains('Core ML model')), reason: 'no cache was asked for');
+
+    final prep = await Process.run(WorkerHarness.workerPath, ['--prepare-ai-model', 'face-codeformer'],
+        environment: {...WorkerHarness.workerEnv, ...env});
+    final line = (prep.stdout as String).trim().split('\n').last;
+    // ignore: avoid_print
+    print('  --prepare-ai-model: $line');
+    if (WorkerHarness.platform != 'macos-arm64') {
+      // Core ML is Apple Silicon's only; elsewhere nothing is cached.
+      expect(line, contains('"prepared":true'));
+      expect(cache.listSync(), isEmpty);
+      return;
+    }
+    expect(line, allOf(contains('"prepared":true'), contains('"state":"built"')));
+
+    final runs = await Future.wait([preview(env), preview(env), preview(env)]);
+    for (final r in runs) {
+      expect(r.success, isTrue, reason: r.errorTail);
+      expect(r.logs, contains('Core ML model loaded from its cache'));
+      final a = await WorkerHarness.imageToRgb24(r.png!, label: 'cm_cached');
+      final b = await WorkerHarness.imageToRgb24(uncached.png!, label: 'cm_uncached');
+      expect(WorkerHarness.meanAbsDiff(a, b), 0, reason: 'the cached model drew another picture');
+    }
+  }, timeout: const Timeout(Duration(minutes: 60)));
+
   test('a 10-bit source stays 10-bit, restored in the face and exact outside it', () async {
     final src10 = p.join(_dir, 'face_10bit.mkv');
     final r = await Process.run(

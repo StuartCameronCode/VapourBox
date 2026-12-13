@@ -243,6 +243,11 @@ two jobs' worth of concurrent Core ML predictions ran the GPU out of memory (<co
 <li><strong>No Core ML model cache.</strong> ONNX Runtime's <code>ModelCacheDirectory</code> cut RestoreFormer++'s session
 creation but the second session from the cache failed (<code>output_features has no value</code>), so each job compiles:
 RestoreFormer++ 2–6 s, GFPGAN 2–8 s, CodeFormer 30–50 s.</li>
+<li><strong>Correction (2026-12-13, task #171):</strong> with the add-on's ONNX Runtime 1.31.1 the cache
+works: a second process loads CodeFormer's compiled model, with the same output. With the default compute
+units (<code>ALL</code>) a cached load still took 13–15 s; with <code>CPUAndGPU</code> it takes under a
+second. CodeFormer now uses it on Apple Silicon; see
+<a href="../task-171-codeformer-apple-silicon/index.html">task #171's report</a>.</li>
 </ul>
 </main>
 </body>

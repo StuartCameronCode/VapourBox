@@ -53,6 +53,7 @@ mod chunked_helper;
 mod hum_tracking;
 mod stereo_align;
 mod avi_header;
+mod ai_model_prep;
 mod ai_runtime;
 mod animejanai;
 mod upscale_addons;
@@ -225,6 +226,14 @@ struct Args {
     #[arg(long)]
     probe_ai_runtime: bool,
 
+    /// Build the compiled Core ML model of the face-restoration model in
+    /// add-on ADDON_ID into the Core ML model cache (task #171; the cache's
+    /// directory and limit come from `VAPOURBOX_COREML_CACHE_DIR` /
+    /// `VAPOURBOX_COREML_CACHE_MAX_MB`), and print JSON (`{"prepared",
+    /// "error", "provider", "coremlCache", "note"}`).
+    #[arg(long, value_name = "ADDON_ID")]
+    prepare_ai_model: Option<String>,
+
     /// Print the audio restoration plan for the job in `--config` (the probes
     /// it makes, then every ffmpeg / DeepFilterNet argument list it would run)
     /// as JSON, and exit without rendering anything.
@@ -319,6 +328,10 @@ fn main() -> ExitCode {
 
     if args.probe_ai_runtime {
         return run_probe_ai_runtime();
+    }
+
+    if let Some(id) = &args.prepare_ai_model {
+        return run_prepare_ai_model(id);
     }
 
     if args.audio_plan {
@@ -634,6 +647,27 @@ fn run_probe_ai_runtime() -> ExitCode {
             e.to_string(),
         )
         .to_json(""),
+    };
+    println!("{json}");
+    ExitCode::SUCCESS
+}
+
+/// Prepare an add-on model's Core ML cache (see `ai_model_prep`) and print
+/// the result as JSON to stdout.
+fn run_prepare_ai_model(id: &str) -> ExitCode {
+    let json = match dependency_locator::DependencyLocator::new() {
+        Ok(deps) => match (deps.vspipe_path(), script_generator::ScriptGenerator::pipe_source_dir()) {
+            (Ok(vspipe), Ok(templates)) => ai_model_prep::prepare(
+                id,
+                &deps.addons_dir(),
+                deps.platform_suffix(),
+                &vspipe,
+                &templates,
+                &deps.build_environment(),
+            ),
+            (Err(e), _) | (_, Err(e)) => serde_json::json!({"prepared": false, "error": e.to_string()}),
+        },
+        Err(e) => serde_json::json!({"prepared": false, "error": e.to_string()}),
     };
     println!("{json}");
     ExitCode::SUCCESS

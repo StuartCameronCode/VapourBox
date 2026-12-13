@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeFormer on Apple Silicon</title>
+<style>
+:root { --fg:#1d1f23; --muted:#5b6170; --bg:#fff; --line:#d9dce3; --ok:#1f7a3a; --no:#b3261e; --code:#f3f4f7; }
+@media (prefers-color-scheme: dark) { :root { --fg:#e6e7ea; --muted:#a2a7b3; --bg:#16181c; --line:#30343c; --ok:#6fd08c; --no:#ff8a80; --code:#22252b; } }
+body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 1.6em; margin-bottom: .2em; } h2 { margin-top: 2em; border-bottom: 1px solid var(--line); padding-bottom: .2em; }
+.meta { color: var(--muted); }
+table { border-collapse: collapse; margin: 1em 0; font-size: .92em; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+th { background: var(--code); }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ok { color: var(--ok); } .no { color: var(--no); }
+code { background: var(--code); padding: 1px 4px; border-radius: 3px; font-size: .92em; }
+pre { background: var(--code); padding: 8px 12px; overflow-x: auto; font-size: .85em; }
+.box { border-left: 3px solid var(--line); padding: .2em 1em; color: var(--muted); }
+</style>
+</head>
+<body>
+<h1>CodeFormer on Apple Silicon: the hardware was used; the compile was the cost</h1>
+<p class="meta">Task #171, 2026-12-13. Measured on one M1 MacBook Air (7-core GPU, 8 GB, macOS 27.2), with the
+ai-runtime add-on's ONNX Runtime 1.31.1 and deps 1.18.0. <b>Other agents' jobs were running throughout</b>
+(load average 5–30), so absolute times are high and noisy; the comparisons were made back to back.
+No other Apple Silicon machine was measured.</p>
+
+<h2>Outcome</h2>
+<ul>
+<li><b>The question:</b> "CodeFormer is incredibly slow on this M1 — is it using hardware acceleration?"
+<b>It was.</b> <code>ai_runtime</code> runs it through ONNX Runtime's Core ML provider (MLProgram,
+<code>MLComputeUnits=ALL</code>). Core ML takes 1,112 of the graph's 1,119 nodes in 3 partitions; only the
+codebook lookup (<code>TopK</code>, <code>ScatterElements</code>) stays on the CPU. The job log already said
+<code>Face restoration: codeformer on CoreMLExecutionProvider</code>.</li>
+<li><b>What was slow was the set-up.</b> Every vspipe process (every encode, and every preview, a new process
+each time the scrubber moves) had Core ML compile CodeFormer again: <b>39–45 s</b> here, and the whole pass's
+set-up took 82 s under load. Running, CodeFormer is about as fast as the default model (~555 ms a face against
+RestoreFormer++'s 508 ms).</li>
+<li><b>Built:</b> CodeFormer now runs with <code>MLComputeUnits=CPUAndGPU</code> and Core ML's model cache
+(<code>ModelCacheDirectory</code>). The first process compiles and stores it (~0.9 GB); every later one loads it
+in <b>0.3–0.8 s</b>, with output identical to the bit. The app builds it in the background as soon as CodeFormer
+is chosen (<code>vapourbox-worker --prepare-ai-model face-codeformer</code>: 34 s cold, 0.6 s warm), so even the
+first preview is quick. The cache is a setting (Settings → Add-ons → Core ML model cache: on by default, a size
+limit shared by every model, 2 GB by default, least recently used first, Clear), kept in
+<code>~/Library/Caches/VapourBox/coreml-cache</code>, and an add-on's entries go with it.</li>
+<li><b>Not improvable without another model:</b> no option, graph folding or fp16 conversion beat ~555 ms a face
+on this GPU.</li>
+<li><b>Everything else is unchanged:</b> the other face models (they compile in ~2 s), Colourisation, Intel Macs
+(CPU, task #94), Windows and Linux. A follow-up, task #173, probes the cache for DDColor (50–80 s compiles).</li>
+</ul>
+
+<h2>1. One face, every setting</h2>
+<p>One random 512×512 input, 5 runs after a warm-up, by <a href="scripts/session.py">session.py</a> through
+<a href="scripts/sweep.sh">sweep.sh</a>; outputs compared with <a href="scripts/compare.py">compare.py</a>
+(part of the sweep's JSON: <a href="data/compute_units_sweep.jsonl">data</a>). A random input is not a face; it
+measures time and agreement, not quality.</p>
+<table>
+<tr><th>CodeFormer setting</th><th>Session (s)</th><th>ms a face</th><th>Output vs ALL</th></tr>
+<tr><td>MLProgram, ALL (shipped before)</td><td class="num">39.1–45.2</td><td class="num">550–592</td><td>—</td></tr>
+<tr><td>MLProgram, CPUAndGPU</td><td class="num">23.6</td><td class="num">573</td><td class="ok">identical (max |Δ| 0)</td></tr>
+<tr><td>MLProgram, CPUAndNeuralEngine</td><td class="num">24.4</td><td class="num">1,519</td><td>5e-5</td></tr>
+<tr><td>MLProgram, ALL, SpecializationStrategy=FastPrediction</td><td class="num">35.6</td><td class="num">568</td><td>identical</td></tr>
+<tr><td>MLProgram, ALL, AllowLowPrecisionAccumulationOnGPU</td><td class="num">35.6</td><td class="num">583</td><td>1e-5</td></tr>
+<tr><td>NeuralNetwork, ALL</td><td class="num">12.5</td><td class="num no">92,646</td><td class="no">NaN output</td></tr>
+<tr><td>CPU only</td><td class="num">0.3</td><td class="num">5,995</td><td>3.9e-4</td></tr>
+<tr><td>Graph constant-folded (ORT basic), ALL</td><td class="num">42.7</td><td class="num">550</td><td>identical</td></tr>
+<tr><td>fp16 ONNX (ORT's float16 converter, AdaIN's scalar chain kept fp32), ALL</td><td class="num">65.6</td><td class="num no">3,693</td><td>— (a straight conversion fails to compile at <code>/Sub_1</code>)</td></tr>
+</table>
+<p>The Neural Engine is never chosen for CodeFormer under <code>ALL</code> (same output and speed as
+CPUAndGPU) and is 2.7× slower when forced. The other face models (RetinaFace R50, BiSeNet, RestoreFormer++,
+GFPGAN) compile in 0.3–1.9 s and run at the same speed under ALL and CPUAndGPU.</p>
+
+<h2>2. The model cache</h2>
+<p>Three processes in a row, each a new session (<a href="scripts/sweep.sh">sweep.sh</a>):</p>
+<table>
+<tr><th>Setting</th><th>1st process (s)</th><th>2nd</th><th>3rd</th><th>ms a face</th><th>Output</th></tr>
+<tr><td>ALL + ModelCacheDirectory</td><td class="num">45.2</td><td class="num">13.3</td><td class="num">15.0</td><td class="num">659 / 558 / 573</td><td>identical</td></tr>
+<tr><td><b>CPUAndGPU + ModelCacheDirectory</b></td><td class="num">43.0</td><td class="num ok">0.6</td><td class="num ok">0.8</td><td class="num">555 / 552 / 555</td><td>identical</td></tr>
+</table>
+<ul>
+<li><b>Correction to the 2026-11 face-restoration report</b> (section 9 there, now annotated): the cache was
+rejected because a second session from it failed (<code>output_features has no value</code>). With ONNX
+Runtime 1.31.1 it no longer fails.</li>
+<li><b>Under ALL, a cached load still costs 13–15 s:</b> Core ML re-specialises the stored model for the Neural
+Engine on every load. Under CPUAndGPU it doesn't, which is why CodeFormer uses CPUAndGPU.</li>
+<li><b>The cache's key is the model's path</b>, not its contents (ONNX Runtime writes the path to
+<code>model.txt</code>; the directory is a hash of it). So VapourBox names each entry for the file's identity,
+<code>&lt;stem&gt;-&lt;size&gt;-&lt;mtime_ns&gt;-&lt;units&gt;</code>; a replaced file gets a new entry and the old
+one is removed, as is an entry compiled from another path.</li>
+<li><b>Size:</b> ~912 MB for CodeFormer (its three partitions: 558, 342 and 2 MB).</li>
+</ul>
+
+<h2>3. Several processes at once</h2>
+<p>The app runs several previews of one job at once. Three processes creating a cached session together on an
+empty cache (<a href="scripts/concurrent.sh">concurrent.sh</a>):</p>
+<table>
+<tr><th>How</th><th>Result</th></tr>
+<tr><td>ONNX Runtime alone (<code>raw</code>)</td><td class="no">1 compiled (28.5 s); 2 failed: "A valid manifest does not exist at …/Manifest.json" — <code>session()</code> would then have run them on the CPU, 6 s a face</td></tr>
+<tr><td>Through <code>ai_runtime</code>, which holds an exclusive <code>flock</code> on <code>&lt;entry&gt;.lock</code> (<code>locked</code>)</td><td class="ok">all three on Core ML: one compiled, two waited and loaded it in 0.2–0.7 s</td></tr>
+</table>
+
+<h2>4. Through the worker</h2>
+<p><code>integration_face_restore_test.dart</code>'s Core ML cache test (heavy; on macOS arm64), on the face
+fixture: a CodeFormer preview with the cache off, then <code>--prepare-ai-model face-codeformer</code> on an
+empty cache (<i>compiled in 27 s and cached</i>), then three previews of the same frame at once.
+<span class="ok">All three logged <i>loaded from its cache</i>, and each preview's picture is the uncached
+preview's exactly (mean |Δ| 0).</span> The test took 74 s in all.</p>
+
+<h2>5. What was built</h2>
+<ul>
+<li><code>worker/templates/ai_runtime.py</code>: <code>session()</code> / <code>Runner</code> take
+<code>coreml_units</code> and <code>coreml_cache</code> (a directory, or <code>True</code> for the app's
+setting: <code>VAPOURBOX_COREML_CACHE_DIR</code>, <code>VAPOURBOX_COREML_CACHE_MAX_MB</code>). Both apply only
+when Core ML is one of the session's providers, so CPU sessions, Intel Macs, Windows and Linux are untouched.
+Creation runs under the entry's lock; a cache that fails to load is deleted and built again, then the session is
+made without it; a cache is never the reason a job fails. After a build, other entries are evicted least
+recently used first until the total fits the limit; one larger than the limit alone is not kept. The pass's log
+line says what happened (<i>compiled in 34 s and cached for next time</i> / <i>loaded from its cache in
+0.6 s</i>).</li>
+<li><b>A bug the tests found:</b> <code>_create</code>'s retry for an older runtime ("an option it doesn't
+know: use the defaults") also caught a cache that failed to load, so a broken cache came back as a session
+without the cache, recorded as <i>loaded</i>, and was never rebuilt. A cached creation is now strict.</li>
+<li><code>worker/templates/face_restore.py</code>: CodeFormer's restorer asks for CPUAndGPU and the cache
+(<code>COREML_SETTINGS</code>); <code>prepare()</code> creates it once for
+<code>--prepare-ai-model</code>.</li>
+<li><code>worker/src/ai_model_prep.rs</code>: <code>--prepare-ai-model &lt;add-on&gt;</code> runs that in
+vspipe with the restorer's path written as a job writes it (the cache's key), and prints JSON.</li>
+<li>The app: <code>CoreMlCacheService</code> (the setting, the environment, the background build, cleanup), the
+Add-ons tab's section, and a line under Face Restoration while it prepares.</li>
+</ul>
+
+<h2>Decisions</h2>
+<ul>
+<li><b>CPUAndGPU for CodeFormer only.</b> Same output and speed as ALL, and a cached load in under a second
+instead of 13–15 s. The other models compile in ~2 s; changing their units or caching them buys nothing worth
+~0.5–1 GB each.</li>
+<li><b>A setting, a limit shared by every model, in the user's cache directory</b> (the user's choice). The
+system may clear <code>~/Library/Caches</code>; a missing entry is just compiled again.</li>
+<li><b>Built when CodeFormer is first chosen</b> (the user's choice): the pass's panel, its row or a preset
+all reach it, since it hangs off the view model's pipeline. Once per app run; a job started meanwhile waits on
+the lock and then loads it.</li>
+<li><b>Rejected:</b> NeuralNetwork format (NaN output), the Neural Engine (2.7× slower), fp16 (6× slower),
+a folded graph (no change).</li>
+</ul>
+
+<h2>Limits and what wasn't tested</h2>
+<ul>
+<li>One M1 (7-core GPU, 8 GB) under other load. An M2–M4, a Pro/Max GPU or 16 GB+ were not measured; the
+compile and the per-face time will differ, the cache's behaviour should not.</li>
+<li>Thermal throttling on a fanless Air during a long job was not measured.</li>
+<li>Core ML's cache format is Apple's: a macOS update could invalidate entries. Then the load fails, the entry
+is rebuilt, and the log says so.</li>
+<li>The end-to-end figures (82 s set-up, 1.13 fps) are from
+<code>docs/reports/2026-11-face-restoration/scripts/face_run.py</code> on 40 SD frames with one face.</li>
+</ul>
+</body>
+</html>

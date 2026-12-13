@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 
+import 'coreml_cache_service.dart';
 import 'dependency_manager.dart';
 import 'temp_directory_service.dart';
 
@@ -57,6 +58,9 @@ class ToolLocator {
     env['TMPDIR'] = tempPath;
     env['TMP'] = tempPath;
     env['TEMP'] = tempPath;
+    // Settings → Add-ons → Core ML model cache (task #171), read by
+    // ai_runtime.py in the worker's vspipe.
+    env.addAll(CoreMlCacheService.instance.environment);
     return env;
   }
 
