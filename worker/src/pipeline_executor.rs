@@ -362,7 +362,7 @@ use crate::comment_metadata::{self, CommentFile};
 use crate::gpu_plugin::GpuPlugin;
 use crate::hdr_metadata::HdrMetadata;
 use crate::dependency_locator::DependencyLocator;
-use crate::models::{AspectDeclaration, DeinterlaceMethod, EncoderFamily, FieldOrderSignal, LogLevel, ProcessingPipeline, ProgressInfo, SubtitleForm, SubtitleOutput, VideoCodec, VideoJob};
+use crate::models::{parse_ratio, AspectDeclaration, DeinterlaceMethod, EncoderFamily, FieldOrderSignal, LogLevel, ProcessingPipeline, ProgressInfo, SubtitleForm, SubtitleOutput, VideoCodec, VideoJob};
 use crate::pixel_format;
 use crate::source_decode;
 use crate::vspipe_exit;
@@ -458,9 +458,42 @@ pub fn preview_scale_filter(input_opts: &[String]) -> String {
 /// were. `exact=1`: FFmpeg keeps a 63x33 4:2:0 frame's chroma at 32x17, the
 /// samples pipe_source read, so this is a pointer move.
 pub fn grid_crop_filter(job: &VideoJob) -> Option<String> {
+    // A timed preview's composite stacks the padded picture to the right of
+    // the original; a crop of its right edge would cut the processed half.
+    if job.preview_clip {
+        return None;
+    }
     let g = job.grid_output()?;
     (g.encoded != g.script)
         .then(|| format!("crop={}:{}:0:0:exact=1", g.encoded.0, g.encoded.1))
+}
+
+/// The muxer options of a timed preview (task #169): Matroska writes a
+/// cluster every 5 s or 5 MB by default, so the player window would see
+/// nothing for seconds. 500 ms clusters, flushed as written, let it start
+/// within about half a second (docs/reports/task-169-live-preview-playback).
+/// Empty for every other job.
+pub fn preview_clip_muxer_args(job: &VideoJob) -> Vec<String> {
+    if !job.preview_clip {
+        return Vec::new();
+    }
+    ["-cluster_time_limit", "500", "-flush_packets", "1"]
+        .iter()
+        .map(|a| a.to_string())
+        .collect()
+}
+
+/// The aspect stamped on a timed preview's composite (task #169): two
+/// frames of the processed size side by side, so the same SAR, and twice a
+/// forced display aspect. The player halves the whole frame's aspect.
+pub fn preview_clip_aspect(decl: AspectDeclaration, preview_clip: bool) -> AspectDeclaration {
+    match decl {
+        AspectDeclaration::Dar(dar) if preview_clip => match parse_ratio(&dar) {
+            Some(d) => AspectDeclaration::Dar(format!("{:.6}", 2.0 * d)),
+            None => AspectDeclaration::None,
+        },
+        other => other,
+    }
 }
 
 /// The job-log line for a picture left interlaced that the output cannot
@@ -656,6 +689,68 @@ impl StallWatchdog {
             "starting up (no frame encoded yet)".to_string()
         }
     }
+}
+
+/// The worker's stall limit when neither the job nor the environment sets one.
+const DEFAULT_STALL_TIMEOUT_SECS: u64 = 600;
+
+/// The environment variable that overrides the job's stall limit.
+const STALL_TIMEOUT_ENV: &str = "VAPOURBOX_STALL_TIMEOUT_SECS";
+
+/// Where the encode's stall limit came from, so the error names the control
+/// that changes it (issue #314).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StallLimitSource {
+    /// `VAPOURBOX_STALL_TIMEOUT_SECS`, a debugging override.
+    Env,
+    /// The job's `stallTimeoutSecs`: Settings -> General -> Stalled Jobs.
+    Settings,
+    /// Neither: [`DEFAULT_STALL_TIMEOUT_SECS`].
+    Default,
+}
+
+/// The one decision of the encode's stall limit (#50, #314): the environment
+/// variable when it parses, then the job's value, then the default. `None`
+/// disables the watchdog (an explicit 0 from either). An unparsable variable
+/// is ignored, never read as "off".
+fn resolve_stall_timeout(env: Option<&str>, job: Option<u64>) -> (Option<Duration>, StallLimitSource) {
+    let as_limit = |secs: u64| (secs > 0).then(|| Duration::from_secs(secs));
+    if let Some(secs) = env.and_then(|value| value.trim().parse::<u64>().ok()) {
+        return (as_limit(secs), StallLimitSource::Env);
+    }
+    match job {
+        Some(secs) => (as_limit(secs), StallLimitSource::Settings),
+        None => (as_limit(DEFAULT_STALL_TIMEOUT_SECS), StallLimitSource::Default),
+    }
+}
+
+/// What the stall error tells the user to do about it.
+fn stall_remedy(source: StallLimitSource) -> String {
+    match source {
+        StallLimitSource::Env => format!(
+            "The limit comes from {STALL_TIMEOUT_ENV}: raise it, or set it to 0 to wait forever."
+        ),
+        StallLimitSource::Settings | StallLimitSource::Default => {
+            "Raise the limit, or turn it off, in Settings → General → Stalled Jobs.".to_string()
+        }
+    }
+}
+
+/// The job-log line stating a limit that is not the default, or `None`.
+fn stall_limit_note(limit: Option<Duration>, source: StallLimitSource) -> Option<String> {
+    let origin = match source {
+        StallLimitSource::Default => return None,
+        StallLimitSource::Env => STALL_TIMEOUT_ENV,
+        StallLimitSource::Settings => "Settings → General → Stalled Jobs",
+    };
+    Some(match limit {
+        Some(limit) => format!(
+            "Stall limit: a job with no progress for {}s is stopped (from {}).",
+            limit.as_secs(),
+            origin
+        ),
+        None => format!("Stall limit: off, a stalled job waits until cancelled (from {}).", origin),
+    })
 }
 
 impl PipelineExecutor {
@@ -1015,7 +1110,11 @@ impl PipelineExecutor {
         // never reports `complete`, and the UI sits on "processing" with no
         // diagnostics at all. That is the hang reported in #50, and whatever its
         // root cause, hanging silently is the wrong failure mode.
-        let mut watchdog = StallWatchdog::new(Self::stall_timeout(), Instant::now());
+        let (stall_limit, stall_source) = Self::stall_timeout(job);
+        if let Some(note) = stall_limit_note(stall_limit, stall_source) {
+            reporter.send_log(LogLevel::Info, &note);
+        }
+        let mut watchdog = StallWatchdog::new(stall_limit, Instant::now());
         // Set when the guard stopped vspipe inside the loop.
         let mut guarded_exit: Option<vspipe_exit::ExitOutcome> = None;
 
@@ -1144,10 +1243,10 @@ impl PipelineExecutor {
                 self.terminate();
                 let _ = fs::remove_file(&progress_file);
                 bail!(
-                    "Stalled: no progress for {}s while {}. Set \
-                     VAPOURBOX_STALL_TIMEOUT_SECS to change this limit, or 0 to wait forever.",
+                    "Stalled: no progress for {}s while {}. {}",
                     stalled_for.as_secs(),
-                    stage
+                    stage,
+                    stall_remedy(stall_source)
                 );
             }
 
@@ -1540,6 +1639,7 @@ impl PipelineExecutor {
                 args.extend(["-movflags".to_string(), "+faststart".to_string()]);
             }
         }
+        args.extend(preview_clip_muxer_args(job));
 
         // Declare the output's aspect ratio. The Y4M pipe from vspipe strips it,
         // so it has to be re-applied whatever the pipeline did — including when
@@ -1566,7 +1666,7 @@ impl PipelineExecutor {
         // its output time). See `VideoJob::output_video_delay`.
         vf.extend(video_delay_filters(job));
 
-        match pipeline.output_aspect(input_sar) {
+        match preview_clip_aspect(pipeline.output_aspect(input_sar), job.preview_clip) {
             AspectDeclaration::Sar(sar) => {
                 // '/' as the ratio separator — ':' is ffmpeg's filter option separator.
                 vf.push(format!("setsar={}", sar.replace(':', "/")));
@@ -2324,24 +2424,15 @@ impl PipelineExecutor {
     }
 
     /// How long the pipeline may make no progress before the job is failed
-    /// instead of hanging (#50).
+    /// instead of hanging (#50), and where that limit came from (#314).
     ///
     /// `None` disables the watchdog. The default is deliberately generous: a
     /// single frame of QTGMC at Placebo on a large frame can take a long time,
     /// and finalizing a big MP4 can pause the frame counter. What it catches is
     /// the case where nothing will ever move again.
-    fn stall_timeout() -> Option<Duration> {
-        const DEFAULT_SECS: u64 = 600;
-
-        match std::env::var("VAPOURBOX_STALL_TIMEOUT_SECS") {
-            Ok(value) => match value.trim().parse::<u64>() {
-                // An explicit 0 means "wait forever", for debugging a stall.
-                Ok(0) => None,
-                Ok(secs) => Some(Duration::from_secs(secs)),
-                Err(_) => Some(Duration::from_secs(DEFAULT_SECS)),
-            },
-            Err(_) => Some(Duration::from_secs(DEFAULT_SECS)),
-        }
+    fn stall_timeout(job: &VideoJob) -> (Option<Duration>, StallLimitSource) {
+        let env = std::env::var(STALL_TIMEOUT_ENV).ok();
+        resolve_stall_timeout(env.as_deref(), job.stall_timeout_secs)
     }
 
     /// Stop a cancelled encode so its output is a playable partial file
@@ -2980,28 +3071,48 @@ mod tests {
     }
 
     #[test]
-    fn test_stall_timeout_default_and_override() {
-        // Serial within this test: the env var is process-global.
-        let restore = std::env::var("VAPOURBOX_STALL_TIMEOUT_SECS").ok();
+    fn test_stall_timeout_default_and_job_value() {
+        use StallLimitSource::*;
+        assert_eq!(resolve_stall_timeout(None, None), (Some(Duration::from_secs(600)), Default));
+        assert_eq!(resolve_stall_timeout(None, Some(90)), (Some(Duration::from_secs(90)), Settings));
+        // 0 from Settings turns the watchdog off.
+        assert_eq!(resolve_stall_timeout(None, Some(0)), (None, Settings));
+    }
 
-        std::env::remove_var("VAPOURBOX_STALL_TIMEOUT_SECS");
-        assert_eq!(PipelineExecutor::stall_timeout(), Some(Duration::from_secs(600)));
-
-        std::env::set_var("VAPOURBOX_STALL_TIMEOUT_SECS", "90");
-        assert_eq!(PipelineExecutor::stall_timeout(), Some(Duration::from_secs(90)));
-
+    #[test]
+    fn test_stall_timeout_env_overrides_the_job() {
+        use StallLimitSource::*;
+        assert_eq!(resolve_stall_timeout(Some("90"), None), (Some(Duration::from_secs(90)), Env));
+        assert_eq!(resolve_stall_timeout(Some(" 90 "), Some(1200)), (Some(Duration::from_secs(90)), Env));
         // 0 means "wait forever", for debugging an actual stall.
-        std::env::set_var("VAPOURBOX_STALL_TIMEOUT_SECS", "0");
-        assert_eq!(PipelineExecutor::stall_timeout(), None);
+        assert_eq!(resolve_stall_timeout(Some("0"), Some(1200)), (None, Env));
+        assert_eq!(resolve_stall_timeout(Some("0"), None), (None, Env));
+    }
 
-        // Garbage falls back to the default rather than disabling the guard.
-        std::env::set_var("VAPOURBOX_STALL_TIMEOUT_SECS", "soon");
-        assert_eq!(PipelineExecutor::stall_timeout(), Some(Duration::from_secs(600)));
+    #[test]
+    fn test_stall_timeout_ignores_an_unparsable_env() {
+        use StallLimitSource::*;
+        // Garbage never disables the guard: it falls through to the job, then the default.
+        assert_eq!(resolve_stall_timeout(Some("soon"), None), (Some(Duration::from_secs(600)), Default));
+        assert_eq!(resolve_stall_timeout(Some("soon"), Some(1800)), (Some(Duration::from_secs(1800)), Settings));
+        assert_eq!(resolve_stall_timeout(Some(""), Some(0)), (None, Settings));
+    }
 
-        match restore {
-            Some(value) => std::env::set_var("VAPOURBOX_STALL_TIMEOUT_SECS", value),
-            None => std::env::remove_var("VAPOURBOX_STALL_TIMEOUT_SECS"),
+    #[test]
+    fn test_stall_messages_name_the_control_that_set_the_limit() {
+        use StallLimitSource::*;
+        assert!(stall_remedy(Env).contains("VAPOURBOX_STALL_TIMEOUT_SECS"));
+        for source in [Settings, Default] {
+            let remedy = stall_remedy(source);
+            assert!(remedy.contains("Settings → General → Stalled Jobs"), "{remedy}");
+            assert!(!remedy.contains("VAPOURBOX_STALL_TIMEOUT_SECS"), "{remedy}");
         }
+        // The default limit adds nothing to the job log.
+        assert_eq!(stall_limit_note(Some(Duration::from_secs(600)), Default), None);
+        let note = stall_limit_note(Some(Duration::from_secs(1800)), Settings).unwrap();
+        assert!(note.contains("1800s") && note.contains("Stalled Jobs"), "{note}");
+        let off = stall_limit_note(None, Env).unwrap();
+        assert!(off.contains("off") && off.contains("VAPOURBOX_STALL_TIMEOUT_SECS"), "{off}");
     }
 
     #[test]
@@ -3909,6 +4020,7 @@ mod tests {
                 args.extend(["-movflags".to_string(), "+faststart".to_string()]);
             }
         }
+        args.extend(preview_clip_muxer_args(job));
 
         // Colour tags. This helper duplicates build_ffmpeg_args rather than
         // calling it, so anything added there has to be added here too — the
@@ -4086,6 +4198,7 @@ mod tests {
             input_color_range: None,
             burn_in_subtitle_path: None,
             pitch_factors_path: None,
+            stall_timeout_secs: None,
             video_start_offset: None,
             seek_plan: None,
             decoder_delay_frames: None,
@@ -4093,6 +4206,8 @@ mod tests {
             continuity_checked: false,
             source_has_audio: None,
             source: None,
+            preview_clip: false,
+            preview_delivered_codec: None,
         }
     }
 
@@ -4408,6 +4523,75 @@ mod tests {
         let args = build_ffmpeg_args_for_test(&job);
         assert!(!has_arg_pair(&args, "-tag:v", "hvc1"), "H.264 must not be tagged hvc1");
         assert!(has_arg_pair(&args, "-movflags", "+faststart"));
+    }
+
+    fn preview_clip_job() -> VideoJob {
+        let mut job = create_test_job("preview.mkv");
+        job.preview_clip = true;
+        job.encoding_settings.codec = VideoCodec::ProRes422;
+        job.encoding_settings.container = ContainerFormat::Mov;
+        job.encoding_settings.custom_ffmpeg_args = "-c:v libx265".into();
+        job.apply_preview_clip_settings();
+        job.apply_preview_clip_format();
+        job
+    }
+
+    /// Task #169: a timed preview is x264 in MKV whatever the output says,
+    /// written in 500 ms clusters, with nothing of the Custom FFmpeg Arguments.
+    #[test]
+    fn a_preview_clip_encodes_x264_into_matroska_as_it_goes() {
+        let job = preview_clip_job();
+        let args = build_ffmpeg_args_for_test(&job);
+        assert!(has_arg_pair(&args, "-c:v", "libx264"));
+        assert!(has_arg_pair(&args, "-preset", "veryfast"));
+        assert!(has_arg_pair(&args, "-cluster_time_limit", "500"));
+        assert!(has_arg_pair(&args, "-flush_packets", "1"));
+        assert!(!args.iter().any(|a| a == "libx265"), "custom arguments dropped");
+        assert_eq!(job.encoding_settings.container, ContainerFormat::Mkv);
+    }
+
+    /// Every other job keeps its arguments: no Matroska options, and the
+    /// grid crop and aspect untouched.
+    #[test]
+    fn a_preview_clip_changes_nothing_in_other_jobs() {
+        let mut job = create_test_job("out.mkv");
+        job.encoding_settings.container = ContainerFormat::Mkv;
+        let args = build_ffmpeg_args_for_test(&job);
+        assert!(!args.iter().any(|a| a == "-cluster_time_limit" || a == "-flush_packets"));
+        assert!(preview_clip_muxer_args(&job).is_empty());
+        let dar = AspectDeclaration::Dar("16/9".into());
+        assert_eq!(preview_clip_aspect(dar.clone(), false), dar);
+        let sar = AspectDeclaration::Sar("16:15".into());
+        assert_eq!(preview_clip_aspect(sar.clone(), true), sar, "each half keeps the SAR");
+        assert_eq!(preview_clip_aspect(AspectDeclaration::None, true), AspectDeclaration::None);
+    }
+
+    /// The composite is two frames wide: a forced display aspect doubles.
+    #[test]
+    fn a_preview_clip_doubles_a_forced_display_aspect() {
+        assert_eq!(
+            preview_clip_aspect(AspectDeclaration::Dar("16/9".into()), true),
+            AspectDeclaration::Dar("3.555556".into())
+        );
+        assert_eq!(
+            preview_clip_aspect(AspectDeclaration::Dar("4:3".into()), true),
+            AspectDeclaration::Dar("2.666667".into())
+        );
+    }
+
+    /// The encoder's grid crop would cut the processed half's right edge.
+    #[test]
+    fn a_preview_clip_is_never_grid_cropped() {
+        let mut job = create_test_job("preview.mkv");
+        job.input_width = Some(1279);
+        job.input_height = Some(719);
+        job.input_pixel_format = Some("yuv420p".into());
+        job.encoding_settings.codec = VideoCodec::FFV1;
+        job.encoding_settings.container = ContainerFormat::Mkv;
+        job.detected_field_order = None;
+        assert!(grid_crop_filter(&job).is_some(), "an off-grid picture is cropped back");
+        job.preview_clip = true;
+        assert_eq!(grid_crop_filter(&job), None);
     }
 
     #[test]

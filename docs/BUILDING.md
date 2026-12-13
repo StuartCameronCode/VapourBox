@@ -17,7 +17,7 @@
 ### Linux
 ```bash
 sudo apt-get install -y clang cmake git ninja-build pkg-config \
-  libgtk-3-dev liblzma-dev libstdc++-12-dev
+  libgtk-3-dev liblzma-dev libstdc++-12-dev libmpv-dev patchelf
 ```
 
 ## Architecture

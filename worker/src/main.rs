@@ -1275,6 +1275,10 @@ fn run_worker(
         &format!("Processing: {}", job.input_path),
     );
 
+    // A timed preview (task #169) encodes with settings of its own, whatever
+    // the output settings say; the checks below then judge those.
+    job.apply_preview_clip_settings();
+
     // Subtitle-only mode: skip video processing, generate subtitles from input
     if job.subtitle_only {
         return run_subtitle_only(&job, reporter, cancelled);
@@ -1313,6 +1317,8 @@ fn run_worker(
     resolve_source(&mut job, deps.as_ref(), source_file, true, |msg| {
         reporter.send_log(models::LogLevel::Info, msg)
     });
+    // Its colour format needs the source's pixel format.
+    job.apply_preview_clip_format();
     // A Passthrough copy the container can't hold (Opus into AVI) fails the
     // header write after all the work; refuse it now (task #49).
     if let Some(problem) = audio_copy_problem(&job) {

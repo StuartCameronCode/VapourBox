@@ -14,7 +14,7 @@ use crate::models::{
     AntiAliasMethod, DecimatePreview, GrainMethod,
     VideoJob, ProcessingPipeline, NoiseReductionMethod, UpscaleMethod, AiModel, CCD_REFERENCE_HEIGHT,
     ChromaDenoiseMethod, FrameRateMethod, SpotLessMethod, DeflickerMethod, EdgeRepairParameters,
-    parse_ratio,
+    parse_ratio, AspectDeclaration,
     DehaloMethod, DeblockMethod, SharpenMethod, DeinterlaceMethod,
     FieldOrder, EdgeFill, PitchMode, parse_pitch_factors,
 };
@@ -444,8 +444,10 @@ impl ScriptGenerator {
             job, &pipeline, preview_params.source_frame_offset.max(0) as i64, "preview",
             &self.preview_dir())?;
 
-        // Start with preview template and substitute preview-specific params
-        let mut script = self.preview_template.clone();
+        // Start with preview template and substitute preview-specific params.
+        // A still preview never stacks the original (task #169's composite).
+        let mut script = remove_block(
+            "{{#PREVIEW_CLIP}}", "{{/PREVIEW_CLIP}}", self.preview_template.clone());
 
         // Pipe source directory (same as main pipeline)
         let pipe_source_dir = Self::pipe_source_dir().unwrap_or_else(|_| env::temp_dir());
@@ -3040,7 +3042,52 @@ impl ScriptGenerator {
             script = remove_block("{{#BORDERS}}", "{{/BORDERS}}", script);
         }
 
-        script
+        Self::substitute_preview_clip(script, job, pipeline)
+    }
+
+    /// The timed preview's composite (task #169): the original beside the
+    /// processed picture, only in a job marked `preview_clip`. Every other
+    /// script is exactly as it was without the block.
+    fn substitute_preview_clip(script: String, job: &VideoJob, pipeline: &ProcessingPipeline) -> String {
+        if !job.preview_clip {
+            return remove_block("{{#PREVIEW_CLIP}}", "{{/PREVIEW_CLIP}}", script);
+        }
+        let mut script = keep_block_lines("PREVIEW_CLIP", script);
+        // Full precision (format_double keeps 4 places): these fit a picture.
+        let (num, den) = pipeline.rate_ratio();
+        script = script.replace("{{PREVIEW_CLIP_RATE_NUM}}", &num.to_string());
+        script = script.replace("{{PREVIEW_CLIP_RATE_DEN}}", &den.to_string());
+        // The processed half's pixel aspect is what the encoder stamps
+        // (the one decision, `output_aspect`); a forced display aspect
+        // gives it from the frame size, which only the script knows.
+        let out_sar = match pipeline.output_aspect(job.input_sar.as_deref()) {
+            AspectDeclaration::Sar(sar) => format!("{:?}", parse_ratio(&sar).unwrap_or(1.0)),
+            AspectDeclaration::Dar(dar) => match parse_ratio(&dar) {
+                Some(d) => format!("{d:?} * proc.height / proc.width"),
+                None => "1.0".to_string(),
+            },
+            AspectDeclaration::None => "1.0".to_string(),
+        };
+        script = script.replace("{{PREVIEW_CLIP_OUT_SAR}}", &out_sar);
+        let source_sar = job.input_sar.as_deref().and_then(parse_ratio).unwrap_or(1.0);
+        script = script.replace("{{PREVIEW_CLIP_SOURCE_SAR}}", &format!("{source_sar:?}"));
+        // The original goes out in the colour space the processed half is
+        // delivered in: only the BT.709 conversion changes it (the matrix).
+        let matrix = if job.converts_to_bt709() {
+            let source = job.color_metadata();
+            let range = if source.is_full_range() { "full" } else { "limited" };
+            format!(
+                "matrix_in_s=\"{}\", matrix_s=\"709\", range_in_s=\"{range}\", range_s=\"{range}\", ",
+                source.zimg_matrix(job.input_height)
+            )
+        } else {
+            String::new()
+        };
+        script = script.replace("{{PREVIEW_CLIP_MATRIX_ARGS}}", &matrix);
+        script.replace(
+            "{{PREVIEW_CLIP_FULL_RANGE}}",
+            if job.output_color_metadata().is_full_range() { "True" } else { "False" },
+        )
     }
 }
 

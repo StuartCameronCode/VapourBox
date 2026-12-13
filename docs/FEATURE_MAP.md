@@ -144,7 +144,7 @@ converter with some AI features.
 | Containers | MKV, MP4, MOV, AVI | MP4, MKV, WebM, MOV | MKV, MP4 (+ GIF/WebP/AVIF) | MKV, MP4, others via FFmpeg | MOV, MP4, MKV, M2TS, WebM, AVI, Blu-ray | many, incl. MXF |
 | **Workflow** | | | | | | |
 | Presets | ✅ named after the source (VHS, DV, film scan, anime DVD…) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Preview | ✅ before/after, frame-accurate, 1:1; original / split / processed modes | ✅ live preview | ✅ thumbnail | ✅ comparison tool | ✅ original/filtered/diff | 🟡 player |
+| Preview | ✅ before/after, frame-accurate, 1:1; original / split / processed modes; timed playback with sound in its own window (1–30 s, plays while encoding) | ✅ live preview | ✅ thumbnail | ✅ comparison tool | ✅ original/filtered/diff | 🟡 player |
 | Trim / queue | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ |
 | Custom script or FFmpeg arguments | ✅ both | 🟡 encoder options | ✅ FFmpeg | ✅ script editor | ✅ VapourSynth sections | ✅ FFmpeg |
 | Command line | 🟡 worker takes a JSON job; not documented for users | ✅ | ❓ | 🟡 | ❓ | ✅ |

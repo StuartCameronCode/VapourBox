@@ -66,6 +66,13 @@ class VideoJob {
   /// are saved into presets shared by every video in the queue.
   final String? pitchFactorsPath;
 
+  /// How long the encode may make no frame progress before the worker fails
+  /// it (issue #314, Settings -> General -> Stalled Jobs). `null`: the
+  /// worker's default (600 s); 0: never; otherwise seconds. Per machine, so
+  /// on the job and never in [EncodingSettings], which presets carry.
+  /// `VAPOURBOX_STALL_TIMEOUT_SECS` overrides it in the worker.
+  final int? stallTimeoutSecs;
+
   /// True when the app scanned the source for timestamp resets and, finding
   /// one, sent its joined copy as [inputPath] (task #21). When false the
   /// worker scans and warns.
@@ -75,6 +82,12 @@ class VideoJob {
   /// back as it came. The worker uses it instead of probing the source.
   @JsonKey(fromJson: _sourceFromJson, toJson: _sourceToJson)
   final SourceModel? source;
+
+  /// A timed preview (task #169): a few seconds encoded through the real
+  /// pipeline for the player window. The worker alone decides what that
+  /// means (x264 in a growing MKV, the original stacked beside the processed
+  /// picture); the app only marks the job.
+  final bool previewClip;
 
   VideoJob({
     String? id,
@@ -100,8 +113,10 @@ class VideoJob {
     this.inputColorRange,
     this.burnInSubtitlePath,
     this.pitchFactorsPath,
+    this.stallTimeoutSecs,
     this.continuityChecked = false,
     this.source,
+    this.previewClip = false,
   })  : id = id ?? const Uuid().v4(),
         qtgmcParameters = qtgmcParameters ?? QTGMCParameters(),
         encodingSettings = encodingSettings ?? EncodingSettings();
@@ -139,8 +154,10 @@ class VideoJob {
     String? inputColorRange,
     String? burnInSubtitlePath,
     String? pitchFactorsPath,
+    int? stallTimeoutSecs,
     bool? continuityChecked,
     SourceModel? source,
+    bool? previewClip,
   }) {
     return VideoJob(
       id: id ?? this.id,
@@ -166,8 +183,10 @@ class VideoJob {
       inputColorRange: inputColorRange ?? this.inputColorRange,
       burnInSubtitlePath: burnInSubtitlePath ?? this.burnInSubtitlePath,
       pitchFactorsPath: pitchFactorsPath ?? this.pitchFactorsPath,
+      stallTimeoutSecs: stallTimeoutSecs ?? this.stallTimeoutSecs,
       continuityChecked: continuityChecked ?? this.continuityChecked,
       source: source ?? this.source,
+      previewClip: previewClip ?? this.previewClip,
     );
   }
 }

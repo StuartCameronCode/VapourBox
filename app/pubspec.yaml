@@ -1,7 +1,7 @@
 name: vapourbox
 description: "Video processing and cleanup powered by VapourSynth"
 publish_to: 'none'
-version: 1.9.0+44
+version: 1.10.0+45
 
 environment:
   sdk: ^3.6.2
@@ -41,6 +41,14 @@ dependencies:
 
   # Package info for version display
   package_info_plus: ^8.0.0
+
+  # Timed preview (task #169): a second window that plays the clip with
+  # sound while it is still being encoded. Exact pins: pubspec.lock is not
+  # committed, and libmpv ships inside the app.
+  desktop_multi_window: 0.3.1
+  media_kit: 1.2.6
+  media_kit_video: 2.0.1
+  media_kit_libs_video: 1.0.7
 
 dev_dependencies:
   flutter_test:

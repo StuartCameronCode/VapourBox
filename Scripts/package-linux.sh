@@ -113,6 +113,16 @@ mkdir -p "$DIST_DIR"
 # Copy Flutter build output (executable, lib/, data/)
 cp -r "$FLUTTER_BUNDLE/"* "$PACKAGE_DIR/"
 
+# The timed preview's player links libmpv (task #169), which the machine may
+# not have (or have under another soname): copy it and what it needs, minus
+# what Flutter and the machine's drivers provide, into lib/. Needs patchelf.
+if ! command -v patchelf >/dev/null 2>&1; then
+    echo "ERROR: patchelf not found (apt install patchelf)."
+    exit 1
+fi
+python3 "$SCRIPT_DIR/bundle-linux-libs.py" "$PACKAGE_DIR" \
+    "$PROJECT_ROOT/packaging/linux/bundle-libs-exclude.txt"
+
 STEP=$((STEP + 1))
 
 # Copy Rust worker

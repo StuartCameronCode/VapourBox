@@ -254,4 +254,46 @@ void main() {
       expect(package, contains('APP_ID="$id"'));
     });
   });
+
+  // The timed preview's player links libmpv (task #169). The app is built on
+  // ubuntu-22.04 (libmpv.so.1); 24.04 has only .so.2, so without these copies
+  // the Linux app would not start there at all.
+  group('Linux libmpv bundling', () {
+    test('both Linux builds install libmpv-dev and patchelf', () {
+      final workflow = _read(root, ['.github', 'workflows', 'build-linux.yml']);
+      expect(
+          'libmpv-dev patchelf'.allMatches(workflow).length, 2, reason: 'x64 and arm64');
+    });
+
+    test('package-linux.sh bundles the libraries into the tree both packages hold',
+        () {
+      final package = _read(root, ['Scripts', 'package-linux.sh']);
+      final bundle = package.indexOf('bundle-linux-libs.py');
+      expect(bundle, greaterThan(0));
+      expect(package, contains('packaging/linux/bundle-libs-exclude.txt'));
+      expect(bundle, greaterThan(package.indexOf('cp -r "\$FLUTTER_BUNDLE/"*')),
+          reason: 'after the Flutter bundle is copied');
+      expect(bundle, lessThan(package.indexOf('cp -r "\$PACKAGE_DIR" "\$APPDIR')),
+          reason: 'before the AppImage copies the tree');
+    });
+
+    test('the exclude list keeps glibc, the GPU and ALSA out, and not libmpv', () {
+      final patterns = _read(root, ['packaging', 'linux', 'bundle-libs-exclude.txt'])
+          .split('\n')
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty && !l.startsWith('#'))
+          .toList();
+      bool excluded(String soname) => patterns.any((pat) =>
+          RegExp('^${RegExp.escape(pat).replaceAll(r'\*', '.*')}\$').hasMatch(soname));
+      for (final name in ['libc.so.6', 'ld-linux-x86-64.so.2', 'libGL.so.1',
+          'libEGL.so.1', 'libvulkan.so.1', 'libdrm.so.2', 'libva.so.2',
+          'libasound.so.2', 'libX11.so.6', 'libwayland-client.so.0']) {
+        expect(excluded(name), isTrue, reason: name);
+      }
+      for (final name in ['libmpv.so.1', 'libmpv.so.2', 'libavcodec.so.58',
+          'libass.so.9', 'libplacebo.so.192']) {
+        expect(excluded(name), isFalse, reason: name);
+      }
+    });
+  });
 }

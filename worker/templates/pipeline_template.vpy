@@ -187,6 +187,11 @@ clip = core.std.FrameEval(core.std.BlankClip(_vfr_src, length=_vfr_slots), _vfr_
 clip = core.std.SetFieldBased(clip, {{FIELD_BASED}})
 {{/SET_FIELD_BASED}}
 
+{{#PREVIEW_CLIP}}
+# Timed preview (task #169): the source as the passes receive it, for the
+# original half of the composite at the end of the script.
+_pc_source = clip
+{{/PREVIEW_CLIP}}
 # The format every pass starts from (after the 4:1:1 conversion above). Color
 # Format "original" delivers its depth at the end (task #56).
 _source_format = clip.format
@@ -3298,6 +3303,80 @@ _canvas_h = {{PAD_HEIGHT}}
 clip = _pad_to(clip, _canvas_w if _canvas_w > 0 else clip.width, _canvas_h if _canvas_h > 0 else clip.height)
 {{/BORDER_CANVAS}}
 {{/BORDERS}}
+
+{{#PREVIEW_CLIP}}
+# ============================================================================
+# TIMED PREVIEW (task #169)
+#
+# The app's Preview button encodes a few seconds through this script for its
+# player window, which shows Original, Split and Processed. Two separate
+# streams would drift apart in Split, so one frame carries both: the original
+# on the left, the processed picture on the right, each the processed frame's
+# size. The processed pixels are untouched (this is the one block after
+# BORDERS, and only stacks); the original is fitted into its half at its own
+# display aspect, black bars around it, converted to the delivered format and
+# colour space. The player reads the whole frame's aspect and halves it.
+# ============================================================================
+def _pc_composite(proc, src):
+    # Output frame k shows source frame k * den // num, where num / den is
+    # the pipeline's output frames per source frame (rate_ratio).
+    num, den = {{PREVIEW_CLIP_RATE_NUM}}, {{PREVIEW_CLIP_RATE_DEN}}
+    last = src.num_frames - 1
+    if num == den:
+        orig = src
+    elif num % den == 0:
+        orig = core.std.Interleave([src] * (num // den))
+    else:
+        def _pick(n):
+            return src[min(last, n * den // num)] * (n + 1)
+        orig = core.std.FrameEval(core.std.BlankClip(src, length=proc.num_frames), _pick)
+    if orig.num_frames < proc.num_frames:
+        orig = orig + orig[-1] * (proc.num_frames - orig.num_frames)
+    orig = orig[:proc.num_frames]
+
+    # The box the original fits in is the processed frame. Its pixel aspect
+    # is the one the encoder stamps; the source's is the source's own.
+    out_sar = {{PREVIEW_CLIP_OUT_SAR}}
+    src_dar = src.width * {{PREVIEW_CLIP_SOURCE_SAR}} / src.height
+    fmt = proc.format
+    step_w = 1 << fmt.subsampling_w
+    step_h = 2 << fmt.subsampling_h
+    if src_dar * proc.height >= proc.width * out_sar:
+        w = proc.width
+        h = proc.width * out_sar / src_dar
+    else:
+        h = proc.height
+        w = proc.height * src_dar / out_sar
+    w = min(proc.width, max(step_w, int(round(w / step_w)) * step_w))
+    h = min(proc.height, max(step_h, int(round(h / step_h)) * step_h))
+
+    # R78's resizers let _Matrix / _Range override the arguments.
+    orig = core.std.RemoveFrameProps(orig, props=["_Matrix", "_Range", "_ColorRange"])
+    # A field-flagged 4:2:0 source 2 mod 4 rows tall (720x486) is read from a
+    # padded copy: zimg refuses to resize it as it is (task #57).
+    orig = _pf.read_padded(orig, lambda c, **window: core.resize.Spline36(
+        c, w, h, format=fmt.id, {{PREVIEW_CLIP_MATRIX_ARGS}}dither_type="error_diffusion",
+        **window), height_step=_pf.CHROMA, label='Timed preview')
+
+    pad_w, pad_h = proc.width - w, proc.height - h
+    if pad_w or pad_h:
+        if fmt.color_family == vs.YUV:
+            mid = 1 << (fmt.bits_per_sample - 1)
+            black = [0 if {{PREVIEW_CLIP_FULL_RANGE}} else 16 << (fmt.bits_per_sample - 8), mid, mid]
+        else:
+            black = [0] * fmt.num_planes
+        left = (pad_w // 2) // step_w * step_w
+        top = (pad_h // 2) // step_h * step_h
+        orig = core.std.AddBorders(orig, left=left, right=pad_w - left, top=top,
+                                   bottom=pad_h - top, color=black)
+    orig = core.std.AssumeFPS(orig, src=proc)
+    # The composite carries the processed frame's properties.
+    orig = core.std.CopyFrameProps(orig, proc)
+    return core.std.StackHorizontal([orig, proc])
+
+
+clip = _pc_composite(clip, _pc_source)
+{{/PREVIEW_CLIP}}
 
 # ============================================================================
 # OUTPUT
