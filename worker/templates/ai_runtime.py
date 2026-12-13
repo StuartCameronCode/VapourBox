@@ -264,8 +264,11 @@ def _evict_coreml_cache(cache, limit):
     entries = []
     for name in os.listdir(root):
         path = os.path.join(root, name)
-        if os.path.isdir(path):
-            entries.append((os.path.getmtime(path), path, _tree_size(path)))
+        try:
+            if os.path.isdir(path):
+                entries.append((os.path.getmtime(path), path, _tree_size(path)))
+        except OSError:
+            continue  # removed meanwhile (another process evicting or clearing)
     own = sum(size for _, path, size in entries if path == cache)
     if own > limit:
         return False
@@ -355,8 +358,11 @@ def _create_cached(model, providers, dims, coreml, cache):
     with lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            _prune_coreml_cache(cache, model)
-            warm = _coreml_cache_warm(cache)
+            try:
+                _prune_coreml_cache(cache, model)
+                warm = _coreml_cache_warm(cache)
+            except OSError:
+                warm = False  # housekeeping only: never let it fail the session
             cached = dict(coreml or {}, ModelCacheDirectory=cache)
             try:
                 sess = _create(model, providers, dims, cached, strict=True)
@@ -376,7 +382,11 @@ def _create_cached(model, providers, dims, coreml, cache):
                     shutil.rmtree(cache, ignore_errors=True)
                     sess = _create(model, providers, dims, coreml)
                     state = "unavailable"
-            if state in ("built", "rebuilt") and not _evict_coreml_cache(cache, coreml_cache_limit()):
+            try:
+                fits = state not in ("built", "rebuilt") or _evict_coreml_cache(cache, coreml_cache_limit())
+            except OSError:
+                fits = True  # eviction is housekeeping; the next build tries again
+            if not fits:
                 # The session is made; only the stored copy goes.
                 shutil.rmtree(cache, ignore_errors=True)
                 state, error = "too-large", "larger than the cache's size limit"
