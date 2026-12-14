@@ -1209,16 +1209,22 @@ impl PipelineExecutor {
                 {
                     if vspipe.try_wait().ok().flatten().is_none() {
                         let outcome = vspipe_exit::stop_overdue(
-                            vspipe, line, vspipe_exit::KILL_WAIT, Duration::from_millis(20),
+                            vspipe, line, vspipe_exit::StopWaits::DEFAULT, Duration::from_millis(20),
                         )
                         .context("Failed to stop vspipe")?;
                         if let Some(note) = outcome.note() {
                             reporter.send_log(LogLevel::Warning, &note);
                         }
+                        // The encoder is still waiting for the end of its
+                        // input, which this vspipe holds: it never gets it
+                        // (task #159).
                         if let vspipe_exit::ExitOutcome::Unkillable { .. } = outcome {
                             self.terminate();
                             let _ = fs::remove_file(&progress_file);
-                            bail!("{}", outcome.note().unwrap_or_default());
+                            bail!(
+                                "{}; the encoder never got the end of its input",
+                                outcome.note().unwrap_or_default()
+                            );
                         }
                         guarded_exit = Some(outcome);
                     }
@@ -1264,7 +1270,7 @@ impl PipelineExecutor {
                         p,
                         &exit_guard,
                         exit_grace,
-                        vspipe_exit::KILL_WAIT,
+                        vspipe_exit::StopWaits::DEFAULT,
                         Duration::from_millis(20),
                     )
                 })
@@ -1274,33 +1280,64 @@ impl PipelineExecutor {
         if let Some(note) = vspipe_outcome.as_ref().and_then(|o| o.note()) {
             reporter.send_log(LogLevel::Warning, &note);
         }
-        if let Some(vspipe_exit::ExitOutcome::Unkillable { .. }) = vspipe_outcome {
-            self.terminate();
-            let _ = fs::remove_file(&progress_file);
-            bail!("{}", vspipe_outcome.and_then(|o| o.note()).unwrap_or_default());
+        // Here the loop has ended because the encoder finished (or the guard
+        // already stopped vspipe). A vspipe that outlived its kill after a
+        // clean final line is then only a leftover process: every frame was
+        // written (task #159). Anything else fails the job.
+        if let Some(vspipe_exit::ExitOutcome::Unkillable { line, .. }) = &vspipe_outcome {
+            if vspipe_exit::unkillable_fails(line, true) {
+                self.terminate();
+                let _ = fs::remove_file(&progress_file);
+                bail!("{}", vspipe_outcome.and_then(|o| o.note()).unwrap_or_default());
+            }
         }
         // A vspipe stopped after it finished cleanly is not a failure; one
         // stopped after an error is, with that error (task #122).
         let (vspipe_status, vspipe_status_text) = match &vspipe_outcome {
             None => (None, String::new()),
             Some(vspipe_exit::ExitOutcome::Exited(s)) => (Some(*s), format_exit_status(s)),
-            Some(vspipe_exit::ExitOutcome::KilledAfterFinal { line, waited, status }) => (
-                (!line.finished_cleanly()).then_some(*status),
-                vspipe_exit::stopped_status(&format_exit_status(status), *waited),
+            Some(o @ (vspipe_exit::ExitOutcome::ResumedAfterFinal { .. }
+                | vspipe_exit::ExitOutcome::KilledAfterFinal { .. })) => {
+                let (line, waited, status) = o.stopped().expect("a stopped outcome");
+                (
+                    (!line.finished_cleanly()).then_some(status),
+                    vspipe_exit::stopped_status(&format_exit_status(&status), waited),
+                )
+            }
+            // Clean, with the encoder finished: checked above.
+            Some(vspipe_exit::ExitOutcome::Unkillable { waited, .. }) => (
+                None,
+                format!("still running after its kill, {}s after its last line (task #159)", waited.as_secs()),
             ),
-            Some(vspipe_exit::ExitOutcome::Unkillable { .. }) => unreachable!("bailed above"),
         };
-        let vspipe_stopped =
-            matches!(vspipe_outcome, Some(vspipe_exit::ExitOutcome::KilledAfterFinal { .. }));
+        let vspipe_stopped = vspipe_outcome.as_ref().is_some_and(|o| {
+            !matches!(o, vspipe_exit::ExitOutcome::Exited(_))
+        });
 
         // The decoder after vspipe: a decoder writing into a vspipe stuck in
         // exit would block on the full pipe until the guard stopped vspipe.
-        let decoder_status = self
-            .decoder_process
-            .as_mut()
-            .map(|p| p.wait())
-            .transpose()
-            .context("Failed to wait for decoder ffmpeg")?;
+        // A vspipe that outlived its kill may never close that pipe, so then
+        // the decoder gets a few seconds and is stopped: vspipe finished its
+        // output cleanly, so whatever it had left to write was never needed
+        // (task #159).
+        let vspipe_unkillable =
+            matches!(vspipe_outcome, Some(vspipe_exit::ExitOutcome::Unkillable { .. }));
+        let decoder_status = match self.decoder_process.as_mut() {
+            None => None,
+            Some(p) if vspipe_unkillable => {
+                match vspipe_exit::exited_within(p, Duration::from_secs(5), Duration::from_millis(20))
+                    .context("Failed to wait for decoder ffmpeg")?
+                {
+                    Some(status) => Some(status),
+                    None => {
+                        let _ = p.kill();
+                        let _ = p.wait();
+                        None
+                    }
+                }
+            }
+            Some(p) => Some(p.wait().context("Failed to wait for decoder ffmpeg")?),
+        };
 
 
         let ffmpeg_status = self
@@ -2314,7 +2351,7 @@ impl PipelineExecutor {
             &mut vspipe,
             &exit_guard,
             vspipe_exit::grace_from_env(),
-            vspipe_exit::KILL_WAIT,
+            vspipe_exit::StopWaits::DEFAULT,
             Duration::from_millis(5),
         )
         .context("Failed to wait for vspipe")?;
@@ -2341,7 +2378,8 @@ impl PipelineExecutor {
         // the frame arrived.
         let vspipe_status = match exit {
             vspipe_exit::ExitOutcome::Exited(status) => Some(status),
-            vspipe_exit::ExitOutcome::KilledAfterFinal { line, waited, status } => {
+            vspipe_exit::ExitOutcome::ResumedAfterFinal { ref line, waited, status }
+            | vspipe_exit::ExitOutcome::KilledAfterFinal { ref line, waited, status } => {
                 // vspipe flushes its output before it prints `Output …`, so
                 // the encoder's result decides, unless vspipe said a frame
                 // failed or ended on an error.
@@ -2366,13 +2404,11 @@ impl PipelineExecutor {
                 }
                 None
             }
-            vspipe_exit::ExitOutcome::Unkillable { line, waited } => {
-                if !(line.finished_cleanly() && png_ok) {
+            vspipe_exit::ExitOutcome::Unkillable { ref line, .. } => {
+                if vspipe_exit::unkillable_fails(line, png_ok) {
                     bail!(
-                        "vspipe printed \"{}\" but had not exited {}s later, and Windows could \
-                         not end the process (task #122){}",
-                        line.line,
-                        waited.as_secs(),
+                        "{}{}",
+                        exit.note().unwrap_or_default(),
                         if errors.is_empty() { String::new() } else { format!(":\n{}", errors.join("\n")) }
                     );
                 }

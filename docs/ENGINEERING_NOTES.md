@@ -7816,6 +7816,35 @@ The script logs what the image has (unzip, tar, 7-Zip) each run.
 reaches flutter-action without it. Remove both once flutter-action ships #409
 or the image regains `unzip`.
 
+### A vspipe still there after its kill (task #159, 2026-12-14)
+
+Task #122's guard kills a vspipe still running 30 s after its final line.
+Between 2026-11-30 and 12-12 a killed vspipe was "still there after 10 s" in
+seven nightly jobs. Six were on Windows, all in the DCTFilter stress test
+(cdb `Suspend: 2`, Defender's hold). One was a macOS x64 colorize 10-bit
+encode, which failed the job with 16 of 16 frames encoded and the encoder
+waiting for EOF.
+
+- **Resume first.** The worker now resumes before it kills
+  (`NtResumeProcess`, then 2 s, then the kill). With Defender on, 21 of 21
+  guard stops in 600 previews were resumes that exited by themselves.
+- **The plan's premise was wrong.** The plan read the nightly hits as
+  TerminateProcess failing on a held process. The one held vspipe the
+  terminate-first arm caught (1 in 400) was gone 0 s after TerminateProcess.
+  All six Windows hits went through the test twin's `taskkill /T /F`, never
+  through a TerminateProcess of vspipe itself, so taskkill most likely
+  answered "not found" for a process already exiting. That is unconfirmed.
+  The twin now resumes first and kills vspipe directly too.
+- **macOS did not reproduce:** 32 encodes, every vspipe gone ≤ 1 s after its
+  last frame.
+- **Two more changes:**
+  - `KILL_WAIT` went from 10 s to 60 s. That is unmeasured, and only matters
+    when a kill is slow.
+  - An unkillable vspipe after a clean final line, with the encoder finished,
+    is now a warning, not a failed job.
+
+Report: [docs/reports/task-159-vspipe-unkillable-after-kill](reports/task-159-vspipe-unkillable-after-kill/index.html).
+
 ### Noise Reduction's "Restore detail" works, but gently (issue #312, 2026-12-14)
 
 The report: "Detail restore mode" showed with "Restore detail after

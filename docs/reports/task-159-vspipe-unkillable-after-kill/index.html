@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vspipe still there after its kill</title>
+<style>
+:root { --fg:#1d1f23; --muted:#5b6170; --bg:#fff; --line:#d9dce3; --ok:#1f7a3a; --no:#b3261e; --code:#f3f4f7; }
+@media (prefers-color-scheme: dark) { :root { --fg:#e6e7ea; --muted:#a2a7b3; --bg:#16181c; --line:#30343c; --ok:#6fd08c; --no:#ff8a80; --code:#22252b; } }
+body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 1.6em; margin-bottom: .2em; } h2 { margin-top: 2em; border-bottom: 1px solid var(--line); padding-bottom: .2em; }
+.meta { color: var(--muted); }
+table { border-collapse: collapse; margin: 1em 0; font-size: .92em; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+th { background: var(--code); }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ok { color: var(--ok); } .no { color: var(--no); }
+code { background: var(--code); padding: 1px 4px; border-radius: 3px; font-size: .92em; }
+pre { background: var(--code); padding: 8px 12px; overflow-x: auto; font-size: .85em; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>vspipe still there after its kill</h1>
+<p class="meta">Task #159, 2026-12-14. Follows <a href="../task-122-vspipe-exit-hang/index.html">task #122</a>
+(vspipe held in its exit by Defender). Measured on GitHub's hosted runners: <code>windows-latest</code>
+(windows-x64 and windows-x64-v2 bundles) and <code>macos-15-intel</code> (macos-x64 and macos-x64-v2),
+deps 1.18.0, the worker's debug build. Hosted runners only: no user machine was measured.</p>
+
+<h2>Outcome</h2>
+<ul>
+<li><b>The worker now resumes a stuck vspipe before it kills it.</b> After its final line and the 30 s
+grace, <code>vspipe_exit::stop_overdue</code> calls <code>NtResumeProcess</code> on Windows
+(<code>Waitable::release</code>), waits <code>RESUME_WAIT</code> (2 s) for vspipe to finish its own exit,
+and only then kills it. With Defender on, <span class="ok">21 of 21 guard stops in 600 previews were
+resumes that exited by themselves; 600 of 600 previews succeeded, none unkillable</span>
+(run 49163971175, both tiers).</li>
+<li><b>Correction to the plan:</b> the plan assumed a TerminateProcess cannot end a Defender-held vspipe,
+because every nightly stop of one had "still there after 10 s". The one held vspipe the
+terminate-first arm caught (1 in 400) <span class="ok">was gone 0 s after TerminateProcess</span>
+(run 49163097921), as #122's run 68 was. All six nightly failures went through the test twin's
+<code>taskkill /PID … /T /F</code>, never through a TerminateProcess of the process itself. Most likely
+taskkill answers "not found" (exit 128, which <code>ProcessTree.killTree</code> takes as done) for a
+process already inside its exit, and nothing terminated it. <b>Not confirmed</b>: no nightly logged
+taskkill's answer. The twin now resumes first and then also kills vspipe directly.</li>
+<li><b>The macOS x64 case did not reproduce.</b> 32 colorize 10-bit encodes (16 per tier, two side by
+side), with the worker's guard off: <span class="ok">every one succeeded, and vspipe was gone 0.06–0.99 s
+after the encoder had its last frame</span> (28 of 32 timed; 4 were gone before the loop looked). None
+was still there 30 s later, so nothing was sampled. The nightly's case (one in 26 macOS x64 heavy
+legs) took 289 s for its 16 frames, against 53–167 s here: it ran with the rest of the heavy suite
+beside it. Why it outlived SIGKILL is <b>unknown</b>.</li>
+<li><b>Waiting for the reap: <code>KILL_WAIT</code> 10 s → 60 s.</b> No measurement sets this: on
+Windows the kill and the resume both ended a held vspipe at once, and macOS did not reproduce. It
+costs nothing unless a kill is slow, and a SIGKILLed process that is still in the kernel (tearing
+down a large address space, say) does go later. Unmeasured, and said so here.</li>
+<li><b>A finished encode is not failed by a leftover process.</b> If vspipe still outlives its kill
+after a clean final line (<code>Output N frames</code>, no <code>Error:</code> before it) and the
+encoder has already finished, the job succeeds with a warning (<code>vspipe_exit::unkillable_fails</code>),
+as the preview already did. While the encoder still waits for the end of its input (the macOS case:
+16 of 16 frames encoded, no EOF), the job fails, and now says the encoder never got its input's end.</li>
+</ul>
+
+<h2>The nightlies, 2026-11-30 to 12-12</h2>
+<p>Every macOS x64 and Windows job of 13 <code>nightly.yml</code> runs (104 jobs), searched for
+"could not end the process" (the worker) and "still there after" (the test twin)
+(<code>scripts/scan-nightlies.sh</code>; <code>data/nightly-hits-2026-11-30-to-12-12.tsv</code>).</p>
+<table>
+<tr><th>Run (date)</th><th>Job</th><th>Where</th><th>What</th></tr>
+<tr><td>46499363986 (11-30)</td><td>macos (macos-x64-v2, heavy)</td><td>the worker, colorize 10-bit encode</td><td><code>Output 16 frames in 289.82 seconds</code>; not exited 30 s later; still running 10 s after SIGKILL: job failed</td></tr>
+<tr><td>46499363986 (11-30)</td><td>windows (windows-x64, heavy)</td><td>DCTFilter stress #2 (<code>runVspipe</code>)</td><td rowspan="5">Final line <code>Output 40000 frames</code>; cdb <code>Suspend: 2</code> (Defender's hold); stopped after 30 s through <code>taskkill /T /F</code>; "the killed process was still there after 10 s"</td></tr>
+<tr><td>46804937423 (12-02)</td><td>windows (windows-x64, heavy)</td><td>DCTFilter stress #1</td></tr>
+<tr><td>46807608954 (12-02)</td><td>windows (windows-x64, heavy)</td><td>DCTFilter stress #5</td></tr>
+<tr><td>47670398977 (12-06)</td><td>windows (windows-x64, heavy)</td><td>DCTFilter stress #0 (job passed: task #165)</td></tr>
+<tr><td>47910352462 (12-07)</td><td>windows (windows-x64-v2, heavy)</td><td>DCTFilter stress #1 (job passed)</td></tr>
+</table>
+<p>No worker stop (encode or preview) appears in any Windows log of those nights; every Windows hit is
+the twin's. (A preview's notes go to the worker's stderr, which the heavy tests print only on failure,
+so a preview the guard stopped successfully would not show.)</p>
+
+<h2>Windows: terminate first, then the new guard</h2>
+<p><code>scripts/repro-vspipe-exit.ps1</code> (task #122's loop, two arms added) runs the pitch-auto
+preview through the worker, one at a time, 60 s limit, with every core but one busy.</p>
+<ul>
+<li><b>termfirst</b>: Defender on, guard off. A hang is examined, then terminated
+(<code>TerminateProcess</code>), timed for up to 120 s, and only then resumed.</li>
+<li><b>guardon</b>: Defender on, the guard at its default, the new worker.</li>
+</ul>
+<table>
+<tr><th>Run</th><th>Arm</th><th>Tier</th><th>Runs</th><th>Ok</th><th>Hung</th><th>Guard stops</th><th>Resumed</th><th>Unkillable</th><th>Median / max s</th></tr>
+<tr><td>49163097921</td><td>termfirst</td><td>x64</td><td class="num">200</td><td class="num">200</td><td class="num">0</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">3.48 / 8.26</td></tr>
+<tr><td>49163097921</td><td>termfirst</td><td>x64-v2</td><td class="num">200</td><td class="num">199</td><td class="num">1</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">3.54 / 6.89</td></tr>
+<tr><td>49163971175</td><td>guardon</td><td>x64</td><td class="num">300</td><td class="num">300</td><td class="num">0</td><td class="num">11</td><td class="num">11</td><td class="num">0</td><td class="num">4.38 / 34.25</td></tr>
+<tr><td>49163971175</td><td>guardon</td><td>x64-v2</td><td class="num">300</td><td class="num">300</td><td class="num">0</td><td class="num">10</td><td class="num">10</td><td class="num">0</td><td class="num">4.23 / 34.31</td></tr>
+</table>
+<p>The termfirst hang (x64-v2 run 21, <code>data/termfirst-49163097921-windows-x64-v2-hang21.txt</code>):
+<code>Output 1 frames</code> at +1020 ms, then nothing; cdb shows the one thread left in
+<code>ntdll!NtTerminateProcess</code> at <code>Suspend: 2</code>, exactly #122's state.
+TerminateProcess returned true and the process was gone at the first poll (0 s); the worker returned
+0.23 s later.</p>
+<p>Each guardon stop's job log (<code>data/guardon-49163971175-notes.txt</code>):</p>
+<pre>vspipe printed "Output 1 frames in … seconds" but had not exited 30s later; something had suspended it
+in its exit (Windows Defender does), so it was resumed and exited by itself (task #122, #159)</pre>
+<p>The slowest run took 34.3 s in all (30 s of grace and a ~4 s preview), so every resumed vspipe was
+gone well inside <code>RESUME_WAIT</code>.</p>
+<p><b>Rates vary between runs.</b> termfirst hung once in 400 runs, guardon stopped 21 in 600. Task #122's
+run 2 hung 347 in 3,000. All had Defender on, and nothing in the setup explains the difference.</p>
+<p><b>Why resume first, when a terminate worked too:</b> 21 of 21 resumes (and #122's 347 of 347) let
+vspipe end its own exit, with its own status. A kill was seen to work twice. Resuming costs nothing,
+and a process nobody suspended is left as it is, so the kill still follows when vspipe is stuck for
+any other reason.</p>
+
+<h2>macOS x64: the colorize 10-bit encode in a loop</h2>
+<p><code>scripts/repro_colorize_exit_test.dart</code> writes the nightly's job (DDColor, temporal radius
+0, 640x480 <code>yuv420p10le</code>, frames 40–55 of <code>colorize_test.mp4</code>, FFV1/MKV).
+<code>scripts/repro-vspipe-unkillable-macos.py</code> runs it 8 times in each of two slots side by side,
+with <code>VAPOURBOX_VSPIPE_EXIT_GRACE_SECS=0</code>. It times vspipe's exit from the moment the
+encoder reported its 16th frame. A vspipe still there 30 s later would be examined (<code>ps</code> state and
+wchan, <code>sample</code>, <code>vmmap --summary</code>, <code>vm_stat</code>,
+<code>memory_pressure</code>), then sent SIGKILL and followed every second for up to 600 s.</p>
+<table>
+<tr><th>Run</th><th>Tier</th><th>Runs</th><th>Ok</th><th>vspipe gone after the last frame: median / p90 / max s</th><th>Stuck &gt; 30 s</th><th>Encode s (min–max)</th></tr>
+<tr><td>49225593193</td><td>macos-x64</td><td class="num">16</td><td class="num">16</td><td class="num">0.19 / 0.70 / 0.99</td><td class="num">0</td><td class="num">76.8–167.5</td></tr>
+<tr><td>49225593193</td><td>macos-x64-v2</td><td class="num">16</td><td class="num">16</td><td class="num">0.22 / 0.39 / 0.81</td><td class="num">0</td><td class="num">53.2–135.4</td></tr>
+</table>
+<p>Per-run records: <code>data/macos-49225593193-*-runs.jsonl</code>. A first run (49163426054)
+measured nothing: the loop handed the worker relative paths while running it from its own
+directory. The run above is after the fix.</p>
+<p><b>Limits:</b> 32 runs against a nightly rate of one in ~26 legs (each leg runs this encode once
+among many other encodes), and less load than the nightly's. A non-reproduction here says little.</p>
+
+<h2>What changed</h2>
+<ul>
+<li><code>worker/src/vspipe_exit.rs</code>:
+  <ul>
+  <li><code>Waitable::release</code> (<code>NtResumeProcess</code> on Windows, nothing elsewhere);</li>
+  <li><code>StopWaits</code> (<code>RESUME_WAIT</code> 2 s, <code>KILL_WAIT</code> 60 s);</li>
+  <li><code>ExitOutcome::ResumedAfterFinal</code>;</li>
+  <li><code>unkillable_fails</code>.</li>
+  </ul>
+  Unit tests cover the order, and a Windows-only test suspends a real child and resumes it.</li>
+<li><code>worker/src/pipeline_executor.rs</code>: the encode treats a resumed vspipe like a stopped one.
+  After the encoder finished, an unkillable vspipe that ended cleanly is a warning. The preview's
+  message is the note's.</li>
+<li><code>app/test/support/vspipe_process.dart</code>: <code>runVspipe</code> resumes first on Windows
+  (through PowerShell), then <code>taskkill</code>, then kills vspipe directly, waiting 60 s. Its note
+  says whether the resume ended it, so every nightly measures it.</li>
+<li><code>repro-vspipe-exit.ps1</code>: the termfirst and guardon arms.
+  <code>repro-vspipe-unkillable-macos.yml</code>: new.</li>
+</ul>
+</body>
+</html>

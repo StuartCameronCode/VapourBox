@@ -1,0 +1,59 @@
+== vspipe 8648 threads (kernel view)
+process gone
+== WER processes
+== Application events 1000/1001/1005 since the run started
+none (No events were found that match the specified selection criteria.)
+== cdb -pv stacks of vspipe
+   AllowParallelInitializationOfLocalRepositories : true
+   EnableRedirectToV8JsProvider : false
+   -- Configuring repositories
+Microsoft (R) Windows Debugger Version 10.0.26100.9457 AMD64
+Copyright (c) Microsoft Corporation. All rights reserved.
+*** wait with pending attach
+************* Path validation summary **************
+Response                         Time (ms)     Location
+Deferred                                       srv*
+Symbol search path is: srv*
+Executable search path is: 
+WARNING: Process 8648 is not attached as a debuggee
+         The process can be examined but debug events will not be received
+................................................................
+..............................
+Loading unloaded module list
+........
+(21c8.1760): Wake debugger - code 80000007 (first chance)
++------------------------------------------------------------------------+
+| This target supports Hardware-enforced Stack Protection. A HW based    |
+| "Shadow Stack" may be available to assist in debugging and analysis.   |
+| See aka.ms/userhsp for more info.                                      |
+|                                                                        |
+| dps @ssp                                                               |
+|                                                                        |
++------------------------------------------------------------------------+
+ntdll!NtTerminateProcess+0x14:
+00007ffd`efa827d4 c3              ret
+0:000> cdb: Reading initial command '~*kb 40; qd'
+.  0  Id: 21c8.1760 Suspend: 2 Teb: 000000ce`29040000 Unfrozen
+RetAddr               : Args to Child                                                           : Call Site
+00007ffd`ef95f3a7     : 00000000`00000000 000000ce`2a1ffc30 0000023f`bd124ff0 0000023f`bd124ff0 : ntdll!NtTerminateProcess+0x14
+00007ffd`ee7f19db     : 00000000`00000000 0000023f`bd124ff0 ffffffff`fffffffe 00000000`00000000 : ntdll!RtlExitUserProcess+0x47
+00007ffd`ed0600b3     : 00000000`00000000 00000000`00000000 0000023f`bd11ca78 000000ce`2a1ffc00 : KERNEL32!ExitProcessImplementation+0xb
+*** WARNING: Unable to verify checksum for D:\a\VapourBox\VapourBox\deps\windows-x64\vapoursynth\Lib\site-packages\vapoursynth\vspipe.exe
+00007ff7`78991b74     : 00000000`00000004 00007ff7`00000000 00007ffd`00000000 00007ff7`78991c01 : ucrtbase!common_exit+0xc7
+00007ff7`78991b9c     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : vspipe+0x11b74
+00007ffd`ee7ddd37     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : vspipe+0x11b9c
+00007ffd`ef95f2bc     : 00000000`00000000 00000000`00000000 000004f0`fffffb30 000004d0`fffffb30 : KERNEL32!BaseThreadInitThunk+0x17
+00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!RtlUserThreadStart+0x2c
+quit:
+== experiment b first: TerminateProcess
+TerminateProcess returned True/0 (ok/error)
+exited after terminate: '0' s (empty = still there after 120 s)
+worker: returned after 0.23 s
+== verdict
+final_line=vspipe: +  1020 ms Output 1 frames in 0.67 seconds (1.50 fps)
+vspipe=8648
+resumed_exit_s=
+killed_exit_s=0
+terminate_returned=True/0
+worker_after_kill=returned after 0.23 s
+wer=0

@@ -13,8 +13,9 @@
 /// prints one just before it returns), vspipe gets the same grace
 /// (`VAPOURBOX_VSPIPE_EXIT_GRACE_SECS`, default 30 s, 0 = forever) to exit.
 /// After that, [describeHang] records its stacks (cdb on Windows shows the
-/// suspended thread) and the process is killed. If it finished cleanly, the
-/// run counts as it would have. That is not a retry: the graph ran once,
+/// suspended thread), on Windows the process is resumed (which ends
+/// Defender's hold, task #159), and if it is still there it is killed. If it
+/// finished cleanly, the run counts as it would have. That is not a retry: the graph ran once,
 /// and only the wait for a finished process is bounded.
 ///
 /// Without a final line nothing is assumed. Past [timeout] (counted only
@@ -43,7 +44,45 @@ const vspipeDefaultExitGrace = Duration(seconds: 30);
 const vspipeExitGraceEnv = 'VAPOURBOX_VSPIPE_EXIT_GRACE_SECS';
 
 /// How long a killed vspipe may take to be gone (the worker's `KILL_WAIT`).
-const _killWait = Duration(seconds: 10);
+const _killWait = Duration(seconds: 60);
+
+/// How long a resumed vspipe may take to exit by itself (the worker's
+/// `RESUME_WAIT`, task #159).
+const _resumeWait = Duration(seconds: 2);
+
+/// Windows: `NtResumeProcess` on [pid], as the worker's
+/// `vspipe_exit::resume_process` does before it kills a stuck vspipe
+/// (task #159: a resume ended Defender's hold in 21 of 21 guard stops).
+/// Through PowerShell, since this is test code. False if it could not be
+/// asked; never throws.
+Future<bool> resumeWindowsProcess(int pid) async {
+  if (!Platform.isWindows) return false;
+  const script = r'''
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class VbNt {
+    [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h);
+    [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+}
+"@
+$h = [VbNt]::OpenProcess(0x0800, $false, [int]$env:VB_RESUME_PID)
+if ($h -eq [IntPtr]::Zero) { exit 2 }
+$st = [VbNt]::NtResumeProcess($h)
+[VbNt]::CloseHandle($h) | Out-Null
+if ($st -lt 0) { exit 3 }
+''';
+  try {
+    final r = await Process.run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script],
+            environment: {'VB_RESUME_PID': '$pid'})
+        .timeout(const Duration(seconds: 30));
+    return r.exitCode == 0;
+  } catch (_) {
+    return false;
+  }
+}
 
 /// What a final line says.
 enum VspipeFinalKind { output, error }
@@ -246,10 +285,31 @@ Future<VspipeRun> runVspipe(
   }
 
   final hang = await describeHang(process.pid);
-  await ProcessTree.killTree(process, ProcessSignal.sigkill);
-  final gone = await process.exitCode
-      .then((_) => true)
-      .timeout(_killWait, onTimeout: () => false);
+  // After a final line, a vspipe Defender holds in its exit is resumed
+  // first, as the worker does (task #159); without one, it is a hang.
+  var resumed = '';
+  var gone = false;
+  if (which == stopped && await resumeWindowsProcess(process.pid)) {
+    final resumeWatch = Stopwatch()..start();
+    gone = await process.exitCode
+        .then((_) => true)
+        .timeout(_resumeWait, onTimeout: () => false);
+    resumed = gone
+        ? '; resumed, it exited after ${(resumeWatch.elapsedMilliseconds / 1000).toStringAsFixed(2)} s'
+        : '; resumed, it had not exited after ${_resumeWait.inSeconds} s';
+  }
+  if (!gone) {
+    await ProcessTree.killTree(process, ProcessSignal.sigkill);
+    // Also vspipe itself, directly (TerminateProcess on Windows): taskkill
+    // can answer "not found" (128, which killTree takes as done) for a
+    // process already in its exit, and then nothing terminated it. The
+    // nightly's six "still there" kills were all through taskkill, while a
+    // TerminateProcess ended a held vspipe at once (task #159).
+    process.kill(ProcessSignal.sigkill);
+    gone = await process.exitCode
+        .then((_) => true)
+        .timeout(_killWait, onTimeout: () => false);
+  }
   await drain();
   watch.stop();
 
@@ -269,7 +329,7 @@ Future<VspipeRun> runVspipe(
       !sawError;
   final note = '$label: vspipe printed its final line ("$finalLine") but had '
       'not exited after ${exitGrace!.inSeconds} s, so it was stopped (on '
-      'Windows, Defender suspends it in ExitProcess: task #122)${_suspendNote(hang)}'
+      'Windows, Defender suspends it in ExitProcess: task #122)${_suspendNote(hang)}$resumed'
       '${gone ? '' : '; the killed process was still there after ${_killWait.inSeconds} s'}';
   // ignore: avoid_print
   print(note);

@@ -19,6 +19,16 @@
 //! it, and `main` then still prints `Output N frames`. So an `Output` line
 //! does not mean the frames were written; [`FinalLine::saw_error`] says
 //! whether any `Error:` line came before it.
+//!
+//! The stop resumes before it kills (task #159). A process held that way is
+//! already inside `NtTerminateProcess` with its last thread suspended;
+//! `NtResumeProcess` lets it finish its own exit, with its own status (347 of
+//! 347 in task #122's run 2; with the guard, 21 of 21 stops in 600 previews).
+//! So [`stop_overdue`] first [`Waitable::release`]s the process and gives it
+//! [`RESUME_WAIT`], and only then kills it and waits [`KILL_WAIT`] for it to
+//! go. The kill stays as the fallback for a vspipe stuck any other way; a
+//! TerminateProcess ended the one held vspipe it was tried on at once
+//! (docs/reports/task-159-vspipe-unkillable-after-kill).
 
 use std::io;
 use std::process::{Child, ExitStatus};
@@ -31,9 +41,16 @@ use std::time::{Duration, Instant};
 /// freeing a large graph.
 pub const DEFAULT_GRACE: Duration = Duration::from_secs(30);
 
+/// How long to wait for a resumed vspipe to exit by itself before killing it
+/// (task #159). Task #122 measured a resumed, Defender-held vspipe exiting
+/// within 0.02 s, 347 times of 347.
+pub const RESUME_WAIT: Duration = Duration::from_secs(2);
+
 /// How long to wait for a killed vspipe to be gone before calling it
-/// unkillable.
-pub const KILL_WAIT: Duration = Duration::from_secs(10);
+/// unkillable. It only matters when a kill does not land at once: a SIGKILLed
+/// process on macOS that is tearing down a large address space (task #159's
+/// Intel Mac colorize encode) still goes, later.
+pub const KILL_WAIT: Duration = Duration::from_secs(60);
 
 /// The environment variable that overrides [`DEFAULT_GRACE`], in seconds;
 /// 0 waits forever.
@@ -179,6 +196,12 @@ fn grace_from(value: Option<&str>) -> Option<Duration> {
 pub trait Waitable {
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>>;
     fn kill(&mut self) -> io::Result<()>;
+    /// Let a process that something else has suspended run again, so it can
+    /// finish its own exit (task #159). `Ok(true)` when anything was asked
+    /// of the system; the default does nothing.
+    fn release(&mut self) -> io::Result<bool> {
+        Ok(false)
+    }
 }
 
 impl Waitable for Child {
@@ -188,6 +211,37 @@ impl Waitable for Child {
     fn kill(&mut self) -> io::Result<()> {
         Child::kill(self)
     }
+    /// Windows: `NtResumeProcess`, which takes one off every thread's suspend
+    /// count (Defender's hold is one). A thread nobody suspended is left as it
+    /// is. Elsewhere nothing suspends vspipe, so nothing is done.
+    fn release(&mut self) -> io::Result<bool> {
+        #[cfg(windows)]
+        {
+            resume_process(self)?;
+            Ok(true)
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(false)
+        }
+    }
+}
+
+/// `NtResumeProcess` on the child's handle (which has every access right).
+/// It is not in the `windows` crate's Win32 metadata, so it is declared here.
+#[cfg(windows)]
+pub fn resume_process(child: &Child) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtResumeProcess(process: *mut std::ffi::c_void) -> i32;
+    }
+    // SAFETY: the handle is the live process handle `Child` owns.
+    let status = unsafe { NtResumeProcess(child.as_raw_handle() as *mut std::ffi::c_void) };
+    if status < 0 {
+        return Err(io::Error::other(format!("NtResumeProcess returned 0x{:08X}", status as u32)));
+    }
+    Ok(())
 }
 
 /// How the wait for vspipe ended.
@@ -195,12 +249,15 @@ impl Waitable for Child {
 pub enum ExitOutcome {
     /// It exited by itself.
     Exited(ExitStatus),
+    /// It printed `line` and had not exited `waited` later; resumed, it
+    /// exited by itself (task #159). `status` is its own.
+    ResumedAfterFinal { line: FinalLine, waited: Duration, status: ExitStatus },
     /// It printed `line` and had not exited `waited` later, so it was killed;
     /// `status` is the killed process's status.
     KilledAfterFinal { line: FinalLine, waited: Duration, status: ExitStatus },
     /// It printed `line`, was killed `waited` later, and was still there
-    /// [`KILL_WAIT`] after that.
-    Unkillable { line: FinalLine, waited: Duration },
+    /// `kill_wait` after that.
+    Unkillable { line: FinalLine, waited: Duration, kill_wait: Duration },
 }
 
 impl ExitOutcome {
@@ -208,42 +265,94 @@ impl ExitOutcome {
     pub fn note(&self) -> Option<String> {
         match self {
             ExitOutcome::Exited(_) => None,
+            ExitOutcome::ResumedAfterFinal { line, waited, .. } => Some(format!(
+                "vspipe printed \"{}\" but had not exited {}s later; something had suspended \
+                 it in its exit (Windows Defender does), so it was resumed and exited by itself \
+                 (task #122, #159)",
+                line.line,
+                waited.as_secs()
+            )),
             ExitOutcome::KilledAfterFinal { line, waited, .. } => Some(format!(
                 "vspipe printed \"{}\" but had not exited {}s later; stopped it (task #122)",
                 line.line,
                 waited.as_secs()
             )),
-            ExitOutcome::Unkillable { line, waited } => Some(format!(
+            ExitOutcome::Unkillable { line, waited, kill_wait } => Some(format!(
                 "vspipe printed \"{}\" but had not exited {}s later, and was still running \
-                 {}s after it was stopped: the system could not end the process (task #122)",
+                 {}s after it was stopped: the system could not end the process (task #122, #159)",
                 line.line,
                 waited.as_secs(),
-                KILL_WAIT.as_secs()
+                kill_wait.as_secs()
             )),
+        }
+    }
+
+    /// The guard ended it, and it is gone: its final line, how long after it
+    /// the guard acted, and its status.
+    pub fn stopped(&self) -> Option<(&FinalLine, Duration, ExitStatus)> {
+        match self {
+            ExitOutcome::ResumedAfterFinal { line, waited, status }
+            | ExitOutcome::KilledAfterFinal { line, waited, status } => Some((line, *waited, *status)),
+            _ => None,
         }
     }
 }
 
-/// Stop a vspipe that has been past its final line for `grace`; wait up to
-/// `kill_wait` for it to go.
+/// Whether a vspipe that outlived its kill fails the job (task #159). Not
+/// when it finished its output cleanly and the encoder has already finished:
+/// every frame was written, and only the process is left over. When the
+/// encoder is still waiting, it never gets the end of its input, so the job
+/// fails.
+pub fn unkillable_fails(line: &FinalLine, encoder_finished: bool) -> bool {
+    !(line.finished_cleanly() && encoder_finished)
+}
+
+/// The waits of a stop: after the resume, then after the kill.
+#[derive(Debug, Clone, Copy)]
+pub struct StopWaits {
+    pub resume: Duration,
+    pub kill: Duration,
+}
+
+impl StopWaits {
+    pub const DEFAULT: StopWaits = StopWaits { resume: RESUME_WAIT, kill: KILL_WAIT };
+}
+
+/// Poll `child` until it exits or `limit` passes.
+pub fn exited_within<C: Waitable>(child: &mut C, limit: Duration, poll: Duration) -> io::Result<Option<ExitStatus>> {
+    let deadline = Instant::now() + limit;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        thread::sleep(poll);
+    }
+}
+
+/// Stop a vspipe that has been past its final line for `grace`: resume it
+/// and give it `waits.resume` to exit by itself, then kill it and wait up to
+/// `waits.kill` for it to go (task #159).
 pub fn stop_overdue<C: Waitable>(
     child: &mut C,
     line: FinalLine,
-    kill_wait: Duration,
+    waits: StopWaits,
     poll: Duration,
 ) -> io::Result<ExitOutcome> {
     let waited = line.at.elapsed();
+    // A failed resume (the process already gone, say) leaves the kill to act.
+    if matches!(child.release(), Ok(true)) {
+        if let Some(status) = exited_within(child, waits.resume, poll)? {
+            return Ok(ExitOutcome::ResumedAfterFinal { line, waited, status });
+        }
+    }
     // An error here is "already exited" on every platform; the wait says.
     let _ = child.kill();
-    let deadline = Instant::now() + kill_wait;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(ExitOutcome::KilledAfterFinal { line, waited, status });
-        }
-        if Instant::now() >= deadline {
-            return Ok(ExitOutcome::Unkillable { line, waited });
-        }
-        thread::sleep(poll);
+    match exited_within(child, waits.kill, poll)? {
+        Some(status) => Ok(ExitOutcome::KilledAfterFinal { line, waited, status }),
+        None => Ok(ExitOutcome::Unkillable { line, waited, kill_wait: waits.kill }),
     }
 }
 
@@ -253,7 +362,7 @@ pub fn wait_after_final<C: Waitable>(
     child: &mut C,
     guard: &ExitGuard,
     grace: Option<Duration>,
-    kill_wait: Duration,
+    waits: StopWaits,
     poll: Duration,
 ) -> io::Result<ExitOutcome> {
     loop {
@@ -261,7 +370,7 @@ pub fn wait_after_final<C: Waitable>(
             return Ok(ExitOutcome::Exited(status));
         }
         if let Some(line) = guard.overdue(grace, Instant::now()) {
-            return stop_overdue(child, line, kill_wait, poll);
+            return stop_overdue(child, line, waits, poll);
         }
         thread::sleep(poll);
     }
@@ -369,22 +478,45 @@ mod tests {
     }
 
     /// A process that never exits by itself; `dies_on_kill` says whether a
-    /// kill ends it.
+    /// kill ends it, `exits_on_release` whether a resume lets it exit.
     struct Fake {
         dies_on_kill: bool,
+        exits_on_release: bool,
+        can_release: bool,
         killed: bool,
+        released: bool,
         status: ExitStatus,
+    }
+
+    impl Fake {
+        fn new(dies_on_kill: bool) -> Self {
+            Fake {
+                dies_on_kill,
+                exits_on_release: false,
+                can_release: false,
+                killed: false,
+                released: false,
+                status: some_status(),
+            }
+        }
     }
 
     impl Waitable for Fake {
         fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-            Ok((self.killed && self.dies_on_kill).then_some(self.status))
+            let gone = (self.killed && self.dies_on_kill) || (self.released && self.exits_on_release);
+            Ok(gone.then_some(self.status))
         }
         fn kill(&mut self) -> io::Result<()> {
             self.killed = true;
             Ok(())
         }
+        fn release(&mut self) -> io::Result<bool> {
+            self.released = self.can_release;
+            Ok(self.can_release)
+        }
     }
+
+    const SHORT: StopWaits = StopWaits { resume: Duration::from_millis(30), kill: Duration::from_millis(50) };
 
     fn some_status() -> ExitStatus {
         std::process::Command::new(if cfg!(windows) { "cmd" } else { "true" })
@@ -398,7 +530,7 @@ mod tests {
     #[test]
     fn a_running_vspipe_is_left_alone_until_its_final_line() {
         let guard = ExitGuard::new();
-        let mut fake = Fake { dies_on_kill: true, killed: false, status: some_status() };
+        let mut fake = Fake::new(true);
         let g = guard.clone();
         let feeder = thread::spawn(move || {
             thread::sleep(Duration::from_millis(150));
@@ -406,7 +538,7 @@ mod tests {
         });
         let start = Instant::now();
         let outcome =
-            wait_after_final(&mut fake, &guard, Some(Duration::from_millis(100)), KILL_WAIT, MS).unwrap();
+            wait_after_final(&mut fake, &guard, Some(Duration::from_millis(100)), SHORT, MS).unwrap();
         feeder.join().unwrap();
         // Not killed before the line (150 ms) plus the grace (100 ms).
         assert!(start.elapsed() >= Duration::from_millis(250));
@@ -421,20 +553,74 @@ mod tests {
     fn a_vspipe_a_kill_cannot_end_is_reported_not_waited_for() {
         let guard = ExitGuard::new();
         guard.observe("Script evaluation failed:");
-        let mut fake = Fake { dies_on_kill: false, killed: false, status: some_status() };
-        let outcome = wait_after_final(
-            &mut fake,
-            &guard,
-            Some(Duration::ZERO),
-            Duration::from_millis(50),
-            MS,
-        )
-        .unwrap();
+        let mut fake = Fake::new(false);
+        let outcome = wait_after_final(&mut fake, &guard, Some(Duration::ZERO), SHORT, MS).unwrap();
         match &outcome {
-            ExitOutcome::Unkillable { line, .. } => assert_eq!(line.kind, FinalKind::Error),
+            ExitOutcome::Unkillable { line, kill_wait, .. } => {
+                assert_eq!(line.kind, FinalKind::Error);
+                assert_eq!(*kill_wait, SHORT.kill);
+            }
             other => panic!("{other:?}"),
         }
         assert!(outcome.note().unwrap().contains("could not end the process"));
+        assert!(outcome.stopped().is_none());
+    }
+
+    #[test]
+    fn a_held_vspipe_is_resumed_before_it_is_killed() {
+        // Task #159: Defender's hold, which a resume ends and a kill doesn't.
+        let guard = ExitGuard::new();
+        guard.observe("Output 40000 frames in 0.70 seconds (57447.91 fps)");
+        let mut fake = Fake { exits_on_release: true, can_release: true, ..Fake::new(false) };
+        let outcome = wait_after_final(&mut fake, &guard, Some(Duration::ZERO), SHORT, MS).unwrap();
+        assert!(matches!(outcome, ExitOutcome::ResumedAfterFinal { .. }), "{outcome:?}");
+        assert!(fake.released);
+        assert!(!fake.killed, "a vspipe that exits after its resume is never killed");
+        assert!(outcome.note().unwrap().contains("resumed"));
+        let (line, _, _) = outcome.stopped().unwrap();
+        assert!(line.finished_cleanly());
+    }
+
+    #[test]
+    fn a_resume_that_does_not_end_it_is_followed_by_the_kill() {
+        let guard = ExitGuard::new();
+        guard.observe("Output 1 frames in 0.10 seconds (10.00 fps)");
+        let mut fake = Fake { can_release: true, ..Fake::new(true) };
+        let outcome = wait_after_final(&mut fake, &guard, Some(Duration::ZERO), SHORT, MS).unwrap();
+        assert!(matches!(outcome, ExitOutcome::KilledAfterFinal { .. }), "{outcome:?}");
+        assert!(fake.released && fake.killed);
+        assert!(outcome.stopped().is_some());
+    }
+
+    #[test]
+    fn where_nothing_can_be_resumed_the_kill_comes_at_once() {
+        let guard = ExitGuard::new();
+        guard.observe("Output 1 frames in 0.10 seconds (10.00 fps)");
+        let mut fake = Fake::new(true);
+        let waits = StopWaits { resume: Duration::from_secs(60), kill: Duration::from_millis(50) };
+        let start = Instant::now();
+        let outcome = wait_after_final(&mut fake, &guard, Some(Duration::ZERO), waits, MS).unwrap();
+        assert!(matches!(outcome, ExitOutcome::KilledAfterFinal { .. }), "{outcome:?}");
+        assert!(start.elapsed() < Duration::from_secs(5), "no resume wait without a resume");
+    }
+
+    #[test]
+    fn an_unkillable_vspipe_fails_the_job_only_when_its_output_may_be_missing() {
+        let clean = ExitGuard::new();
+        clean.observe("Output 16 frames in 289.82 seconds (0.06 fps)");
+        let clean = clean.final_line().unwrap();
+        assert!(!unkillable_fails(&clean, true), "every frame written, the encoder done");
+        assert!(unkillable_fails(&clean, false), "the encoder never gets the end of its input");
+
+        let errored = ExitGuard::new();
+        errored.observe("Error: Failed to retrieve frame 3 with error: x");
+        errored.observe("Output 16 frames in 1.00 seconds (16.00 fps)");
+        let errored = errored.final_line().unwrap();
+        assert!(unkillable_fails(&errored, true));
+
+        let failed = ExitGuard::new();
+        failed.observe("Script evaluation failed:");
+        assert!(unkillable_fails(&failed.final_line().unwrap(), true));
     }
 
     #[test]
@@ -468,13 +654,42 @@ mod tests {
             &mut child,
             &guard,
             Some(Duration::from_millis(200)),
-            KILL_WAIT,
+            StopWaits::DEFAULT,
             Duration::from_millis(10),
         )
         .unwrap();
+        // On Windows the resume comes first; a sleeping process nobody
+        // suspended stays asleep, so the kill still ends it.
         assert!(matches!(outcome, ExitOutcome::KilledAfterFinal { .. }), "{outcome:?}");
         assert!(start.elapsed() < Duration::from_secs(20));
         reader.join().unwrap();
+    }
+
+    /// The real resume (task #159): a child suspended the way Defender holds
+    /// vspipe stays put until `release`, then runs to its end.
+    #[cfg(windows)]
+    #[test]
+    fn release_resumes_a_suspended_child() {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "ntdll")]
+        extern "system" {
+            fn NtSuspendProcess(process: *mut std::ffi::c_void) -> i32;
+        }
+        // About a second of work, then exit 7.
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "ping -n 2 127.0.0.1 >nul & exit 7"])
+            .spawn()
+            .unwrap();
+        // SAFETY: the live handle `child` owns.
+        let st = unsafe { NtSuspendProcess(child.as_raw_handle() as *mut std::ffi::c_void) };
+        assert!(st >= 0, "NtSuspendProcess 0x{:08X}", st as u32);
+        thread::sleep(Duration::from_secs(4));
+        assert!(child.try_wait().unwrap().is_none(), "a suspended child does not finish");
+        assert!(Waitable::release(&mut child).unwrap());
+        let status = exited_within(&mut child, Duration::from_secs(20), Duration::from_millis(20))
+            .unwrap()
+            .expect("the resumed child finishes");
+        assert_eq!(status.code(), Some(7));
     }
 
     #[test]
@@ -484,7 +699,7 @@ mod tests {
             .spawn()
             .unwrap();
         let outcome =
-            wait_after_final(&mut child, &ExitGuard::new(), Some(DEFAULT_GRACE), KILL_WAIT, MS).unwrap();
+            wait_after_final(&mut child, &ExitGuard::new(), Some(DEFAULT_GRACE), StopWaits::DEFAULT, MS).unwrap();
         assert!(matches!(outcome, ExitOutcome::Exited(s) if s.success()));
     }
 }

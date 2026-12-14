@@ -34,6 +34,11 @@ Arms (comma-separated in -Arms; each restores what it changed):
   passthrough   no pass at all, guard off
   guard         the pitch-auto job with the guard at its default (30 s):
                 a hang becomes a stopped vspipe, counted from the log
+  termfirst     Defender on, guard off, and a hang is examined in the other
+                order (task #159): TerminateProcess first, timed for up to
+                120 s, and only then NtResumeProcess
+  guardon       Defender on and the guard at its default (task #159: the
+                worker resumes a held vspipe before it kills it)
 
 Writes <OutDir>/summary.tsv, summary.md and a directory per hang.
 #>
@@ -118,7 +123,7 @@ function Examine-Hang([int] $workerPid, [string] $errFile, [string] $dir, [datet
         Select-String -Path $errFile -Pattern 'vspipe: \+.*(Output \d+ (frames|samples) in|Script evaluation failed|Failed to retrieve output node|Error: )' |
             Select-Object -Last 1 | ForEach-Object { $_.Line }
     }
-    $verdict = [ordered]@{ final_line = "$final"; vspipe = ''; resumed_exit_s = ''; killed_exit_s = ''; worker_after_kill = ''; wer = '' }
+    $verdict = [ordered]@{ final_line = "$final"; vspipe = ''; resumed_exit_s = ''; killed_exit_s = ''; terminate_returned = ''; worker_after_kill = ''; wer = '' }
     if ($vspipe) {
         $id = [int]$vspipe.ProcessId
         $verdict.vspipe = "$id"
@@ -140,9 +145,27 @@ function Examine-Hang([int] $workerPid, [string] $errFile, [string] $dir, [datet
             if (-not $c.WaitForExit(60000)) { Stop-Process -Id $c.Id -Force -ErrorAction SilentlyContinue; "cdb timed out" | Out-File $report -Append }
             Get-Content (Join-Path $dir 'cdb.txt') -ErrorAction SilentlyContinue | Out-File $report -Append
         }
-        "== experiment a: NtResumeProcess" | Out-File $report -Append
         $h = [Nt]::OpenProcess(0x1F0FFF, $false, $id)
-        if ($h -ne [IntPtr]::Zero) {
+        if ($h -ne [IntPtr]::Zero -and $script:terminateFirst) {
+            # Task #159: what the guard did before it resumed: terminate a
+            # held vspipe and wait. Then resume, to see whether that ends it.
+            "== experiment b first: TerminateProcess" | Out-File $report -Append
+            $ok = [Nt]::TerminateProcess($h, 1)
+            $verdict.terminate_returned = "$ok/$([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
+            "TerminateProcess returned $($verdict.terminate_returned) (ok/error)" | Out-File $report -Append
+            $verdict.killed_exit_s = "$(Wait-Gone $id 120)"
+            "exited after terminate: '$($verdict.killed_exit_s)' s (empty = still there after 120 s)" | Out-File $report -Append
+            if (-not $verdict.killed_exit_s) {
+                Threads $id | Out-File $report -Append
+                "== then experiment a: NtResumeProcess" | Out-File $report -Append
+                $st = [Nt]::NtResumeProcess($h)
+                "NtResumeProcess status 0x{0:X8}" -f $st | Out-File $report -Append
+                $verdict.resumed_exit_s = "$(Wait-Gone $id 10)"
+                "exited after resume: '$($verdict.resumed_exit_s)' s" | Out-File $report -Append
+            }
+            [Nt]::CloseHandle($h) | Out-Null
+        } elseif ($h -ne [IntPtr]::Zero) {
+            "== experiment a: NtResumeProcess" | Out-File $report -Append
             $st = [Nt]::NtResumeProcess($h)
             "NtResumeProcess status 0x{0:X8}" -f $st | Out-File $report -Append
             $verdict.resumed_exit_s = "$(Wait-Gone $id 10)"
@@ -180,6 +203,13 @@ $dumpKey = "$werKey\LocalDumps\vspipe.exe"
 function Arm-Setup([string] $arm) {
     $env:VAPOURBOX_VSPIPE = ''
     $env:VAPOURBOX_VSPIPE_EXIT_GRACE_SECS = '0'
+    $script:terminateFirst = $false
+    if ($arm -in @('termfirst', 'guardon')) {
+        $script:defenderWasOn = [bool](Get-MpComputerStatus -ErrorAction SilentlyContinue).RealTimeProtectionEnabled
+        try { Set-MpPreference -DisableRealtimeMonitoring $false } catch { "Set-MpPreference failed: $_" }
+    }
+    if ($arm -eq 'termfirst') { $script:terminateFirst = $true }
+    if ($arm -eq 'guardon') { Remove-Item Env:\VAPOURBOX_VSPIPE_EXIT_GRACE_SECS }
     switch ($arm) {
         'localdumps' {
             $d = Join-Path $OutDir 'dumps'; New-Item -ItemType Directory -Force -Path $d | Out-Null
@@ -218,6 +248,7 @@ function Arm-Teardown([string] $arm) {
         }
         'defenderoff' { if ($script:defenderWasOn) { try { Set-MpPreference -DisableRealtimeMonitoring $false } catch {} } }
         'defenderon' { if (-not $script:defenderWasOn) { try { Set-MpPreference -DisableRealtimeMonitoring $true } catch {} } }
+        { $_ -in @('termfirst', 'guardon') } { if (-not $script:defenderWasOn) { try { Set-MpPreference -DisableRealtimeMonitoring $true } catch {} } }
     }
 }
 
@@ -231,8 +262,8 @@ function Arm-Job([string] $arm) {
 
 # --- the loop -----------------------------------------------------------------
 
-"arm`truns`tok`tfailed`thung`tguard_stops`tunkillable`tmedian_s`tmax_s" | Out-File (Join-Path $OutDir 'summary.tsv')
-$md = @("| arm | runs | ok | failed | hung | guard stops | unkillable | median s | max s |", "|---|---|---|---|---|---|---|---|---|")
+"arm`truns`tok`tfailed`thung`tguard_stops`tresumed`tunkillable`tmedian_s`tmax_s" | Out-File (Join-Path $OutDir 'summary.tsv')
+$md = @("| arm | runs | ok | failed | hung | guard stops | resumed | unkillable | median s | max s |", "|---|---|---|---|---|---|---|---|---|---|")
 $hangRows = @()
 
 foreach ($arm in ($Arms -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
@@ -242,7 +273,7 @@ foreach ($arm in ($Arms -split ',' | ForEach-Object { $_.Trim() } | Where-Object
         Out-File (Join-Path $OutDir 'arms.txt') -Append
     $armDir = Join-Path $OutDir $arm; New-Item -ItemType Directory -Force -Path $armDir | Out-Null
     $job = Arm-Job $arm
-    $times = @(); $ok = 0; $failed = 0; $hung = 0; $stops = 0; $unkillable = 0
+    $times = @(); $ok = 0; $failed = 0; $hung = 0; $stops = 0; $unkillable = 0; $resumed = 0
     try {
         for ($k = 1; $k -le $Iterations; $k++) {
             $err = Join-Path $armDir "run$k.err"
@@ -258,6 +289,7 @@ foreach ($arm in ($Arms -split ',' | ForEach-Object { $_.Trim() } | Where-Object
                 $said = Get-Content $err -Raw -ErrorAction SilentlyContinue
                 if ($said -match 'had not exited') { $stops++ }
                 if ($said -match 'could not end the process') { $unkillable++ }
+                if ($said -match 'was resumed and exited') { $resumed++ }
                 if ($p.ExitCode -eq 0 -and (Test-Path $out) -and (Get-Item $out).Length -gt 0) {
                     $ok++
                     Remove-Item $err, $out -ErrorAction SilentlyContinue
@@ -270,7 +302,7 @@ foreach ($arm in ($Arms -split ',' | ForEach-Object { $_.Trim() } | Where-Object
                 $hung++
                 Write-Host "  run $k HUNG at $TimeoutSec s, examining"
                 $v = Examine-Hang $p.Id $err (Join-Path $armDir "hang$k") $since
-                $hangRows += "| $arm | $k | $($v.final_line -replace '\|', '/') | $($v.wer) | $($v.resumed_exit_s) | $($v.killed_exit_s) | $($v.worker_after_kill) |"
+                $hangRows += "| $arm | $k | $($v.final_line -replace '\|', '/') | $($v.wer) | $($v.resumed_exit_s) | $($v.killed_exit_s) | $($v.terminate_returned) | $($v.worker_after_kill) |"
                 Remove-Item $out -ErrorAction SilentlyContinue
             }
             if ($k % 25 -eq 0) { Write-Host "  $k runs: ok $ok, failed $failed, hung $hung, guard stops $stops" }
@@ -281,15 +313,15 @@ foreach ($arm in ($Arms -split ',' | ForEach-Object { $_.Trim() } | Where-Object
     $sorted = $times | Sort-Object
     $median = if ($sorted.Count) { [math]::Round($sorted[[int][math]::Floor($sorted.Count / 2)], 2) } else { '' }
     $max = if ($sorted.Count) { [math]::Round($sorted[-1], 2) } else { '' }
-    "$arm`t$Iterations`t$ok`t$failed`t$hung`t$stops`t$unkillable`t$median`t$max" | Out-File (Join-Path $OutDir 'summary.tsv') -Append
-    $md += "| $arm | $Iterations | $ok | $failed | $hung | $stops | $unkillable | $median | $max |"
+    "$arm`t$Iterations`t$ok`t$failed`t$hung`t$stops`t$resumed`t$unkillable`t$median`t$max" | Out-File (Join-Path $OutDir 'summary.tsv') -Append
+    $md += "| $arm | $Iterations | $ok | $failed | $hung | $stops | $resumed | $unkillable | $median | $max |"
     Write-Host "  ${arm}: ok $ok, failed $failed, hung $hung, guard stops $stops, unkillable $unkillable"
 }
 
 if ($hangRows.Count) {
     $md += ''
-    $md += '| arm | run | vspipe''s last final line | WerFault on it | exit after resume (s) | exit after terminate (s) | worker |'
-    $md += '|---|---|---|---|---|---|---|'
+    $md += '| arm | run | vspipe''s last final line | WerFault on it | exit after resume (s) | exit after terminate (s) | terminate ok/error | worker |'
+    $md += '|---|---|---|---|---|---|---|---|'
     $md += $hangRows
 }
 $md -join "`n" | Out-File (Join-Path $OutDir 'summary.md')
