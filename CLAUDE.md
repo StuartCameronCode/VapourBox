@@ -1885,7 +1885,12 @@ A >8-bit source is read natively off the pipe. Two ways this breaks after that:
    too (Bwdif, Chroma Shift, Auto Chroma, the `havsfunc.LUTDeRainbow`
    contract; test_267). A sweep "runs" row can't see this; only parity or
    bit-exactness can, and only when the memory differs: reproduce with
-   `MallocScribble=1 MallocPreScribble=1` (macOS). **znedi3 (x86) refuses an odd plane at graph build,
+   `MallocScribble=1 MallocPreScribble=1` (macOS). **A plugin that resizes
+   its own luma to the chroma size hits it inside the plugin** (task #158):
+   zsmooth's Cnr4 then used the unwritten row as an unchecked table index
+   (0xC0000005 on Windows), and CCD read it too, so both have the same
+   contract; check any new plugin that resizes internally the same way
+   (docs/reports/task-158-cnr4-unwritten-luma-row). **znedi3 (x86) refuses an odd plane at graph build,
    field flag or not, unless `dh=True`**, so `_nnedi3()` runs every call
    without `dh` through `run_within(..., 'nnedi3.nnedi3', ...)`, and daa
    (havsfunc's own nnedi3) through `'havsfunc.daa'` (task #81: Bwdif with
@@ -4923,7 +4928,12 @@ sigma slider moved the picture a seventh as far. macOS/Linux built
     `.ips` reports, and on Linux runs gdb over the cores
     `.github/scripts/enable-core-dumps.sh` keeps (piped to a handler, at most
     5, whatever `ulimit -c` says): faulting thread, registers, every thread's
-    top frames, the library map. The harness banner prints the CPU model
+    top frames, the library map. **On Windows too, from task #158**: the Windows
+    test jobs run `.github/scripts/enable-crash-dumps.ps1` first (WER
+    LocalDumps for vspipe, the worker and python), and the failure step runs
+    cdb over the minidumps (`!analyze -v`, `.ecxr; kb`, `~*kb`, `lm`) and
+    classifies the image; the dumps are uploaded as `crash-dumps-*`
+    (`workflow_windows_crash_dumps_test.dart`). The harness banner prints the CPU model
     (`cpuModel=`). **An intermittent one is reproduced with
     `.github/workflows/repro-native-crash.yml`** (Linux x64; dispatch, or
     push a change to it on a branch): it runs one test with a capturing

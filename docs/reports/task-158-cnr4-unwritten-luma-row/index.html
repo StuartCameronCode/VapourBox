@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task #158: Cnr4 and CCD read a luma row nothing wrote</title>
+<style>
+:root { --bg:#fff; --fg:#1d1d1f; --muted:#6e6e73; --line:#d2d2d7; --code:#f5f5f7; --bad:#b3261e; --good:#1b7f3b; }
+@media (prefers-color-scheme: dark) { :root { --bg:#161618; --fg:#ececf0; --muted:#a1a1a6; --line:#3a3a3e; --code:#232326; --bad:#ff8a80; --good:#7ee2a0; } }
+body { background:var(--bg); color:var(--fg); font:15px/1.55 -apple-system, "Segoe UI", sans-serif; max-width:960px; margin:0 auto; padding:24px 16px 64px; }
+h1 { font-size:26px; margin-bottom:4px; } h2 { margin-top:36px; border-bottom:1px solid var(--line); padding-bottom:4px; }
+.sub { color:var(--muted); margin-top:0; }
+code, pre { background:var(--code); border-radius:4px; font:13px/1.45 ui-monospace, Menlo, monospace; }
+code { padding:1px 4px; } pre { padding:10px 12px; overflow-x:auto; }
+table { border-collapse:collapse; width:100%; margin:12px 0; font-size:14px; display:block; overflow-x:auto; }
+th, td { border:1px solid var(--line); padding:5px 8px; text-align:left; vertical-align:top; }
+th { background:var(--code); }
+.bad { color:var(--bad); font-weight:600; } .good { color:var(--good); font-weight:600; }
+.note { border-left:3px solid var(--line); padding:2px 12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<h1>Task #158: Cnr4 and CCD read a luma row nothing wrote</h1>
+<p class="sub">The Windows nightly format sweep's <code>chroma_denoise/cnr4 96x66/yuv420p10le/tff</code> row, a vspipe access violation (0xC0000005). Measured 2026-12-13 and 12-14 on macOS arm64 (M1 Pro), deps 1.18.0 (zsmooth 0.19.0); the nightly logs from 2026-11-28 to 12-13.</p>
+
+<h2>Summary</h2>
+<ul>
+<li><strong>Cause.</strong> zsmooth's Cnr4 scales its luma to the chroma size inside the plugin, with <code>resize.Bilinear</code>. On a field-flagged clip zimg resizes per field, and at 96x66 4:2:0 the target is 48x33: the 33rd row of that luma is never written (task #87's class, which raises no error). Cnr4 then uses the luma difference, shifted down to 8 bits, as an index into a 256-entry table, unchecked. At 10 bits a garbage sample of up to 65535 indexes up to 16 KB past the table. Where that read crosses into an unmapped page, the process dies.</li>
+<li><strong>Evidence.</strong> The bare Cnr4 output at 96x66 field-flagged 10-bit gave a different digest on almost every run (10 digests in 12 runs). The same picture progressive, at 96x68, or padded by <code>plugin_formats.pad_around</code> gave one digest in every run.</li>
+<li><strong>CCD has the same fault, milder.</strong> It scales its luma the same way. Its output changed in 1 run in 12, but it looks nothing up by that row, so it does not crash.</li>
+<li><strong>Fix (template only, no deps change).</strong> Both get a <code>Contract(depths=ALL_DEPTHS, height_step=CHROMA, field_based_only=True)</code> and run through <code>_pf.run_within</code>, as <code>havsfunc.LUTDeRainbow</code> did for task #87. Only a field-flagged frame whose field has no whole chroma height is padded. Every other frame reaches the plugin exactly as before, so every existing job's output is unchanged. Cnr4's <code>SCDetect</code> and CCD's <code>scale</code> stay on the unpadded picture.</li>
+<li><strong>Why only on Windows v2, Zen 3.</strong> Not explained. The read is out of bounds on every platform: macOS arm64 shows it as changing output, not as a crash. Whether it faults depends on what lies past a 256-byte allocation, which depends on the allocator, the build (v2's Zig <code>x86_64_v2</code> gathers element by element; v3 is upstream's haswell build) and the timing.</li>
+<li><strong>The other two crashes</strong> (QTGMC Very Slow at 96x64 yuv411p TFF once, "Combined - All Filters Active" once) are not explained. Windows CI now keeps a minidump of any native crash and prints cdb's analysis, so the next one names its module.</li>
+</ul>
+
+<h2>The nightly record</h2>
+<p>Every Windows nightly from 2026-11-28 to 2026-12-13. The 12-10 v3 leg and the 12-11 and 12-12 runs died before their tests (the missing <code>unzip</code>, task #172). From <code>scripts/nightly_survey.sh</code>.</p>
+<table>
+<tr><th>Leg</th><th>CPU</th><th>Legs that ran the cnr4 rows</th><th>cnr4 96x66 p10 TFF crashed</th></tr>
+<tr><td>v2 sweep</td><td>AMD Family 25 Model 1 (Zen 3, EPYC Milan)</td><td>11-30, 12-05, 12-07, 12-09</td><td class="bad">3 of 4 (11-30, 12-07, 12-09)</td></tr>
+<tr><td>v2 sweep</td><td>AMD 25/17 (Zen 4), AMD 26/2 (Zen 5), Intel 6/106, 6/207</td><td>11-28, 11-29, 12-02, 12-03, 12-04, 12-06, 12-08, 12-10, 12-13</td><td class="good">0 of 9</td></tr>
+<tr><td>v3 sweep</td><td>AMD Family 25 Model 1 (Zen 3)</td><td>12-02, 12-04, 12-05, 12-08</td><td class="good">0 of 4</td></tr>
+<tr><td>v3 sweep</td><td>other</td><td>11-28, 11-29, 11-30, 12-03, 12-06, 12-07, 12-09, 12-13</td><td class="good">0 of 8</td></tr>
+</table>
+<p>The two other access violations in the same window: <code>deinterlace/qtgmc[preset=Very Slow] 96x64/yuv411p/tff</code> (run 46499363986, 11-30, v3 sweep, AMD 25/17) and <code>integration_filter_pipeline_test.dart</code>'s "Combined - All Filters Active" (run 47066497142, 12-03, v3 heavy, AMD 25/1). Each happened once and passed on every other night.</p>
+<p class="note">This is CI runners only, never a user's machine. 3 of 4 is a small sample, and 0 of 21 on other legs bounds those legs' rate only to about 1 in 7 (95%). The fix doesn't rest on these numbers: the read is out of bounds wherever it runs.</p>
+
+<h2>The cause, step by step</h2>
+<h3>1. zimg leaves the last row unwritten</h3>
+<p>Cnr4 (zsmooth 0.19.0, <code>src/cnr4.zig</code> lines 1116–1173) takes plane 0 with <code>std.ShufflePlanes</code> and resizes it to the chroma size with <code>resize.Bilinear</code>, so that each chroma sample has a luma sample. For 96x66 4:2:0 that is 48x33. On a field-flagged GRAY plane zimg resizes each field separately; 33 rows don't split into two whole fields, and it fills 32 of them and returns without an error. The 33rd row holds whatever the frame buffer held before (<code>scripts/resize_row.vpy</code>, a source of 512 everywhere):</p>
+<pre>fill: none               frame 0  row31 max 512  row32 min/max 0 40368
+fill: MallocPreScribble  frame 0  row31 max 512  row32 min/max 0 56752</pre>
+<p>Later frames in this script read 0 there (a recycled buffer that happened to hold zeros), which is why the fault is intermittent: it depends on what the buffer last held. Under load (<code>scripts/luma_probe.vpy</code>, 200 frames with junk allocated beside them), 2 or 3 frames in 200 had a value above 1023, which is not a 10-bit sample at all; the largest seen was 65239.</p>
+
+<h3>2. Cnr4 indexes a 256-entry table with it</h3>
+<p>Cnr4 allocates its three tables with 256 entries (<code>table_size = 256</code>, line 1026). For each pixel it takes the absolute luma difference to the neighbouring frame and shifts it down to 8 bits: <code>abs_diff_y &gt;&gt; (depth - 8)</code> (lines 356–360). It then reads <code>vec.gather(table_y, table_idx_y)</code> (line 372). For real 10-bit samples the index is at most 255. For 65239 it is 16309, about 16 KB past a 256-byte block, and a ReleaseFast build checks no bounds. At 8 and 16 bits the shift keeps it within 255 (8 bits: a u8 difference; 16 bits: shifted by 8), so only 10 and 12 bits can read outside the table. This matches the sweep: the row that crashed is the 10-bit one.</p>
+
+<h3>3. The output depends on memory nothing wrote</h3>
+<p>Thirty frames at 96x66 4:2:0 10-bit, a moving test picture, one digest of the whole output per run (<code>scripts/hashes.sh</code>, <code>scripts/cnr4_hash.vpy</code>). Twelve runs per row:</p>
+<table>
+<tr><th>Clip</th><th>Cnr4</th><th>CCD</th></tr>
+<tr><td>field-flagged (TFF), 96x66</td><td class="bad">10 different digests in 12 runs</td><td class="bad">2 different digests (11 + 1)</td></tr>
+<tr><td>progressive, 96x66</td><td class="good">1 digest</td><td class="good">1 digest</td></tr>
+<tr><td>field-flagged, 96x68</td><td class="good">1 digest</td><td class="good">1 digest</td></tr>
+<tr><td>field-flagged, through <code>pad_around(height_step=CHROMA, field_based_only=True)</code></td><td class="good">1 digest</td><td class="good">1 digest</td></tr>
+</table>
+<p>The fills used (macOS <code>MallocPreScribble</code>, <code>MallocScribble</code>) change what the unset memory holds, but the digests vary even without them. The push gate's test (<code>plugin_format_contracts_test.dart</code>, "Cnr4 and CCD through run_within read no unwritten luma row") runs the bare and contracted calls under three fills: on macOS the bare digests differ while the contracted ones agree, and a progressive frame through the contract equals the bare call exactly.</p>
+<p class="note"><strong>Correction.</strong> A first set of three runs per fill showed CCD stable, and the first version of the fix left CCD alone. Twelve runs showed it is not: it reads the same row, just less often to any effect. It got the same contract.</p>
+
+<h2>The fix</h2>
+<ul>
+<li><code>worker/templates/plugin_formats.py</code>: <code>'zsmooth.Cnr4'</code> and <code>'zsmooth.CCD'</code> contracts with <code>height_step=CHROMA, field_based_only=True</code>. <code>run_within</code> pads a field-flagged frame whose field has no whole chroma height to the next whole one, by repeating each field's own last row, runs the plugin, and crops back. Per frame, by its flag, so a progressive frame takes the unpadded path.</li>
+<li><code>worker/templates/pipeline_template.vpy</code>: both calls go through <code>_pf.run_within(clip, key, fn, label='Chroma Denoise')</code>. Cnr4's <code>misc.SCDetect</code> stays before it, on the unpadded picture; CCD's <code>_ccd_scale</code> is computed from the unpadded height as before.</li>
+<li><code>Tests/TestResources/plugin_format_table.json</code>: both calls re-probed (only their entries changed); <code>within</code> is ok on every cell.</li>
+<li>Tests: Rust <code>test_278</code> (both scripts, order and the contracts), <code>test_252</code> now covers both plugins, and the push-gate allocator-fill test above. The format sweep's chroma_denoise rows (69 nightly + 1 smoke each) pass on macOS arm64.</li>
+</ul>
+<p>Not changed: zsmooth itself. A bounds check in Cnr4 would turn the bad read into a wrong weight, not a right one. The row is still unwritten, and that is zimg's behaviour (task #87), which the padding avoids. No deps release is needed.</p>
+
+<h2>Windows crash dumps</h2>
+<p>None of the three Windows crashes could name its module: Windows kept nothing but the exit code. The push gate's Windows flutter job and the nightly's Windows job now run <code>.github/scripts/enable-crash-dumps.ps1</code> before the tests. It turns on Windows Error Reporting's LocalDumps (a minidump with every thread, the faulting memory and the module list) for <code>vspipe.exe</code>, the worker and <code>python.exe</code>. On failure, <code>print-crash-reports.py</code> runs cdb over the newest dumps (<code>!analyze -v</code>, <code>.ecxr; kb</code>, <code>~*kb</code>, <code>lm</code>) and names the faulting image the way the macOS and Linux branches do. The dumps are uploaded as <code>crash-dumps-*</code> for 7 days. <code>workflow_windows_crash_dumps_test.dart</code> keeps every Windows test job doing all three.</p>
+<p class="note">Not yet seen working on a real crash: the classifier's Windows fixtures are written in cdb's output format, not taken from a dump. The first Windows crash after this lands is the real test.</p>
+
+<h2>Decisions</h2>
+<ul>
+<li><strong>No Windows repro loop.</strong> The plan had a looped repro workflow for the three cases. The cause was found on macOS before it was needed, so only the crash dumps (useful for the two unexplained crashes too) were built.</li>
+<li><strong>No deps change.</strong> The user's condition was to stop if zsmooth needed a deps release. It doesn't: the fault is in what the template hands the plugin.</li>
+<li><strong>The QTGMC Very Slow and Combined crashes are left to the dumps.</strong> One occurrence each, and nothing in either job shares Cnr4's cause (Combined runs no chroma denoise: QTGMC, SMDegrain, DeHalo_alpha, Deblock_QED, Deband, CAS, colour correction, chroma fixes and crop/resize, on its own fixture).</li>
+</ul>
+
+<h2>Not tested</h2>
+<ul>
+<li>The fix on Windows. Its effect there is only the absence of the crash, which at 3 in 4 Zen 3 v2 legs a few nights will show.</li>
+<li>Other platforms' bare digests: the push gate runs the fill test everywhere, but only macOS and Linux have fills that make the unset row differ on demand.</li>
+<li>Other plugins that resize internally: the format probe and the sweep's parity test are the checks for those, as before.</li>
+</ul>
+
+<h2>Scripts</h2>
+<ul>
+<li><code>scripts/env.sh</code>: the bundle's environment for <code>vspipe-bin</code>, from <code>VAPOURBOX_DEPS_DIR</code>.</li>
+<li><code>scripts/resize_row.vpy</code>: zimg's unwritten 33rd row.</li>
+<li><code>scripts/luma_probe.vpy</code>: values above 1023 in that row under load.</li>
+<li><code>scripts/cnr4_hash.vpy</code>, <code>scripts/hashes.sh</code>: the digest table (<code>EXTRA="-a flt=CCD"</code> for CCD; loop it for the 12-run counts).</li>
+<li><code>scripts/nightly_survey.sh</code>: the nightly record, from the job logs via <code>gh</code>.</li>
+</ul>
+</body>
+</html>
