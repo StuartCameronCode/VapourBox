@@ -23,3 +23,12 @@ Inputs for `app/test/crash_report_classifier_test.dart`, which runs
   `integration_colorize_test.dart`. Core ML on the runner's paravirtual GPU:
   SIGABRT from `MTLReportFailure` in `MPSLibrary::MPSKey_Compile`, under
   Espresso's `MpsGraphInferenceOperation::ExecuteSync`.
+- `windows-zsmooth-access-violation.cdb.txt` and
+  `windows-dfttest-fail-fast.cdb.txt` (task #158): **constructed**, not
+  taken from a crash. No Windows job kept a dump before task #158, so these
+  are written in the shape cdb prints for `!analyze -v`, `.ecxr; kb` and
+  `~*kb` (the first with kb's argument column, the second without), with
+  plausible module offsets: an access violation in zsmooth (the cnr4 sweep
+  row's crash, whose cause was found without a dump) and an `abort()` from
+  an uncaught `std::out_of_range` in DFTTest (task #98's class). Replace
+  them with real output when a nightly uploads a dump.

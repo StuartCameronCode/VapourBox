@@ -1,0 +1,17 @@
+EXCEPTION_RECORD:  (.exr -1)
+ExceptionAddress: 00007ffb7d36286e (ucrtbase!abort+0x000000000000004e)
+   ExceptionCode: c0000409 (Security check failure or stack buffer overrun)
+
+PROCESS_NAME:  vspipe.exe
+
+EXCEPTION_CODE_STR:  c0000409
+
+--- faulting thread
+ # Child-SP          RetAddr               Call Site
+00 0000005a`7fafe4f0 00007ffb`7d361f9f     ucrtbase!abort+0x4e
+01 0000005a`7fafe520 00007ffb`61b2a3c1     ucrtbase!terminate+0x1f
+02 0000005a`7fafe550 00007ffb`61b21e7a     MSVCP140!std::_Xout_of_range+0x21
+03 0000005a`7fafe580 00007ffb`5c0418d2     DFTTest+0x118d2
+04 0000005a`7fafe600 00007ffb`6c1e4c52     DFTTest+0x10f06
+05 0000005a`7fafe6c0 00007ffb`6c1e7a31     VapourSynth!getVapourSynthAPI+0x3e2c2
+06 0000005a`7fafe790 00007ffb`7f0a7374     KERNEL32!BaseThreadInitThunk+0x14

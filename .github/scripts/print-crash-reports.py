@@ -15,7 +15,13 @@ A plugin that segfaults inside vspipe leaves nothing in the test output but
   runs gdb over the newest few cores: the faulting thread's backtrace, every
   thread's top frames, and the shared-library map, so an address in a stripped
   frame can still be resolved later (task #66).
-- Windows: nothing to read; says so.
+- Windows keeps nothing unless the job asked for it: the workflows turn on
+  Windows Error Reporting's LocalDumps for vspipe.exe and the worker
+  (`.github/scripts/enable-crash-dumps.ps1`), which writes a minidump into
+  `$VAPOURBOX_DUMP_DIR` for every crash (task #158). This runs cdb from the
+  Windows SDK over the newest few: `!analyze -v` (exception code, faulting
+  module and instruction), the exception context's stack (`.ecxr; kb`),
+  every thread's top frames and the module list.
 
 Each crash is then classified: the first frame outside the system libraries
 names the image that faulted, and one signature is recognised by name,
@@ -35,7 +41,8 @@ Never fails the step: it is diagnostic.
 Usage:
   print-crash-reports.py [process-name ...]   (default: vspipe-bin python3 python3.12)
   print-crash-reports.py --classify FILE ...  one line per file: FILE<TAB>verdict
-                                              (.ips, or gdb backtrace text)
+                                              (.ips, gdb backtrace text, or
+                                              cdb text: name ends .cdb.txt)
 """
 import glob
 import json
@@ -55,6 +62,11 @@ MPS_COMPILE = "coreml-mps-compile"
 # bundle's environment).
 FIX_MARKER = b"VapourBox patch: vspipe frame-done count"
 VSPIPE_IMAGES = {"vspipe", "vspipe-bin", "vspipe-bin.real", "vspipe.exe"}
+CDB_PATHS = [
+    os.environ.get("VAPOURBOX_CDB", ""),
+    r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe",
+    r"C:\Program Files\Windows Kits\10\Debuggers\x64\cdb.exe",
+]
 VSPIPE_CALLBACKS = ("frameDoneCallback", "outputFrame")
 TEARDOWN_MAIN = ("freeScript", "vpy4_freeScript", "exit", "__cxa_finalize")
 _SYSTEM = re.compile(
@@ -62,10 +74,17 @@ _SYSTEM = re.compile(
     r"|libc\.so\.\d+|libpthread\.so\.\d+|libstdc\+\+\.so\.\d+|libgcc_s\.so\.\d+"
     r"|ld-linux[-\w]*\.so\.\d+|\?\?)$"
 )
+# Windows images as cdb names them (no extension), any case.
+_WINDOWS_SYSTEM = {
+    "ntdll", "kernelbase", "kernel32", "ucrtbase", "msvcrt", "msvcp140",
+    "msvcp140_1", "msvcp140_2", "vcruntime140", "vcruntime140_1", "combase",
+    "unknown",
+}
 
 
 def is_system(image):
-    return bool(_SYSTEM.match(image or "??"))
+    image = image or "??"
+    return bool(_SYSTEM.match(image)) or image.lower() in _WINDOWS_SYSTEM
 
 
 def classify(frames, other_threads=()):
@@ -284,12 +303,105 @@ def linux():
         print(verdict_line(*classify(fault, others)))
 
 
+# --- Windows ---------------------------------------------------------------
+
+# A frame of cdb's `kb`: "00 000000a1`2b3fe9f0 00007ffb`1234abcd : args : module!symbol+0x12"
+# (with or without the args column). Child-SP and RetAddr may carry a backtick.
+_CDB_FRAME = re.compile(
+    r"^\s*[0-9a-fA-F]{2,}\s+[0-9a-fA-F`]+\s+[0-9a-fA-F`]+\s+(?::.*?:\s+)?(\S+?)\s*$"
+)
+_CDB_CODE = re.compile(r"^(?:EXCEPTION_CODE_STR|ExceptionCode):\s*(\S+)", re.M)
+
+
+def _cdb_frame(call_site):
+    """(module, symbol) from kb's call site: module!symbol+0x12, module+0x1234,
+    or a bare address (unknown)."""
+    if "!" in call_site:
+        mod, sym = call_site.split("!", 1)
+        return mod, sym
+    m = re.match(r"^([A-Za-z_][\w.]*)\+0x[0-9a-fA-F]+$", call_site)
+    if m:
+        return m.group(1), call_site
+    return "unknown", call_site
+
+
+def cdb_threads(text):
+    """(faulting thread frames, other threads' frames) from cdb's output. The
+    faulting thread is the first `kb` block after the line "--- faulting
+    thread" if this script printed it, else the first block in the text; the
+    other blocks are `~*kb`'s threads."""
+    lines = text.splitlines()
+    blocks, cur, start = [], [], 0
+    for i, line in enumerate(lines):
+        m = _CDB_FRAME.match(line)
+        if m:
+            if not cur:
+                start = i
+            cur.append(_cdb_frame(m.group(1)))
+        elif cur:
+            blocks.append((start, cur))
+            cur = []
+    if cur:
+        blocks.append((start, cur))
+    marker = next((i for i, l in enumerate(lines) if "--- faulting thread" in l), -1)
+    chosen = next((b for s, b in blocks if s > marker), None)
+    fault = chosen or []
+    others = [b for _, b in blocks if b is not chosen]
+    return fault, others
+
+
+def windows_debugger():
+    return next((c for c in CDB_PATHS if c and os.path.isfile(c)), None)
+
+
+def windows():
+    dump_dir = os.environ.get("VAPOURBOX_DUMP_DIR") or os.path.join(
+        os.environ.get("RUNNER_TEMP", os.environ.get("TEMP", ".")), "dumps")
+    dumps = sorted(glob.glob(os.path.join(dump_dir, "*.dmp")), key=os.path.getmtime, reverse=True)
+    if not dumps:
+        print(f"No crash dumps in {dump_dir} (were they enabled? see enable-crash-dumps.ps1).")
+        return
+    print(f"{len(dumps)} crash dump(s) in {dump_dir}; the newest {min(NEWEST, len(dumps))}:")
+    cdb = windows_debugger()
+    for dump in dumps[:NEWEST]:
+        print(f"=== {os.path.basename(dump)}")
+        if not cdb:
+            print("  (no cdb.exe from the Windows SDK: no analysis; the dump is uploaded)")
+            continue
+        # .ecxr switches to the exception's context, so kb is the faulting
+        # thread's stack at the fault, not the dump writer's.
+        cmds = ("!analyze -v; .echo; .echo --- faulting thread; .ecxr; kb 40; "
+                ".echo; .echo --- every thread (top frames); ~*kb 8; "
+                ".echo; .echo --- modules; lm; q")
+        try:
+            r = subprocess.run([cdb, "-z", dump, "-lines", "-c", cmds],
+                               capture_output=True, text=True, timeout=600)
+            text = r.stdout + r.stderr
+        except (OSError, subprocess.SubprocessError) as e:
+            text = f"(cdb failed: {e})"
+        # The symbol server chatter adds nothing (no symbols for the plugins).
+        lines = [l for l in text.splitlines()
+                 if not l.startswith(("*** WARNING: Unable to verify", "*** ERROR: Symbol file",
+                                      "Symbol search path", "Executable search path"))]
+        for line in lines:
+            print(f"  {line}")
+        code = _CDB_CODE.search(text)
+        if code:
+            print(f"  exception: {code.group(1)}")
+        fault, others = cdb_threads(text)
+        print(verdict_line(*classify(fault, others)))
+
+
 # --- command line ----------------------------------------------------------
 
 def classify_file(path):
     if path.endswith(".ips"):
         _, fault, others = ips_threads(path)
         return classify(fault, [f for _, f in others])
+    if path.endswith(".cdb.txt"):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            fault, others = cdb_threads(f.read())
+        return classify(fault, others)
     with open(path, encoding="utf-8", errors="replace") as f:
         fault, others = gdb_threads(f.read())
     return classify(fault, others)
@@ -310,6 +422,8 @@ def main(argv):
             macos(names)
         elif sys.platform.startswith("linux"):
             linux()
+        elif sys.platform == "win32":
+            windows()
         else:
             print(f"No crash reports are collected on {sys.platform}.")
     except Exception as e:  # diagnostic only: never fail the step
