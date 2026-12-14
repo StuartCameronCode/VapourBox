@@ -168,7 +168,8 @@ def run_once(dump, out, worker, env, slot, k, lock, results):
 
 
 def main():
-    dump, out = Path(sys.argv[1]), Path(sys.argv[2])
+    # Absolute: the worker runs from its own directory.
+    dump, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     iterations, parallel = int(sys.argv[3]), int(sys.argv[4])
     out.mkdir(parents=True, exist_ok=True)
     worker = (dump / 'worker.txt').read_text().strip()

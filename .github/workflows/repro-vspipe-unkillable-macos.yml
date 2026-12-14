@@ -10,6 +10,8 @@ name: Measure vspipe's exit on the Intel Mac
 # Dispatch it, or push a change to this file on a `stuart/159-*` branch: a
 # workflow not on the default branch cannot be dispatched, and a push runs
 # it with the defaults below.
+# Run 49163426054 (2026-12-13) measured nothing: the loop passed the worker
+# relative paths from another directory.
 
 on:
   workflow_dispatch:

@@ -289,7 +289,7 @@ foreach ($arm in ($Arms -split ',' | ForEach-Object { $_.Trim() } | Where-Object
                 $said = Get-Content $err -Raw -ErrorAction SilentlyContinue
                 if ($said -match 'had not exited') { $stops++ }
                 if ($said -match 'could not end the process') { $unkillable++ }
-                if ($said -match 'resumed it') { $resumed++ }
+                if ($said -match 'was resumed and exited') { $resumed++ }
                 if ($p.ExitCode -eq 0 -and (Test-Path $out) -and (Get-Item $out).Length -gt 0) {
                     $ok++
                     Remove-Item $err, $out -ErrorAction SilentlyContinue

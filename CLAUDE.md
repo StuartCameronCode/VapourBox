@@ -149,7 +149,7 @@ VapourBox/
 | `worker/src/ffprobe_run.rs` | One ffprobe run whose answer decides a source fact: why it failed (status, stderr) and `retrying` (task #83) |
 | `worker/src/source_continuity.rs` | Timestamp resets in an MPEG-PS/TS: the rule (`ResetScanner`, one packet line at a time), `--scan-timestamps` (streamed, with progress), and the continuous same-container copy decoded instead (see "Source Frame Size") |
 | `worker/src/partial_output.rs` | A cancelled encode's partial output: its sound cut at its picture's end by a bounded stream-copy remux (task #157, see "Cancelling a Job Keeps the Partial Output") |
-| `worker/src/vspipe_exit.rs` | A vspipe that printed its final line but does not exit: the final lines, the grace, the stop (see Debugging Tips #10) |
+| `worker/src/vspipe_exit.rs` | A vspipe that printed its final line but does not exit: the final lines, the grace, the stop (resume, then kill), and when one that outlives its kill fails the job (see Debugging Tips #10) |
 | `worker/src/vspipe_failure.rs` | A failed encode's blame (encoder first, unless it only saw vspipe's empty pipe) and vspipe's stderr turned into the job error (see Debugging Tips #11) |
 | `worker/src/source_timing.rs` | A variable-frame-rate source's stored frames placed on the constant-rate grid (see "Variable Frame Rate Sources") |
 | `worker/src/gpu_plugin.rs` | The ncnn-on-Vulkan plugins (RIFE, AI upscaling): file layout, RIFE's model add-on, the `--probe-rife` / `--probe-upscale` probe (on stand-in models, no add-on needed), and the user-facing reason/remedy when they can't run (see "GPU Plugins") |
@@ -4826,7 +4826,16 @@ sigma slider moved the picture a seventh as far. macOS/Linux built
     finished cleanly (it flushes its output before `Output …`), vspipe's
     error otherwise: an `Error: Failed to retrieve frame …` line is followed
     by `Output N frames` too, so `Output` alone does not mean the frames were
-    written. A vspipe a kill cannot end fails the job, never hangs it. The
+    written. **The stop resumes before it kills (task #159)**: on Windows
+    `NtResumeProcess` (`Waitable::release`), then `RESUME_WAIT` (2 s) for
+    vspipe to finish its own exit, and only then the kill and `KILL_WAIT`
+    (60 s). TerminateProcess against a Defender-held vspipe ended none in 10
+    s in any nightly; a resume ends the hold at once. A vspipe that outlives
+    its kill never hangs the job, and fails it only when its output may be
+    missing (`unkillable_fails`): after a clean final line with the encoder
+    already finished it is a warning; while the encoder still waits for the
+    end of its input, a failure
+    (docs/reports/task-159-vspipe-unkillable-after-kill). The
     preview echoes vspipe's stderr as it arrives (`vspipe: +<ms> ms …`;
     the app leaves those lines out of a failed preview's error text,
     `previewErrorText`). The cause is Windows Defender's real-time
@@ -4839,7 +4848,8 @@ sigma slider moved the picture a seventh as far. macOS/Linux built
     (`app/test/support/vspipe_process.dart`, task #124), never
     `Process.run`/`Process.start`: it applies the same rule (a Dart twin of
     `vspipe_exit::final_kind`, pinned by `vspipe_process_test.dart`, which
-    also lints `app/test` for direct calls), so a stuck exit is stopped, its
+    also lints `app/test` for direct calls), so a stuck exit is stopped
+    (resumed first on Windows, as the worker does), its
     stacks taken, and the run counted as its final line says. A vspipe with
     no final line past its limit is a `BoundedTimeout` with stacks. The
     DCTFilter stress test, 13 unbounded vspipes, timed out on Windows
