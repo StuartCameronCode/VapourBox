@@ -7870,3 +7870,37 @@ DFTTest):
   (`prefilter=2`) remove 3.5–6.8 levels.
 
 Report: [docs/reports/issue-312-detail-restore](reports/issue-312-detail-restore/index.html).
+
+### Cnr4 and CCD read a luma row nothing wrote (task #158, 2026-12-14)
+
+The Windows nightly format sweep's `chroma_denoise/cnr4 96x66/yuv420p10le/tff`
+row died with 0xC0000005 on 3 of the 4 v2-sweep legs that drew an AMD Zen 3
+runner (11-30, 12-07, 12-09), and on none of the other 21 legs. It is task
+#87's fault inside a plugin:
+
+- **zsmooth's Cnr4 and CCD resize their luma to the chroma size themselves**
+  (`resize.Bilinear`, zsmooth 0.19.0 `cnr4.zig` ~1116–1173). On a
+  field-flagged 4:2:0 frame 2 mod 4 high that is an odd-height field-flagged
+  resize, and zimg leaves the last row unwritten (48x33: row 32 held 40368
+  and 56752 in a 10-bit plane of 512s).
+- **Cnr4 indexes a 256-entry table with it**: `abs_diff_y >> (depth - 8)`,
+  gathered unchecked, so at 10/12 bits a garbage sample reads up to 16 KB
+  past the table. The bare output gave 10 digests in 12 runs; progressive,
+  96x68 or padded gave one. CCD reads the same row to less effect (2 digests
+  in 12) and indexes nothing, so it never crashed.
+- **Fixed in the template:** both get `Contract(depths=ALL_DEPTHS,
+  height_step=CHROMA, field_based_only=True)` and run through `run_within`,
+  as LUTDeRainbow did. Only such frames are padded; Cnr4's SCDetect and
+  CCD's scale stay on the unpadded picture. No deps change.
+- **A correction:** three runs showed CCD stable, and the first fix left it
+  out; twelve showed otherwise.
+- Why only the v2 bundle on Zen 3 crashed is not known. The read is out of
+  bounds everywhere; whether it faults depends on what follows a 256-byte
+  allocation.
+- **Windows CI now keeps crash dumps** (`enable-crash-dumps.ps1`, LocalDumps
+  for vspipe, the worker and python), and `print-crash-reports.py` runs cdb
+  over them on failure. The night's two other access violations (QTGMC Very
+  Slow at 96x64 yuv411p, "Combined - All Filters Active"; once each) are
+  left to name themselves that way.
+
+Report: [docs/reports/task-158-cnr4-unwritten-luma-row](reports/task-158-cnr4-unwritten-luma-row/index.html).

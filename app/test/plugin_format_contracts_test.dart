@@ -585,6 +585,67 @@ finally:
 print(json.dumps(problems))
 ''';
 
+/// Task #158: zsmooth's Cnr4 and CCD scale their luma to the chroma size
+/// inside the plugin (resize.Bilinear), per field on a field-flagged clip, so
+/// at 96x66 4:2:0 the 33rd luma row is never written, and they read it (Cnr4
+/// as an index into a 256-entry table, unchecked: up to 16 KB past it at 10
+/// bits; 0xC0000005 on Windows). Through run_within() the contract pads such
+/// a frame to whole field chroma rows. Each run prints one digest per filter
+/// and path; the test runs it under several allocator fills (macOS
+/// MallocPreScribble / MallocScribble, glibc MALLOC_PERTURB_), so a row
+/// nothing wrote shows as a digest that changes with the fill.
+const _cnr4UnwrittenRow = r"""
+import hashlib, json, sys
+import vapoursynth as vs
+core = vs.core
+sys.path.insert(0, sys.argv[1])
+import plugin_formats as pf
+
+W, H, L = 96, 66, 12
+
+def fill(n, f):
+    f = f.copy()
+    for p in range(3):
+        a = f[p]
+        for y in range(a.shape[0]):
+            for x in range(a.shape[1]):
+                if p == 0:
+                    a[y, x] = (x * 37 + y * 11 + n * 29) % 1024
+                else:
+                    a[y, x] = (x * 5 + y * 3 + n * 7 + p * 13) % 1024
+    return f
+
+def source(fb):
+    c = core.std.BlankClip(width=W, height=H, format=vs.YUV420P10, length=L)
+    c = core.std.ModifyFrame(c, c, fill)
+    return core.misc.SCDetect(core.std.SetFieldBased(c, fb))
+
+# The template's defaults (chroma_denoise.json); CCD's scale as the template
+# computes it at this height.
+FILTERS = {
+    'cnr4': ('zsmooth.Cnr4', lambda c: core.zsmooth.Cnr4(
+        c, sense=[35, 47, 47], str=[192, 255, 255], radius=2, tmode=0, wmode=0)),
+    'ccd': ('zsmooth.CCD', lambda c: core.zsmooth.CCD(
+        c, threshold=4.0, temporal_radius=0, points=[True, True, False], scale=1.0)),
+}
+
+def digest(c):
+    m = hashlib.sha256()
+    for n in range(c.num_frames):
+        f = c.get_frame(n)
+        for p in range(3):
+            m.update(bytes(f[p]))
+    return m.hexdigest()[:16]
+
+out = {}
+for name, (key, fn) in FILTERS.items():
+    for fb in (0, 2):
+        c = source(fb)
+        out['%s_bare_f%d' % (name, fb)] = digest(fn(c))
+        out['%s_within_f%d' % (name, fb)] = digest(pf.run_within(c, key, fn, label='Chroma Denoise'))
+print(json.dumps(out))
+""";
+
 void main() {
   setUpAll(() async {
     await WorkerHarness.ensureReady();
@@ -778,4 +839,53 @@ print(json.dumps({'contracts': {k: dict(v._asdict()) for k, v in pf.CONTRACTS.it
     final problems = await _pythonJson(_runWithinCheck) as List;
     expect(problems, isEmpty, reason: problems.join('\n'));
   });
+
+  test('Cnr4 and CCD through run_within read no unwritten luma row (task #158)', () async {
+    // Allocator fills that make a row nothing wrote differ between runs.
+    // Windows has no such switch: there the runs only show the padded path
+    // is repeatable.
+    final fills = <Map<String, String>>[
+      {},
+      if (Platform.isMacOS) ...[
+        {'MallocPreScribble': '1'},
+        {'MallocScribble': '1', 'MallocPreScribble': '1'},
+      ],
+      if (Platform.isLinux) ...[
+        {'MALLOC_PERTURB_': '85'},
+        {'MALLOC_PERTURB_': '170'},
+      ],
+      if (Platform.isWindows) {},
+    ];
+    final script = File(p.join(Directory.systemTemp.path, 'vb_zsmooth_rows_${pid}.py'));
+    await script.writeAsString(_cnr4UnwrittenRow);
+    final runs = <Map<String, dynamic>>[];
+    try {
+      for (final fill in fills) {
+        final r = await Process.run(WorkerHarness.pythonPath, [script.path, _templatesDir],
+            environment: {..._env, ...fill});
+        expect(r.exitCode, 0, reason: 'fill $fill\n${r.stdout}\n${r.stderr}');
+        final last = (r.stdout as String).trim().split('\n').last;
+        runs.add((jsonDecode(last) as Map).cast<String, dynamic>());
+        // ignore: avoid_print
+        print('zsmooth 96x66 10-bit, fill $fill: $last');
+      }
+    } finally {
+      if (script.existsSync()) script.deleteSync();
+    }
+    for (final f in ['cnr4', 'ccd']) {
+      for (final r in runs) {
+        expect(r['${f}_within_f0'], r['${f}_bare_f0'],
+            reason: '$f: a progressive frame must reach the plugin unpadded, its output unchanged');
+      }
+      expect(runs.map((r) => r['${f}_within_f2']).toSet(), hasLength(1),
+          reason: '$f: a field-flagged 96x66 frame through run_within changed with the '
+              "allocator's fill: the plugin read a luma row nothing wrote (task #158)");
+    }
+    final bare = runs.map((r) => r['cnr4_bare_f2']).toSet();
+    if (bare.length == 1 && fills.length > 1 && !Platform.isWindows) {
+      // ignore: avoid_print
+      print('note: bare Cnr4 gave one digest under every fill, so this run did not '
+          'show the unwritten row (a newer zsmooth, or the fill did not reach it)');
+    }
+  }, timeout: const Timeout(Duration(minutes: 3)));
 }

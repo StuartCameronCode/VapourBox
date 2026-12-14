@@ -65,6 +65,17 @@ void main() {
     expect(race.values.map((v) => v[0]), isNot(contains('coreml-mps-compile')));
   });
 
+  test('a Windows crash is named by its image from cdb\'s stack (task #158)', () async {
+    final out = await classify([
+      'windows-zsmooth-access-violation.cdb.txt',
+      'windows-dfttest-fail-fast.cdb.txt',
+    ]);
+    // An access violation inside a plugin without symbols: module+offset.
+    expect(out['windows-zsmooth-access-violation.cdb.txt']![0], 'image:zsmooth');
+    // An abort (0xC0000409): the CRT and C++ runtime frames are skipped.
+    expect(out['windows-dfttest-fail-fast.cdb.txt']![0], 'image:DFTTest');
+  });
+
   test('an unreadable file is reported, never a failed step', () async {
     final missing = p.join(fixtures, 'does-not-exist.ips');
     final r = await Process.run(python, ['-I', script, '--classify', missing]);

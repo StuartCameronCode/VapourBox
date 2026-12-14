@@ -239,6 +239,13 @@ jobs:
           echo "--- background build log (tail) ---"
           tail -n 5 "$RUNNER_TEMP/worker-build.log" 2>/dev/null || echo "(none)"
 
+      - name: Keep crash dumps (Windows, task #158)
+        # A native crash in vspipe leaves a minidump for the failure steps
+        # below, instead of only an exit code.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .github/scripts/enable-crash-dumps.ps1 "${{ runner.temp }}\dumps"
+
       - name: Flutter tests
         # Excludes @Tags(['heavy']) (nightly.yml) and @Tags(['gpu']) (no
         # Vulkan device on these runners; dart_test.yaml).
@@ -268,9 +275,10 @@ jobs:
       - name: Crash reports (on failure)
         # A plugin that segfaults in vspipe shows only "signal 11" in the test
         # output; macOS's crash report names the library and function (Linux:
-        # gdb over the kept cores).
-        if: failure() && runner.os != 'Windows'
-        run: python3 .github/scripts/print-crash-reports.py
+        # gdb over the kept cores; Windows: cdb over the kept minidumps).
+        if: failure()
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} .github/scripts/print-crash-reports.py
 
       - name: Keep the raw crash reports (on failure)
         # The .ips files themselves, for symbolication or a second look: the
@@ -291,3 +299,12 @@ jobs:
           path: crash-reports/*.ips
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Upload the crash dumps (on failure, Windows)
+        if: failure() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v6
+        with:
+          name: crash-dumps-${{ matrix.platform }}
+          path: ${{ runner.temp }}/dumps/*.dmp
+          if-no-files-found: ignore
+          retention-days: 7

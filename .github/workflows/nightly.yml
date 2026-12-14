@@ -392,6 +392,13 @@ jobs:
           flutter pub get
           dart run build_runner build --delete-conflicting-outputs
 
+      - name: Keep crash dumps (task #158)
+        # Windows keeps nothing of a native crash: a vspipe that dies with
+        # 0xC0000005 is only an exit code in the test output. LocalDumps
+        # writes a minidump instead, which the failure step below analyses.
+        shell: pwsh
+        run: .github/scripts/enable-crash-dumps.ps1 "${{ runner.temp }}\dumps"
+
       - name: Heavy integration tests (${{ matrix.suite }})
         # See the macOS job: ToolLocator needs the worker path under
         # `flutter test`, where the running executable is the test runner.
@@ -443,6 +450,23 @@ jobs:
           name: format-sweep-${{ matrix.asset }}
           path: Tests/TestOutput/format_sweep/results-*.json
           if-no-files-found: ignore
+
+
+      - name: Crash dumps (on failure)
+        # cdb over the newest dumps: exception, faulting module, the faulting
+        # thread's stack, every thread's top frames, the module list (task #158).
+        if: failure()
+        shell: bash
+        run: python .github/scripts/print-crash-reports.py
+
+      - name: Upload the crash dumps (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: crash-dumps-${{ matrix.asset }}-${{ matrix.suite }}
+          path: ${{ runner.temp }}/dumps/*.dmp
+          if-no-files-found: ignore
+          retention-days: 7
 
 
   linux:
