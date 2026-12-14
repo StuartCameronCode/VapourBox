@@ -1,0 +1,49 @@
+{"step":"A1","size": 512, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 512, 512], "session_s": 79.6, "first_ms": 500, "ms": 223.4, "load": 3.3}
+{"step":"A1","size": 512, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 512, 512], "session_s": 48.9, "first_ms": 501, "ms": 225.8, "load": 3.7}
+{"step":"A1","size": 256, "opts": {}, "providers": "CPUExecutionProvider", "out_shape": [1, 2, 256, 256], "session_s": 0.3, "first_ms": 220, "ms": 208.3, "load": 3.7}
+{"step":"A1","size": 384, "opts": {}, "providers": "CPUExecutionProvider", "out_shape": [1, 2, 384, 384], "session_s": 0.2, "first_ms": 473, "ms": 451.0, "load": 3.7}
+{"step":"A1","size": 512, "opts": {}, "providers": "CPUExecutionProvider", "out_shape": [1, 2, 512, 512], "session_s": 0.2, "first_ms": 880, "ms": 833.6, "load": 4.0}
+{"step":"A1","size": 640, "opts": {}, "providers": "CPUExecutionProvider", "out_shape": [1, 2, 640, 640], "session_s": 0.3, "first_ms": 1429, "ms": 1492.8, "load": 3.8}
+{"step":"A1","size": 768, "opts": {}, "providers": "CPUExecutionProvider", "out_shape": [1, 2, 768, 768], "session_s": 0.4, "first_ms": 2387, "ms": 2495.9, "load": 4.6}
+{"step":"compare","a": "all512", "b": "gpu512", "max": 0.0, "mean": 0.0, "span": 147.2981719970703}
+{"step":"compare","a": "all512", "b": "cpu512", "max": 0.000385284423828125, "mean": 1.682758491217129e-05, "span": 147.2981719970703}
+{"step":"compare","a": "gpu512", "b": "cpu512", "max": 0.000385284423828125, "mean": 1.682758491217129e-05, "span": 147.2981719970703}
+{"step":"A2-build","size": 256, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-256"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 256, 256], "session_s": 49.4, "first_ms": 740, "ms": 61.6, "load": 3.0}
+{"step":"A2-load1","size": 256, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-256"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 256, 256], "session_s": 0.2, "first_ms": 253, "ms": 61.2, "load": 2.7}
+{"step":"A2-load2","size": 256, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-256"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 256, 256], "session_s": 0.2, "first_ms": 253, "ms": 60.8, "load": 2.7}
+{"step":"A2-disk","size":256,"kb":888768,"entries":"7343414185920740785 ","model_txt":"addons/colorize-ddcolor/colorize-ddcolor-tiny.onnx"}
+{"step":"compare","a": "gb256", "b": "gl256", "max": 0.0, "mean": 0.0, "span": 137.81295776367188}
+{"step":"compare","a": "cpu256", "b": "gl256", "max": 0.0005083084106445312, "mean": 2.4145796267305286e-05, "span": 137.81288146972656}
+{"step":"A2-build","size": 384, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-384"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 384, 384], "session_s": 50.2, "first_ms": 1061, "ms": 137.7, "load": 2.4}
+{"step":"A2-load1","size": 384, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-384"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 384, 384], "session_s": 0.3, "first_ms": 361, "ms": 143.5, "load": 2.6}
+{"step":"A2-load2","size": 384, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-384"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 384, 384], "session_s": 0.3, "first_ms": 479, "ms": 152.7, "load": 2.6}
+{"step":"A2-disk","size":384,"kb":901316,"entries":"7343414185920740785 ","model_txt":"addons/colorize-ddcolor/colorize-ddcolor-tiny.onnx"}
+{"step":"compare","a": "gb384", "b": "gl384", "max": 0.0, "mean": 0.0, "span": 222.62123107910156}
+{"step":"compare","a": "cpu384", "b": "gl384", "max": 0.000518798828125, "mean": 1.9615016660799887e-05, "span": 222.6209716796875}
+{"step":"A2-build","size": 512, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-512"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 512, 512], "session_s": 50.8, "first_ms": 510, "ms": 221.8, "load": 2.1}
+{"step":"A2-load1","size": 512, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-512"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 512, 512], "session_s": 0.3, "first_ms": 427, "ms": 222.4, "load": 2.2}
+{"step":"A2-load2","size": 512, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-512"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 512, 512], "session_s": 0.3, "first_ms": 429, "ms": 231.3, "load": 2.2}
+{"step":"A2-disk","size":512,"kb":910680,"entries":"7343414185920740785 ","model_txt":"addons/colorize-ddcolor/colorize-ddcolor-tiny.onnx"}
+{"step":"compare","a": "gb512", "b": "gl512", "max": 0.0, "mean": 0.0, "span": 147.2981719970703}
+{"step":"compare","a": "cpu512", "b": "gl512", "max": 0.000385284423828125, "mean": 1.682758491217129e-05, "span": 147.2981719970703}
+{"step":"compare","a": "gpu512", "b": "gl512", "max": 0.0, "mean": 0.0, "span": 147.2981719970703}
+{"step":"A3-384-from-512","size": 384, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-512"}, "session_s": 0.3, "run_error": "[ONNXRuntimeError] : 1 : FAIL : Non-zero status code returned while running 7343414185920740785_CoreML_7343414185920740785_0 node. Name:'CoreMLExecutionProvider_7343414185920740785_CoreML_7343414185920740785_0_0' Status Message: Error executing model: MultiArray shape (1 x 1 x 384 x 384) does not ma"}
+{"step":"compare","error":"missing output"}
+{"step":"A3-640-from-512","size": 640, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-512"}, "session_s": 0.3, "run_error": "[ONNXRuntimeError] : 1 : FAIL : Non-zero status code returned while running 7343414185920740785_CoreML_7343414185920740785_0 node. Name:'CoreMLExecutionProvider_7343414185920740785_CoreML_7343414185920740785_0_0' Status Message: Error executing model: MultiArray shape (1 x 1 x 640 x 640) does not ma"}
+{"step":"compare","error":"missing output"}
+{"step":"A3-disk","kb":910680,"entries":"7343414185920740785 "}
+{"step":"A2-build","size": 640, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-640"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 640, 640], "session_s": 51.5, "first_ms": 1213, "ms": 355.9, "load": 2.1}
+{"step":"A2-load1","size": 640, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-640"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 640, 640], "session_s": 0.7, "first_ms": 1023, "ms": 376.5, "load": 2.0}
+{"step":"A2-load2","size": 640, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-640"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 640, 640], "session_s": 0.8, "first_ms": 834, "ms": 368.2, "load": 3.5}
+{"step":"A2-disk","size":640,"kb":938752,"entries":"7343414185920740785 ","model_txt":"addons/colorize-ddcolor/colorize-ddcolor-tiny.onnx"}
+{"step":"compare","a": "gb640", "b": "gl640", "max": 0.0, "mean": 0.0, "span": 144.8984375}
+{"step":"compare","a": "cpu640", "b": "gl640", "max": 0.000415802001953125, "mean": 2.523157467578585e-05, "span": 144.89854431152344}
+{"step":"A2-build","size": 768, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-768"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 768, 768], "session_s": 51.6, "first_ms": 1102, "ms": 568.2, "load": 3.2}
+{"step":"A2-load1","size": 768, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-768"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 768, 768], "session_s": 0.5, "first_ms": 930, "ms": 515.7, "load": 3.4}
+{"step":"A2-load2","size": 768, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": "$OUT_DIR/cache-gpu-768"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 768, 768], "session_s": 0.5, "first_ms": 816, "ms": 509.3, "load": 3.2}
+{"step":"A2-disk","size":768,"kb":969784,"entries":"7343414185920740785 ","model_txt":"addons/colorize-ddcolor/colorize-ddcolor-tiny.onnx"}
+{"step":"compare","a": "gb768", "b": "gl768", "max": 0.0, "mean": 0.0, "span": 157.27694702148438}
+{"step":"compare","a": "cpu768", "b": "gl768", "max": 0.0004730224609375, "mean": 2.342749638807441e-05, "span": 157.27694702148438}
+{"step":"A2-all-build","size": 512, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL", "ModelCacheDirectory": "$OUT_DIR/cache-all-512"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 512, 512], "session_s": 80.9, "first_ms": 502, "ms": 224.0, "load": 2.8}
+{"step":"A2-all-load1","size": 512, "opts": {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL", "ModelCacheDirectory": "$OUT_DIR/cache-all-512"}, "providers": "CoreMLExecutionProvider", "out_shape": [1, 2, 512, 512], "session_s": 16.1, "first_ms": 450, "ms": 224.8, "load": 3.1}
+{"step":"compare","a": "all512", "b": "al512", "max": 0.0, "mean": 0.0, "span": 147.2981719970703}

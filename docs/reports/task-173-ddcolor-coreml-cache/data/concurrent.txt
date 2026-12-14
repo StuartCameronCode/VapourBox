@@ -1,0 +1,6 @@
+384: CoreMLExecutionProvider, Core ML model compiled in 49 s and cached for next time (49.4 s)
+384: CoreMLExecutionProvider, Core ML model loaded from its cache in 49.5 s (49.6 s)
+384: CoreMLExecutionProvider, Core ML model loaded from its cache in 49.7 s (49.8 s)
+256: CoreMLExecutionProvider, Core ML model compiled in 49 s and cached for next time (49.4 s)
+888952	colorize-ddcolor-tiny-220687346-1794140273903377399-CPUAndGPU-256x256/
+899036	colorize-ddcolor-tiny-220687346-1794140273903377399-CPUAndGPU-384x384/

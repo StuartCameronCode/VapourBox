@@ -7769,6 +7769,31 @@ builds CodeFormer's entry in the background when it is chosen
 
 Report: [docs/reports/task-171-codeformer-apple-silicon](reports/task-171-codeformer-apple-silicon/index.html).
 
+### DDColor uses the Core ML model cache, an entry per render size (task #173, 2026-12-14)
+
+Core ML compiled DDColor for 50–80 s in every vspipe process, so previews ran
+it on the CPU, and the 2026-11 colourisation report called the cache "not
+used" (a cached load took 14.5 s, and the key ignores the render size).
+
+- **Under `CPUAndGPU` a cached load takes 0.2–0.8 s** at 256–768 (compile
+  49–52 s), output identical to the compile's and to `ALL`'s, same speed;
+  `ALL` compiles in 80 s and still takes 16 s cached. 868–947 MB an entry.
+- **ORT's key is the path, not the free dimensions**: a 512 entry opened at
+  384 or 640 creates its session in 0.3 s and then fails every run. Entries
+  are now named `-<h>x<w>` when a session fixes `dims`; pruning removes only
+  another identity of the same file.
+- **A preview never compiles**: it uses Core ML only from a ready entry
+  (`ai_runtime.coreml_cache_ready`), else the CPU as before. An encode
+  builds or loads it; the app builds it per render size when DDColor is
+  chosen (`--prepare-ai-model colorize-ddcolor --render-size N`).
+- **A full cache evicts silently** (the user's decision); a limit too small
+  for the entries in use is said in Settings → Add-ons and once in the main
+  window. No build with under 3 GB free.
+
+One M1 under load; other Apple Silicon not measured.
+
+Report: [docs/reports/task-173-ddcolor-coreml-cache](reports/task-173-ddcolor-coreml-cache/index.html).
+
 ### Windows runners lost `unzip`; Setup Flutter failed (task #172, 2026-12-13)
 
 From GitHub's Windows image `20261207` every job running

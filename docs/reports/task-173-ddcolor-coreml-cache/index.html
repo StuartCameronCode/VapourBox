@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DDColor and the Core ML model cache</title>
+<style>
+:root { --fg:#1d1f23; --muted:#5b6170; --bg:#fff; --line:#d9dce3; --ok:#1f7a3a; --no:#b3261e; --code:#f3f4f7; }
+@media (prefers-color-scheme: dark) { :root { --fg:#e6e7ea; --muted:#a2a7b3; --bg:#16181c; --line:#30343c; --ok:#6fd08c; --no:#ff8a80; --code:#22252b; } }
+body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 1.6em; margin-bottom: .2em; } h2 { margin-top: 2em; border-bottom: 1px solid var(--line); padding-bottom: .2em; }
+.meta { color: var(--muted); }
+table { border-collapse: collapse; margin: 1em 0; font-size: .92em; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+th { background: var(--code); }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ok { color: var(--ok); } .no { color: var(--no); }
+code { background: var(--code); padding: 1px 4px; border-radius: 3px; font-size: .92em; }
+pre { background: var(--code); padding: 8px 12px; overflow-x: auto; font-size: .85em; }
+.box { border-left: 3px solid var(--line); padding: .2em 1em; color: var(--muted); }
+</style>
+</head>
+<h1>DDColor on Apple Silicon: an entry in the Core ML model cache per render size</h1>
+<p class="meta">Task #173, 2026-12-14. Measured on one M1 MacBook Air (7-core GPU, 8 GB, macOS 27.2), with the
+ai-runtime add-on's ONNX Runtime 1.31.1, deps 1.18.0 and the <code>colorize-ddcolor</code> add-on's
+<code>colorize-ddcolor-tiny.onnx</code>. <b>Other agents' jobs were running throughout</b> (load average
+2–5), so absolute times are noisy; the comparisons were made back to back. No other Apple Silicon machine was
+measured. Follows <a href="../task-171-codeformer-apple-silicon/index.html">task #171</a>, which built the cache
+for CodeFormer.</p>
+
+<h2>Outcome</h2>
+<ul>
+<li><b>The question:</b> Core ML compiles DDColor for 50–80 s in every process, so its previews ran on the CPU
+(<a href="../2026-11-colourisation/index.html">2026-11 report</a>), and that report found the model cache
+"not used". Does task #171's cache (<code>MLComputeUnits=CPUAndGPU</code>, an entry named for the file) work for
+DDColor too, whose render size is a free dimension?</li>
+<li><b>It does.</b> Under <code>CPUAndGPU</code> a cached session loads in <b>0.2–0.8 s</b> at every render size
+measured (256–768), its output identical to the freshly compiled session's (max difference 0) and to
+<code>ALL</code>'s, and it runs at the compiled session's speed. Under <code>ALL</code> a cached load took
+16.1 s (Core ML re-specialises it each load, as for CodeFormer).</li>
+<li><b>One entry serves one render size.</b> ONNX Runtime keys the cache by the model's path; the free-dimension
+override is not part of the key. A 512 entry opened at 384 or 640 creates its session in 0.3 s and then
+<b>fails every run</b>. So an entry is named for the size too (<code>…-CPUAndGPU-384x384</code>).</li>
+<li><b>Each entry is 868–947 MB</b> (growing with the size): the 2 GB default limit holds CodeFormer and one
+DDColor size, or two DDColor sizes.</li>
+<li><b>Built:</b> DDColor's session uses the cache (<code>colorize.COREML_SETTINGS</code>); an encode builds or
+loads its entry; a preview uses Core ML only when its entry is ready and otherwise stays on the CPU, as
+before, so a preview never compiles; the app builds the entry in the background when DDColor is chosen
+(<code>--prepare-ai-model colorize-ddcolor --render-size N</code>). When the limit is too small for the entries
+in use, Settings says so, and the main window says it once.</li>
+</ul>
+
+<h2>1. Compute units and the CPU, one session (A1)</h2>
+<p>One session at a time in a fresh process (<code>scripts/session.py</code>, run by
+<code>scripts/sweep.sh</code>), on a synthetic grey picture (a gradient with noise, the luma the pass feeds the
+model). "Session" is creation, including Core ML's compile; "run" is the mean of 10 runs after the first.
+Output is DDColor's a/b in CIELAB units (span ~147 on this input).</p>
+<table>
+<tr><th>Provider</th><th>Render size</th><th>Session (s)</th><th>Run (ms)</th></tr>
+<tr><td>Core ML, <code>ALL</code></td><td class="num">512</td><td class="num">79.6</td><td class="num">223</td></tr>
+<tr><td>Core ML, <code>CPUAndGPU</code></td><td class="num">512</td><td class="num">48.9</td><td class="num">226</td></tr>
+<tr><td>CPU</td><td class="num">256</td><td class="num">0.3</td><td class="num">208</td></tr>
+<tr><td>CPU</td><td class="num">384</td><td class="num">0.2</td><td class="num">451</td></tr>
+<tr><td>CPU</td><td class="num">512</td><td class="num">0.2</td><td class="num">834</td></tr>
+<tr><td>CPU</td><td class="num">640</td><td class="num">0.3</td><td class="num">1,493</td></tr>
+<tr><td>CPU</td><td class="num">768</td><td class="num">0.4</td><td class="num">2,496</td></tr>
+</table>
+<p><code>ALL</code> and <code>CPUAndGPU</code> gave identical output (max difference 0). Either against the CPU:
+max 3.9×10<sup>-4</sup>, mean 1.7×10<sup>-5</sup> CIELAB units, as the 2026-11 report found. The CPU is as fast
+as Core ML at 256 and 3.7–4.4× slower from 512 up, which is why a ready entry is worth using in a preview.</p>
+
+<h2>2. The model cache per render size (A2)</h2>
+<p>For each size: one process builds the cache (<code>ModelCacheDirectory</code> set), then two new processes load
+it. "Same output" compares the loaded session's output with the building session's.</p>
+<table>
+<tr><th>Render size</th><th>Build (s)</th><th>Load 1 (s)</th><th>Load 2 (s)</th><th>Run built / loaded (ms)</th><th>On disk (MB)</th><th>Same output</th><th>Loaded vs CPU, max</th></tr>
+<tr><td class="num">256</td><td class="num">49.4</td><td class="num">0.2</td><td class="num">0.2</td><td class="num">62 / 61</td><td class="num">868</td><td class="ok">identical</td><td class="num">5.1×10<sup>-4</sup></td></tr>
+<tr><td class="num">384</td><td class="num">50.2</td><td class="num">0.3</td><td class="num">0.3</td><td class="num">138 / 144</td><td class="num">880</td><td class="ok">identical</td><td class="num">5.2×10<sup>-4</sup></td></tr>
+<tr><td class="num">512</td><td class="num">50.8</td><td class="num">0.3</td><td class="num">0.3</td><td class="num">222 / 222</td><td class="num">889</td><td class="ok">identical</td><td class="num">3.9×10<sup>-4</sup></td></tr>
+<tr><td class="num">640</td><td class="num">51.5</td><td class="num">0.7</td><td class="num">0.8</td><td class="num">356 / 377</td><td class="num">917</td><td class="ok">identical</td><td class="num">4.2×10<sup>-4</sup></td></tr>
+<tr><td class="num">768</td><td class="num">51.6</td><td class="num">0.5</td><td class="num">0.5</td><td class="num">568 / 516</td><td class="num">947</td><td class="ok">identical</td><td class="num">4.7×10<sup>-4</sup></td></tr>
+<tr><td>512, <code>ALL</code></td><td class="num">80.9</td><td class="num">16.1</td><td class="num">–</td><td class="num">224 / 225</td><td class="num">–</td><td class="ok">identical</td><td class="num">–</td></tr>
+</table>
+<p>Each entry holds one compiled model; ORT's <code>model.txt</code> names the model by its absolute path.</p>
+
+<h2>3. Another size from the same entry (A3)</h2>
+<p>The 512 entry, opened with the free dimensions overridden to 384, then 640: the session is created in 0.3 s
+(the cache is found by path), and the first run fails:</p>
+<pre>[ONNXRuntimeError] : 1 : FAIL : Non-zero status code returned while running
+7343414185920740785_CoreML_7343414185920740785_0 node. Name:'CoreMLExecutionProvider_…</pre>
+<p>Nothing on disk changed (the entry stayed 889 MB). A session that opens and then fails every frame is worse than
+a slow one: <code>Runner</code>'s CPU retry would catch it, at the CPU's speed, every frame. So
+<code>ai_runtime.coreml_cache_dir</code> adds <code>-&lt;h&gt;x&lt;w&gt;</code> to the entry's name whenever a
+session fixes <code>dims</code>, and <code>_prune_coreml_cache</code> removes only another identity of the same
+file (an older install), never another size or another units setting. Without <code>dims</code> the name is
+#171's, so CodeFormer's entries are unchanged.</p>
+
+<h2>4. Several processes at once (A4)</h2>
+<p>Three processes create DDColor's cached session at 384 at once on an empty cache, through
+<code>ai_runtime.Runner</code> (the <code>flock</code> on the entry), then one at 256
+(<code>scripts/concurrent.sh</code>, <a href="data/concurrent.txt">output</a>):</p>
+<pre>384: CoreMLExecutionProvider, Core ML model compiled in 49 s and cached for next time (49.4 s)
+384: CoreMLExecutionProvider, Core ML model loaded from its cache in 49.5 s (49.6 s)
+384: CoreMLExecutionProvider, Core ML model loaded from its cache in 49.7 s (49.8 s)
+256: CoreMLExecutionProvider, Core ML model compiled in 49 s and cached for next time (49.4 s)</pre>
+<p>One builds; the other two wait on the lock and load (their time is the wait). The 256 session built an entry
+of its own beside the 384 one (868 and 878 MB).</p>
+
+<h2>5. Through the worker (A5)</h2>
+<p>The heavy test <code>integration_colorize_test.dart</code>, "DDColor's Core ML model cache", through the debug
+worker at render size 256 on <code>colorize_test.mp4</code> (640x480), frame 45, with an empty cache:</p>
+<table>
+<tr><th>Step</th><th>Result</th></tr>
+<tr><td>Preview, cache empty</td><td>On the CPU, as before: <code>on CPUExecutionProvider (its Core ML model for 256x256
+is not in the Core ML model cache yet)</code>; nothing written to the cache. 1.99 s for the whole preview.</td></tr>
+<tr><td>Three <code>--prepare-ai-model colorize-ddcolor --render-size 256</code> at once</td><td>51.5 s in all: one
+<code>built</code> (50.8 s, 896,541,186 bytes, nothing evicted), two <code>loaded</code> after waiting on the lock.
+One entry, <code>…-CPUAndGPU-256x256</code>.</td></tr>
+<tr><td>Preview, entry ready</td><td>On Core ML, <code>loaded from its cache</code>. 2.04 s for the whole preview.</td></tr>
+<tr><td>Encode, 16 frames, FFV1</td><td>2.3 s, loading the entry.</td></tr>
+<tr><td>Core ML preview vs the encode's frame</td><td class="ok">0.0 (mean RGB difference, 8-bit levels)</td></tr>
+<tr><td>CPU preview vs the encode's frame</td><td class="ok">0.15 (the test's bound is 0.5)</td></tr>
+<tr><td>Preview at 288, cache holding 256</td><td>On the CPU: <code>Core ML model for 288x288 is not in the Core ML model cache
+yet</code> (it opens no other size's entry).</td></tr>
+</table>
+<p>At 256 the CPU is as fast as Core ML (section 1), so the two previews take the same time; this run checks the
+routing and the picture, not the speed. At the default 512 a preview colours 2<em>r</em>+1 = 5 frames: from
+section 1, about 4.2 s on the CPU against about 1.1 s on Core ML plus a 0.3 s load. That is an estimate from the
+session timings; a 512 preview through the worker was not timed. An encode at any size no longer starts with a
+50–80 s compile once its entry exists.</p>
+
+<h2>6. What was built</h2>
+<ul>
+<li><b>Worker, <code>ai_runtime.py</code>:</b> entries per <code>dims</code> (above); <code>coreml_cache_ready</code>
+(the entry is built and its lock is free: a preview's test, which never builds); eviction reports what it removed
+(<code>evicted</code> in the status, named in the log line); a build is skipped, uncached, with under 3 GB free
+on the disk (<code>no-space</code>); a build reports its size (<code>bytes</code>).</li>
+<li><b>Worker, <code>colorize.py</code>:</b> <code>COREML_SETTINGS</code> (DDColor: <code>CPUAndGPU</code>, cached;
+DeOldify compiles in ~5 s and is not cached); <code>colorize_runner</code>, the one place DDColor's session is
+made: an encode uses the cache, a preview uses Core ML only from a ready entry and otherwise the CPU, saying why
+in the log line (<code>on CPUExecutionProvider (its Core ML model for 512x512 is not in the Core ML model cache
+yet)</code>); <code>prepare</code>.</li>
+<li><b>Worker CLI:</b> <code>--prepare-ai-model colorize-ddcolor --render-size N</code>, which rounds N as a job
+does (<code>ColorizeParameters::render_size</code>) and names the model's path exactly as the script generator
+does (the cache's key).</li>
+<li><b>App:</b> <code>CoreMlCacheService</code> builds one entry per <code>CoreMlTarget</code> (add-on, render
+size) the pipeline uses, in the background, once per run; removing the add-on deletes every size's entries.
+<code>limitTooSmall</code>: the entries in use need more than the limit (from the sizes the builds report), or
+one could not be kept at all. Then Settings → Add-ons shows a line with a button for a limit that holds them, and
+the main window shows a SnackBar once per machine (again only after the limit is lowered), never during a job;
+its action opens Settings → Add-ons. Eviction itself stays silent (the user's decision): an evicted entry is
+built again the next time it is wanted.</li>
+</ul>
+
+<h2>Decisions</h2>
+<ul>
+<li><b><code>CPUAndGPU</code>, not <code>ALL</code></b>: identical output, the same speed, and a cached load in 0.3 s
+instead of 16 s.</li>
+<li><b>A preview never compiles.</b> A cold preview stays on the CPU, as before (0.2–0.45 s a frame at 256–384,
+2.5 s at 768); with the entry ready it loads in under a second and runs on the GPU.</li>
+<li><b>The 2 GB default limit is kept</b> (the user's decision in the plan): one DDColor size and CodeFormer fit;
+more are evicted least recently used and rebuilt when wanted, and the app says when the limit is too small for
+what is in use.</li>
+</ul>
+
+<h2>Limits and what wasn't tested</h2>
+<ul>
+<li>One M1 under load; other Apple Silicon (Pro/Max/Ultra, M2–M4) not measured. Build times there will differ;
+whether a cached load stays under a second was not checked.</li>
+<li>"Identical output" is the model's float output on one synthetic input per size, and the worker's preview and
+encode pictures on one fixture at 256 (section 5); not every input or size.</li>
+<li>Render sizes measured: 256, 384, 512, 640, 768 (the panel offers every multiple of 32 between). The sizes
+between were not measured; the entry naming covers them all the same.</li>
+<li>Free-disk guard (3 GB) and eviction were tested with stubs (<code>ai_runtime_coreml_cache_test.dart</code>),
+not by filling a real disk.</li>
+<li>Intel Macs, Windows and Linux make no cache (Core ML is Apple Silicon's only; Intel Macs run on the CPU,
+task #94).</li>
+</ul>
+
+<h2>Scripts and data</h2>
+<ul>
+<li><code>scripts/session.py</code>: one timed session at one size and set of Core ML options; saves its output.</li>
+<li><code>scripts/compare.py</code>: two saved outputs, max and mean difference.</li>
+<li><code>scripts/sweep.sh</code>: sections 1–3; <a href="data/sweep.jsonl">data/sweep.jsonl</a> (paths shortened
+to the repository and <code>$OUT_DIR</code>).</li>
+<li><code>scripts/concurrent.sh</code>: section 4; <a href="data/concurrent.txt">data/concurrent.txt</a>.</li>
+<li>Section 5: <code>app/test/integration_colorize_test.dart</code>, "DDColor's Core ML model cache" (heavy), which
+prints the times and differences quoted.</li>
+</ul>
+</body>
+</html>

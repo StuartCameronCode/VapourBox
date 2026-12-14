@@ -324,7 +324,12 @@ List<AudioCodec> audioCodecChoices(EncodingSettings settings) =>
         .toList();
 
 class SettingsDialog extends StatefulWidget {
-  const SettingsDialog({super.key});
+  /// The tab shown first ([addonsTab], …); 0 is General.
+  final int initialTab;
+  const SettingsDialog({super.key, this.initialTab = 0});
+
+  /// The Add-ons tab's index, for [initialTab].
+  static const addonsTab = 3;
 
   /// Whether Settings → Output holds something new since the last update: a
   /// codec stamped with [VideoCodec.sinceAppVersion]. Badges the Video Codec
@@ -357,7 +362,7 @@ class _SettingsDialogState extends State<SettingsDialog>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 5, vsync: this);
+    _tabController = TabController(length: 5, vsync: this, initialIndex: widget.initialTab.clamp(0, 4));
   }
 
   @override

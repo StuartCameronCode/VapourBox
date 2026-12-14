@@ -22,6 +22,7 @@ import 'video_file_picker.dart';
 import '../viewmodels/main_viewmodel.dart';
 import '../services/disc_detector.dart';
 import 'audio_compatibility_dialog.dart';
+import 'coreml_cache_limit_notice.dart';
 import 'drop_zone.dart';
 import 'dvd_title_picker.dart';
 import 'overwrite_warning_dialog.dart';
@@ -55,7 +56,11 @@ class MainWindow extends StatelessWidget {
     return Scaffold(
       body: Consumer<MainViewModel>(
         builder: (context, viewModel, child) {
-          return AppShortcutScope(
+          return CoreMlCacheLimitNotice(
+            isProcessing: viewModel.isProcessing,
+            openAddonsSettings: () =>
+                _showSettings(context, viewModel, initialTab: SettingsDialog.addonsTab),
+            child: AppShortcutScope(
             bindings: _shortcutBindings(context, viewModel),
             child: Column(
               children: [
@@ -72,6 +77,7 @@ class MainWindow extends StatelessWidget {
                 // Bottom status bar
                 _buildStatusBar(context, viewModel),
               ],
+            ),
             ),
           );
         },
@@ -784,12 +790,12 @@ class MainWindow extends StatelessWidget {
     );
   }
 
-  void _showSettings(BuildContext context, MainViewModel viewModel) {
+  void _showSettings(BuildContext context, MainViewModel viewModel, {int initialTab = 0}) {
     showDialog(
       context: context,
       builder: (context) => ChangeNotifierProvider.value(
         value: viewModel,
-        child: const SettingsDialog(),
+        child: SettingsDialog(initialTab: initialTab),
       ),
     );
   }

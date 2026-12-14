@@ -1,6 +1,10 @@
-//! `--prepare-ai-model <add-on id>` (task #171): build a model's compiled
-//! Core ML model into the app's Core ML model cache before the first job or
-//! preview needs it.
+//! `--prepare-ai-model <add-on id> [--render-size N]` (tasks #171, #173):
+//! build a model's compiled Core ML model into the app's Core ML model cache
+//! before the first job or preview needs it.
+//!
+//! Two models are kept there: CodeFormer (`face-codeformer`) and DDColor
+//! (`colorize-ddcolor`, an entry per render size, so `--render-size` names
+//! the one to build; 512 when omitted, rounded as the job rounds it).
 //!
 //! Core ML compiles CodeFormer for 40-45 s on an M1, in every process that
 //! opens it; with the cache that is paid once. The app runs this in the
@@ -21,7 +25,7 @@ use std::time::Duration;
 
 use crate::addons::{self, AddonState, AI_RUNTIME};
 use crate::gpu_plugin::{py_str, run_vspipe_probe};
-use crate::models::FaceRestoreModel;
+use crate::models::{ColorizeModel, ColorizeParameters, FaceRestoreModel};
 
 /// The environment variable naming the cache directory (unset or empty: off).
 pub const COREML_CACHE_DIR_ENV: &str = "VAPOURBOX_COREML_CACHE_DIR";
@@ -61,6 +65,48 @@ pub fn prepare_script(templates_dir: &Path, ai_runtime_dir: &Path, model: FaceRe
     )
 }
 
+/// The colourisation model whose file is in add-on `id` and whose compiled
+/// model is cached (DDColor only: DeOldify compiles in a few seconds).
+pub fn colorize_model_for_addon(id: &str) -> Option<ColorizeModel> {
+    (id == ColorizeModel::DdColor.addon()).then_some(ColorizeModel::DdColor)
+}
+
+/// The render size a job with `render_size` (the panel's value) runs `model`
+/// at: `ColorizeParameters::render_size`, the script generator's own rule.
+pub fn colorize_render_size(model: ColorizeModel, render_size: Option<i32>) -> u32 {
+    let mut p = ColorizeParameters { model, ..ColorizeParameters::default() };
+    if let Some(n) = render_size {
+        p.ddcolor_render_size = n;
+    }
+    p.render_size()
+}
+
+/// The script for a colourisation model: the job's import path, then
+/// `colorize.prepare` at the job's render size.
+pub fn colorize_prepare_script(
+    templates_dir: &Path,
+    ai_runtime_dir: &Path,
+    model: ColorizeModel,
+    model_path: &Path,
+    render_size: u32,
+) -> String {
+    format!(
+        "import sys, json\n\
+         sys.path.insert(0, {templates})\n\
+         import ai_runtime\n\
+         ai_runtime.setup({runtime})\n\
+         import colorize\n\
+         result = colorize.prepare({model:?}, {path}, {render_size})\n\
+         print('{RESULT}' + json.dumps(result), file=sys.stderr, flush=True)\n\
+         import vapoursynth as vs\n\
+         vs.core.std.BlankClip(width=16, height=16, length=1).set_output()\n",
+        templates = py_str(templates_dir),
+        runtime = py_str(ai_runtime_dir),
+        model = model.script_name(),
+        path = py_str(model_path),
+    )
+}
+
 fn failure(error: impl Into<String>) -> serde_json::Value {
     serde_json::json!({"prepared": false, "error": error.into()})
 }
@@ -89,19 +135,26 @@ pub fn result_json(success: bool, status: &str, stderr: &str) -> serde_json::Val
     }
 }
 
-/// Prepare add-on `id`'s model. Always returns JSON
-/// (`{"prepared": bool, "error"?, "provider"?, "coremlCache"?, "note"?}`).
+/// Prepare add-on `id`'s model (at `render_size` for a colourisation
+/// model). Always returns JSON (`{"prepared": bool, "error"?, "provider"?,
+/// "coremlCache"?, "note"?, "renderSize"?}`).
 pub fn prepare(
     id: &str,
+    render_size: Option<i32>,
     addons_root: &Path,
     platform: &str,
     vspipe: &Path,
     templates_dir: &Path,
     env: &HashMap<String, String>,
 ) -> serde_json::Value {
-    let Some(model) = face_model_for_addon(id) else {
+    let face = face_model_for_addon(id);
+    let colorize = colorize_model_for_addon(id);
+    if face.is_none() && colorize.is_none() {
         return failure(format!("{id} has no model to prepare"));
-    };
+    }
+    if face.is_some() && render_size.is_some() {
+        return failure(format!("{id} has no render size"));
+    }
     if std::env::var(COREML_CACHE_DIR_ENV).map(|v| v.trim().is_empty()).unwrap_or(true) {
         return failure("the Core ML model cache is off");
     }
@@ -110,8 +163,20 @@ pub fn prepare(
             return failure(format!("the {need} add-on is not installed"));
         }
     }
-    let restorer = addons::addon_dir(addons_root, id).join(model.file());
-    let script = prepare_script(templates_dir, &addons::addon_dir(addons_root, AI_RUNTIME), model, &restorer);
+    let runtime = addons::addon_dir(addons_root, AI_RUNTIME);
+    let script = match (face, colorize) {
+        (Some(model), _) => {
+            let restorer = addons::addon_dir(addons_root, id).join(model.file());
+            prepare_script(templates_dir, &runtime, model, &restorer)
+        }
+        (None, Some(model)) => {
+            // As the script generator writes CZ_MODEL_PATH: ONNX Runtime keys
+            // its cache by this string.
+            let path = addons::addon_dir(addons_root, model.addon()).join(model.file());
+            colorize_prepare_script(templates_dir, &runtime, model, &path, colorize_render_size(model, render_size))
+        }
+        (None, None) => unreachable!("checked above"),
+    };
     let tmp = std::env::temp_dir().join(format!("vapourbox_prepare_{}_{}.vpy", id, std::process::id()));
     if let Err(e) = std::fs::write(&tmp, script) {
         return failure(format!("could not write the script: {e}"));
@@ -138,6 +203,41 @@ mod tests {
         }
         assert_eq!(face_model_for_addon(AI_RUNTIME), None);
         assert_eq!(face_model_for_addon("colorize-ddcolor"), None);
+    }
+
+    #[test]
+    fn only_ddcolor_is_prepared_among_the_colourisation_models() {
+        assert_eq!(colorize_model_for_addon("colorize-ddcolor"), Some(ColorizeModel::DdColor));
+        assert_eq!(colorize_model_for_addon("colorize-deoldify"), None);
+        assert_eq!(colorize_model_for_addon("face-codeformer"), None);
+    }
+
+    /// The render size is rounded and clamped as a job's is
+    /// (`ColorizeParameters::render_size`), so the entry built is the one a
+    /// job at that panel value opens.
+    #[test]
+    fn the_render_size_is_the_jobs() {
+        let dd = ColorizeModel::DdColor;
+        assert_eq!(colorize_render_size(dd, None), 512);
+        assert_eq!(colorize_render_size(dd, Some(500)), 480);
+        assert_eq!(colorize_render_size(dd, Some(100)), 256);
+        assert_eq!(colorize_render_size(dd, Some(5000)), 768);
+        for n in [256, 300, 512, 640, 700, 768] {
+            let job = ColorizeParameters { ddcolor_render_size: n, ..Default::default() };
+            assert_eq!(colorize_render_size(dd, Some(n)), job.render_size());
+        }
+    }
+
+    /// The model path is written as the script generator writes
+    /// `CZ_MODEL_PATH` (`py_str(addon_dir(root, addon).join(file))`).
+    #[test]
+    fn the_colourisation_script_names_the_model_as_a_job_does() {
+        let root = Path::new("/addons");
+        let m = ColorizeModel::DdColor;
+        let path = addons::addon_dir(root, m.addon()).join(m.file());
+        let s = colorize_prepare_script(Path::new("/t"), &addons::addon_dir(root, AI_RUNTIME), m, &path, 384);
+        assert!(s.contains(&format!("colorize.prepare(\"ddcolor\", {}, 384)", py_str(&path))), "{s}");
+        assert!(s.contains("import ai_runtime\nai_runtime.setup("), "{s}");
     }
 
     /// The restorer path is written as the script generator writes it

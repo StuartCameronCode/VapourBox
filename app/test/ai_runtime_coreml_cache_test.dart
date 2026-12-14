@@ -1,7 +1,9 @@
-// The Core ML model cache in `worker/templates/ai_runtime.py` (task #171):
-// which options a session is created with, where its cache goes, the lock,
-// rebuilding a broken cache, pruning, the size limit across models, and which
-// face models ask for it. Runs the helper under the bundle's Python with
+// The Core ML model cache in `worker/templates/ai_runtime.py` (tasks #171,
+// #173): which options a session is created with, where its cache goes (an
+// entry per render size), the lock, rebuilding a broken cache, pruning, the
+// size limit across models (and what it evicted), the free-space guard,
+// whether an entry is ready, which face models ask for it, and when DDColor
+// uses it. Runs the helper under the bundle's Python with
 // onnxruntime replaced by a stub that records each InferenceSession and
 // writes what ONNX Runtime would into the cache directory (an entry with
 // model.txt), so it needs no add-on and runs on every platform. Core ML is
@@ -164,6 +166,71 @@ fresh(); r = ai_runtime.Runner(model, coreml_units="CPUAndGPU", coreml_cache=roo
 out["tooLarge"] = {"state": r.coreml_cache["state"], "own": os.path.exists(own), "note": r.coreml_cache_note(),
                    "recent": os.path.exists(recent)}
 del os.environ["VAPOURBOX_COREML_CACHE_MAX_MB"]
+# What eviction removed is reported, and named in the log line.
+shutil.rmtree(root, ignore_errors=True); os.makedirs(root)
+old = other_entry("colorize-ddcolor-tiny-9-9-CPUAndGPU-512x512", 900 * 1024, 1000)
+os.environ["VAPOURBOX_COREML_CACHE_MAX_MB"] = "1"
+os.environ["STUB_ENTRY_BYTES"] = str(300 * 1024)
+fresh(); r = ai_runtime.Runner(model, coreml_units="CPUAndGPU", coreml_cache=root)
+out["evicted"] = {"status": r.coreml_cache, "note": r.coreml_cache_note(), "old": os.path.exists(old)}
+del os.environ["VAPOURBOX_COREML_CACHE_MAX_MB"]
+os.environ["STUB_ENTRY_BYTES"] = "1000"
+
+# An entry per render size (task #173): dims in the name, without dims the
+# name task #171 gave; another size of the same file stays, another identity
+# of it goes.
+shutil.rmtree(root, ignore_errors=True)
+dd = os.path.join(work, "addons", "colorize-ddcolor", "colorize-ddcolor-tiny.onnx")
+os.makedirs(os.path.dirname(dd))
+with open(dd, "wb") as f:
+    f.write(b"ddcolor")
+d512 = ai_runtime.coreml_cache_dir(dd, root, "CPUAndGPU", {"height": 512, "width": 512})
+d384 = ai_runtime.coreml_cache_dir(dd, root, "CPUAndGPU", {"height": 384, "width": 384})
+os.makedirs(root)
+stale_dd = os.path.join(root, "colorize-ddcolor-tiny-1-2-CPUAndGPU-512x512")
+os.makedirs(stale_dd)
+fresh(); ai_runtime.session(dd, dims={"height": 512, "width": 512}, coreml_units="CPUAndGPU", coreml_cache=root)
+first = coreml_opts()
+fresh(); ai_runtime.session(dd, dims={"height": 384, "width": 384}, coreml_units="CPUAndGPU", coreml_cache=root)
+out["dims"] = {"d512": d512, "d384": d384, "first": first, "second": coreml_opts(),
+               "plain": ai_runtime.coreml_cache_dir(dd, root, "CPUAndGPU"),
+               "other": ai_runtime.coreml_dims_tag({"batch": 2}),
+               "both": os.path.isdir(d512) and os.path.isdir(d384), "stale": os.path.exists(stale_dd),
+               "label": ai_runtime.coreml_entry_label(os.path.basename(d512)),
+               "labelPlain": ai_runtime.coreml_entry_label("face-codeformer-v0.1.0-4-5-CPUAndGPU")}
+
+# Readiness: built and not locked; never while another process builds it,
+# without the app's cache, or where Core ML is not used.
+os.environ["VAPOURBOX_COREML_CACHE_DIR"] = root
+dims = {"height": 512, "width": 512}
+ready = {"built": ai_runtime.coreml_cache_ready(dd, "CPUAndGPU", dims),
+         "otherSize": ai_runtime.coreml_cache_ready(dd, "CPUAndGPU", {"height": 640, "width": 640}),
+         "otherUnits": ai_runtime.coreml_cache_ready(dd, None, dims)}
+if out["hasFcntl"]:
+    import fcntl
+    with open(d512 + ".lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        ready["building"] = ai_runtime.coreml_cache_ready(dd, "CPUAndGPU", dims)
+        fcntl.flock(held, fcntl.LOCK_UN)
+os.environ["VAPOURBOX_AI_FORCE_CPU"] = "1"
+ready["forceCpu"] = ai_runtime.coreml_cache_ready(dd, "CPUAndGPU", dims)
+del os.environ["VAPOURBOX_AI_FORCE_CPU"]
+os.environ["VAPOURBOX_COREML_CACHE_DIR"] = ""
+ready["cacheOff"] = ai_runtime.coreml_cache_ready(dd, "CPUAndGPU", dims)
+os.environ["VAPOURBOX_COREML_CACHE_DIR"] = root
+out["ready"] = ready
+
+# Too little free disk: no build, the session made without the cache; a
+# built entry still loads.
+real_free = ai_runtime._free_bytes
+ai_runtime._free_bytes = lambda path: 1024 ** 3
+fresh(); r = ai_runtime.Runner(dd, dims={"height": 256, "width": 256}, coreml_units="CPUAndGPU", coreml_cache=root)
+out["noSpace"] = {"status": r.coreml_cache, "note": r.coreml_cache_note(), "options": coreml_opts(),
+                  "made": os.path.isdir(ai_runtime.coreml_cache_dir(dd, root, "CPUAndGPU", {"height": 256, "width": 256}))}
+fresh(); r = ai_runtime.Runner(dd, dims=dims, coreml_units="CPUAndGPU", coreml_cache=root)
+out["noSpaceLoaded"] = r.coreml_cache["state"]
+ai_runtime._free_bytes = real_free
+os.environ.pop("VAPOURBOX_COREML_CACHE_DIR")
 
 # face_restore asks for the cache for CodeFormer only. numpy is not in the
 # bundle; the module only builds constants with it at import.
@@ -183,6 +250,24 @@ ai_runtime.Runner = Recorder
 for name in face_restore.MODELS:
     face_restore.restorer_runner(name, model)
 out["faceRestore"] = dict(zip(face_restore.MODELS, [{k: v for k, v in kw.items() if k != "lock"} for kw in made]))
+
+# Colourisation: DDColor asks for the cache on the CPU and GPU; a preview
+# runs it on Core ML only when its entry is ready, an encode always.
+import colorize
+out["colorizeSettings"] = colorize.COREML_SETTINGS
+cz = {}
+for ready_now in (False, True):
+    ai_runtime.coreml_cache_ready = lambda m, u, d, r=ready_now: r
+    os.environ["VAPOURBOX_COREML_CACHE_DIR"] = root
+    for preview in (False, True):
+        made.clear()
+        _, why = colorize.colorize_runner("ddcolor", dd, 512, preview=preview)
+        cz["%s-%s" % ("ready" if ready_now else "cold", "preview" if preview else "encode")] = dict(made[-1], why=why)
+made.clear()
+colorize.colorize_runner("deoldify", dd, 336, preview=True)
+cz["deoldify-preview"] = dict(made[-1])
+out["colorize"] = cz
+out["renderSquare"] = [colorize.render_square("ddcolor", 500), colorize.render_square("deoldify", 340)]
 print(json.dumps(out))
 ''';
 
@@ -234,6 +319,11 @@ void main() {
     expect(first['listing'], [p.basename(dir), '${p.basename(dir)}.lock']);
     expect(out['second']['cache']['state'], 'loaded');
     expect(out['second']['note'], contains('loaded from its cache'));
+    // A load reports the entry's size too (the app learns sizes from either,
+    // task #173), but evicts nothing.
+    expect(out['second']['cache']['bytes'], first['cache']['bytes']);
+    expect(first['cache']['bytes'], greaterThan(0));
+    expect((out['second']['cache'] as Map).containsKey('evicted'), isFalse);
   });
 
   test('coreml_cache=True is the app\'s setting: nothing without VAPOURBOX_COREML_CACHE_DIR', () {
@@ -283,6 +373,71 @@ void main() {
     expect(out['tooLarge']['note'], contains('size limit'));
   });
 
+  test('what eviction removed is reported and named in the log line', () {
+    if (!locks()) return;
+    final e = out['evicted'] as Map<String, dynamic>;
+    expect(e['old'], isFalse);
+    expect(e['status']['state'], 'built');
+    expect(e['status']['bytes'], greaterThan(0));
+    expect((e['status']['evicted'] as List).single['name'], 'colorize-ddcolor-tiny-9-9-CPUAndGPU-512x512');
+    expect(e['note'], contains('removed colorize-ddcolor-tiny at 512x512'));
+  });
+
+  test('an entry per render size: other sizes stay, an older identity goes', () {
+    final d = out['dims'] as Map<String, dynamic>;
+    expect(p.basename(d['d512'] as String), matches(RegExp(r'^colorize-ddcolor-tiny-7-\d+-CPUAndGPU-512x512$')));
+    expect(p.basename(d['d384'] as String), endsWith('-CPUAndGPU-384x384'));
+    // Without dims, task #171's name (CodeFormer's entries stay valid).
+    expect(p.basename(d['plain'] as String), matches(RegExp(r'^colorize-ddcolor-tiny-7-\d+-CPUAndGPU$')));
+    expect(d['other'], '-batch2');
+    expect(d['label'], 'colorize-ddcolor-tiny at 512x512');
+    expect(d['labelPlain'], 'face-codeformer-v0.1.0');
+    if (!locks()) return;
+    expect(d['first']['ModelCacheDirectory'], d['d512']);
+    expect(d['second']['ModelCacheDirectory'], d['d384']);
+    expect(d['both'], isTrue);
+    expect(d['stale'], isFalse);
+  });
+
+  test('an entry is ready only when built, for its size and units, and not being built', () {
+    final r = out['ready'] as Map<String, dynamic>;
+    expect(r['otherSize'], isFalse);
+    expect(r['otherUnits'], isFalse);
+    expect(r['forceCpu'], isFalse);
+    expect(r['cacheOff'], isFalse);
+    if (!locks()) {
+      expect(r['built'], isFalse);
+      return;
+    }
+    expect(r['built'], isTrue);
+    expect(r['building'], isFalse);
+  });
+
+  test('too little free disk: nothing is built, a built entry still loads', () {
+    if (!locks()) return;
+    final n = out['noSpace'] as Map<String, dynamic>;
+    expect(n['status']['state'], 'no-space');
+    expect(n['note'], contains('only 1.0 GB free'));
+    expect(n['options']['ModelCacheDirectory'], isNull);
+    expect(n['options']['MLComputeUnits'], 'CPUAndGPU');
+    expect(n['made'], isFalse);
+    expect(out['noSpaceLoaded'], 'loaded');
+  });
+
+  test('DDColor: an encode uses the cache; a preview uses Core ML only from a ready entry', () {
+    final c = out['colorize'] as Map<String, dynamic>;
+    const dims = {'height': 512, 'width': 512};
+    for (final k in ['cold-encode', 'ready-encode', 'ready-preview']) {
+      expect(c[k], {'force_cpu': false, 'dims': dims, 'coreml_units': 'CPUAndGPU', 'coreml_cache': true, 'why': null},
+          reason: k);
+    }
+    expect(c['cold-preview']['force_cpu'], isTrue);
+    expect(c['cold-preview']['why'], contains('not in the Core ML model cache yet'));
+    expect(c['deoldify-preview'],
+        {'force_cpu': false, 'dims': {'height': 336, 'width': 336}, 'coreml_units': null, 'coreml_cache': null});
+    expect(out['renderSquare'], [480, 336]);
+  });
+
   test('face restoration caches CodeFormer only, on the CPU and GPU', () {
     expect(out['faceRestore'], {
       'restoreformer': {'coreml_units': null, 'coreml_cache': null},
@@ -291,13 +446,17 @@ void main() {
     });
   });
 
-  test('the app builds in advance exactly the add-ons whose model face_restore.py caches', () {
-    final cached = (out['faceRestore'] as Map<String, dynamic>)
+  test('the app builds in advance exactly the add-ons whose model the passes cache', () {
+    final faces = (out['faceRestore'] as Map<String, dynamic>)
         .entries
         .where((e) => (e.value as Map)['coreml_cache'] == true)
-        .map((e) => e.key)
-        .toSet();
-    // face_restore's model names are the Dart enum's values, lower-cased.
-    expect(cached.map((m) => 'face-$m'), coreMlCachedAddonIds);
+        .map((e) => 'face-${e.key}');
+    final colour = (out['colorizeSettings'] as Map<String, dynamic>)
+        .entries
+        .where((e) => (e.value as Map)['coreml_cache'] == true)
+        .map((e) => 'colorize-${e.key}');
+    // The modules' model names are the Dart enums' values, lower-cased.
+    expect({...faces, ...colour}, coreMlCachedAddonIds);
+    expect(colour.toSet(), coreMlPerRenderSizeAddonIds);
   });
 }
