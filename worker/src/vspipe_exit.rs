@@ -319,7 +319,7 @@ impl StopWaits {
 }
 
 /// Poll `child` until it exits or `limit` passes.
-fn exited_within<C: Waitable>(child: &mut C, limit: Duration, poll: Duration) -> io::Result<Option<ExitStatus>> {
+pub fn exited_within<C: Waitable>(child: &mut C, limit: Duration, poll: Duration) -> io::Result<Option<ExitStatus>> {
     let deadline = Instant::now() + limit;
     loop {
         if let Some(status) = child.try_wait()? {

@@ -4834,8 +4834,9 @@ sigma slider moved the picture a seventh as far. macOS/Linux built
     nightly's "still there" kills were the test twin's `taskkill`). A vspipe that outlives
     its kill never hangs the job, and fails it only when its output may be
     missing (`unkillable_fails`): after a clean final line with the encoder
-    already finished it is a warning; while the encoder still waits for the
-    end of its input, a failure
+    already finished it is a warning (the decoder feeding it gets 5 s, then
+    is stopped); while the encoder still waits for the end of its input, a
+    failure
     (docs/reports/task-159-vspipe-unkillable-after-kill). The
     preview echoes vspipe's stderr as it arrives (`vspipe: +<ms> ms …`;
     the app leaves those lines out of a failed preview's error text,

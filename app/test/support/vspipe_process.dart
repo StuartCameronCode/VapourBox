@@ -52,7 +52,7 @@ const _resumeWait = Duration(seconds: 2);
 
 /// Windows: `NtResumeProcess` on [pid], as the worker's
 /// `vspipe_exit::resume_process` does before it kills a stuck vspipe
-/// (task #159: a resume ends Defender's hold, a TerminateProcess did not).
+/// (task #159: a resume ended Defender's hold in 21 of 21 guard stops).
 /// Through PowerShell, since this is test code. False if it could not be
 /// asked; never throws.
 Future<bool> resumeWindowsProcess(int pid) async {

@@ -1316,12 +1316,28 @@ impl PipelineExecutor {
 
         // The decoder after vspipe: a decoder writing into a vspipe stuck in
         // exit would block on the full pipe until the guard stopped vspipe.
-        let decoder_status = self
-            .decoder_process
-            .as_mut()
-            .map(|p| p.wait())
-            .transpose()
-            .context("Failed to wait for decoder ffmpeg")?;
+        // A vspipe that outlived its kill may never close that pipe, so then
+        // the decoder gets a few seconds and is stopped: vspipe finished its
+        // output cleanly, so whatever it had left to write was never needed
+        // (task #159).
+        let vspipe_unkillable =
+            matches!(vspipe_outcome, Some(vspipe_exit::ExitOutcome::Unkillable { .. }));
+        let decoder_status = match self.decoder_process.as_mut() {
+            None => None,
+            Some(p) if vspipe_unkillable => {
+                match vspipe_exit::exited_within(p, Duration::from_secs(5), Duration::from_millis(20))
+                    .context("Failed to wait for decoder ffmpeg")?
+                {
+                    Some(status) => Some(status),
+                    None => {
+                        let _ = p.kill();
+                        let _ = p.wait();
+                        None
+                    }
+                }
+            }
+            Some(p) => Some(p.wait().context("Failed to wait for decoder ffmpeg")?),
+        };
 
 
         let ffmpeg_status = self
