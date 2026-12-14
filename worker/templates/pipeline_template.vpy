@@ -2126,7 +2126,8 @@ clip = haf.Vinverse(
 import colorize as _colorize
 {{#PREVIEW_ONLY}}
 # preview=True: see colorize.PREVIEW_ON_CPU (Core ML compiles DDColor for over
-# a minute in every process, longer than a preview's few frames take on the CPU).
+# a minute in every process, so a preview uses Core ML only from a ready Core
+# ML model cache entry, else the CPU; task #173).
 {{/PREVIEW_ONLY}}
 clip = _colorize.colorize(
     clip,

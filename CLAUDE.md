@@ -158,10 +158,10 @@ VapourBox/
 | `worker/src/addons.rs` | Manifest add-ons (compiled in from `app/assets/addons/` by `worker/build.rs`): install state, `require`, `addon_dir` (see "Add-ons", docs/ADDONS.md) |
 | `worker/src/ai_runtime.rs` | The AI runtime add-on's `--probe-ai-runtime`: runs the self-test model through `templates/ai_runtime.py`, classifies failures |
 | `worker/templates/ai_runtime.py` | ONNX Runtime helpers for passes: `setup`, `session` (provider choice), `map_frames`, NCHW frame conversion, `to_rgbs`/`from_rgbs` and `zimg_args` (the colour space a conversion names, task #88), `shifted`, `FrameMemo`, `Runner` |
-| `worker/src/ai_model_prep.rs` | `--prepare-ai-model <add-on>`: builds a model's Core ML model cache entry in advance, as a job would open it (task #171) |
+| `worker/src/ai_model_prep.rs` | `--prepare-ai-model <add-on> [--render-size N]`: builds a model's Core ML model cache entry in advance (CodeFormer; DDColor per render size), as a job would open it (tasks #171, #173) |
 | `worker/templates/face_restore.py` | The Face Restoration pass: RetinaFace decode, FFHQ alignment, restore, BiSeNet mask, temporal smoothing, bit-exact merge (see "Face Restoration") |
 | `worker/src/models/face_restore_parameters.rs` | Face Restoration's parameters, its add-ons per model, and its temporal reach |
-| `worker/templates/colorize.py` | The Colourisation pass: model run at a fixed square size, temporal smoothing, Lab/RGB to chroma, luma kept bit-exact (see "Colourisation") |
+| `worker/templates/colorize.py` | The Colourisation pass: model run at a fixed square size, temporal smoothing, Lab/RGB to chroma, luma kept bit-exact; `colorize_runner` / `COREML_SETTINGS`, DDColor's Core ML cache (see "Colourisation") |
 | `worker/src/models/colorize_parameters.rs` | Colourisation's parameters, its add-on per model, render size and temporal reach |
 | `worker/src/comment_metadata.rs` | The source's comment tag, prefixed with the version and passed to ffmpeg as an FFMETADATA file (issue #138) |
 | `worker/src/hdr_metadata.rs` | HDR10 mastering display / MaxCLL read from the source for x265 and SVT-AV1, and the Dolby Vision profile (see "HDR Sources and Dolby Vision") |
@@ -207,7 +207,8 @@ VapourBox/
 | `app/lib/services/manifest_addon.dart` | `AddonManifest` + `ManifestAddonInstaller`: the generic installer for `app/assets/addons/*.json` (docs/ADDONS.md) |
 | `app/lib/models/audio_restoration_parameters.dart` | The Audio Restoration pass (`ProcessingPipeline.audio`, `PassType.audioRestoration`) and the DeepFilterNet and UVR-DeNoise-Lite add-on prompts |
 | `app/lib/models/ai_runtime_status.dart` | The worker's `--probe-ai-runtime` result |
-| `app/lib/services/coreml_cache_service.dart` | Settings → Add-ons → Core ML model cache: the setting, the worker's environment, the background build when CodeFormer is chosen, cleanup (task #171) |
+| `app/lib/services/coreml_cache_service.dart` | Settings → Add-ons → Core ML model cache: the setting, the worker's environment, the background build when CodeFormer or DDColor (per render size) is chosen, cleanup, and `limitTooSmall` (tasks #171, #173) |
+| `app/lib/views/coreml_cache_limit_notice.dart` | The main window's one-time notice that the Core ML cache's limit is too small for the models in use (task #173) |
 | `app/lib/models/face_restore_parameters.dart` | Face Restoration's parameters and the add-ons each model needs (`faceRestoreAddonIds`) |
 | `app/lib/models/colorize_parameters.dart` | Colourisation's parameters and the add-on each model needs (`colorizeAddonSelectedBy`) |
 | `app/lib/models/color_tags.dart` | FFmpeg's accepted colour-tag lists and the matrices its scaler converts (twin of `color_metadata.rs`), `scaleMatrix` / `scalerStandIn`, and `decodeNeutraliser`, the filter that fixes tags the scaler can't convert before the app's decodes |
@@ -3091,9 +3092,13 @@ it to the face itself with BiSeNet and blends it back
   `VAPOURBOX_COREML_CACHE_DIR` (set by `CoreMlCacheService` through
   `ToolLocator.workerEnvironment`; empty = off) and evicts least recently used
   entries past `VAPOURBOX_COREML_CACHE_MAX_MB`, across every model. Rules:
-  - **An entry is named for the file's identity** (`<stem>-<size>-<mtime_ns>-<units>`):
+  - **An entry is named for the file's identity** (`<stem>-<size>-<mtime_ns>-<units>`,
+    and `-<h>x<w>` when the session fixes `dims`: `coreml_cache_dir`):
     ONNX Runtime keys the cache by the model's *path*, so a replaced file
-    would load the old compile.
+    would load the old compile, and another render size of one file would
+    load the first size's (task #173: the session opens, then every run
+    fails). Pruning removes only another identity of the same file; other
+    units and sizes stay, bounded by the limit.
   - **Creation holds an `flock` on `<entry>.lock`**: two processes compiling
     into one empty entry broke it (2 of 3 failed). A cached creation is
     strict (never `_create`'s option-less retry); a broken entry is deleted
@@ -3107,7 +3112,17 @@ it to the face itself with BiSeNet and blends it back
     (`ai_runtime_coreml_cache_test.dart`).
   - Removing an add-on deletes its entries (`clearForAddon`, by `model.txt`).
     Other models keep their sessions: they compile in ~2 s. DDColor's cache
-    is task #173. `integration_face_restore_test.dart`'s Core ML cache test
+    is in "Colourisation" (task #173).
+  - **A full cache evicts silently; a too-small one is said (task #173).**
+    A build past the limit evicts least recently used entries (named in the
+    log line, `evicted` in the status); nothing is built with under
+    `COREML_CACHE_MIN_FREE_BYTES` (3 GB) free (`no-space`). When the
+    entries the current pipeline uses need more than the limit, or one is
+    `too-large`, `CoreMlCacheService.limitTooSmall` shows a line in Settings
+    → Add-ons (with a larger limit to pick) and, once per machine
+    (`coremlCacheLimitNoticeShown`, reset when the limit is lowered), a
+    SnackBar in the main window (`CoreMlCacheLimitNotice`, never during a
+    job). Advisory only. `integration_face_restore_test.dart`'s Core ML cache test
     (heavy) checks the prepare, three concurrent previews loading it and the
     picture against an uncached preview
     (docs/reports/task-171-codeformer-apple-silicon).
@@ -3146,13 +3161,26 @@ model (`worker/templates/colorize.py`, on `ai_runtime`). Rules:
   `Tensor.repeat` and DDColor's einsum (`colorize_models_common.py`) — without
   that DDColor split into six partitions and ran 2.6x slower.
 - **Core ML compiles DDColor for 50-80 s per session** (every vspipe process;
-  DeOldify ~5 s). So the preview script passes `preview=True` (a `PREVIEW_ONLY` line) and DDColor
-  previews on the CPU (`colorize.PREVIEW_ON_CPU`); outputs agree to <0.001
-  CIELAB units. That choice matters on Apple Silicon only: Intel Macs run
-  both models on the CPU for previews and encodes alike (task #94, above). Don't add `ModelCacheDirectory` casually: its cache is ~900 MB
-  per render size and the key is the model path, not the overridden shape
-  (so a `dims` override needs its own entry). Face Restoration's CodeFormer
-  uses the cache through `ai_runtime` (task #171, above); DDColor is task #173.
+  DeOldify ~5 s), **so DDColor uses the Core ML model cache (task #173)**:
+  `colorize.COREML_SETTINGS` gives it `CPUAndGPU` (output identical to
+  `ALL`) and `coreml_cache=True`, an entry per render size (~0.9 GB each; a
+  cached load takes 0.3 s on an M1, output identical to the compile).
+  `colorize.colorize_runner` is the one place its session is made. Rules:
+  - **An encode builds or loads the entry; a preview uses Core ML only when
+    it is ready** (`ai_runtime.coreml_cache_ready`: built, its lock free),
+    else the CPU as before (`PREVIEW_ON_CPU`, `preview=True` in a
+    `PREVIEW_ONLY` line; outputs agree to <0.001 CIELAB units). A preview
+    never compiles. The log line says which and why.
+  - **The app builds the entry when DDColor is chosen**, per render size, as
+    `vapourbox-worker --prepare-ai-model colorize-ddcolor --render-size N`
+    (the panel's value; the worker rounds it as the job does), keyed in
+    `CoreMlCacheService` by `CoreMlTarget`. DeOldify is not cached.
+  - That choice matters on Apple Silicon only: Intel Macs run both models
+    on the CPU for previews and encodes alike (task #94, above).
+  `integration_colorize_test.dart`'s Core ML cache test (heavy) checks a
+  cold preview stays on the CPU, three concurrent prepares (one builds),
+  the cached preview on Core ML, both previews = the encode, and another
+  size's own entry (docs/reports/task-173-ddcolor-coreml-cache).
 - **Temporal smoothing is a pure function of frames n-r..n+r**: each frame's
   render-size prediction is averaged with its neighbours' (`shifted` +
   `FrameMemo`), weighted to zero where the grey picture differs

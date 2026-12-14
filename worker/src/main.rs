@@ -226,13 +226,19 @@ struct Args {
     #[arg(long)]
     probe_ai_runtime: bool,
 
-    /// Build the compiled Core ML model of the face-restoration model in
-    /// add-on ADDON_ID into the Core ML model cache (task #171; the cache's
-    /// directory and limit come from `VAPOURBOX_COREML_CACHE_DIR` /
+    /// Build the compiled Core ML model of the model in add-on ADDON_ID
+    /// (`face-codeformer`, or `colorize-ddcolor` at `--render-size`) into the
+    /// Core ML model cache (tasks #171, #173; the cache's directory and limit
+    /// come from `VAPOURBOX_COREML_CACHE_DIR` /
     /// `VAPOURBOX_COREML_CACHE_MAX_MB`), and print JSON (`{"prepared",
-    /// "error", "provider", "coremlCache", "note"}`).
+    /// "error", "provider", "coremlCache", "note", "renderSize"}`).
     #[arg(long, value_name = "ADDON_ID")]
     prepare_ai_model: Option<String>,
+
+    /// With `--prepare-ai-model colorize-ddcolor`: the render size (the
+    /// Colourisation panel's value, rounded as a job rounds it; default 512).
+    #[arg(long, value_name = "PIXELS", requires = "prepare_ai_model")]
+    render_size: Option<i32>,
 
     /// Print the audio restoration plan for the job in `--config` (the probes
     /// it makes, then every ffmpeg / DeepFilterNet argument list it would run)
@@ -331,7 +337,7 @@ fn main() -> ExitCode {
     }
 
     if let Some(id) = &args.prepare_ai_model {
-        return run_prepare_ai_model(id);
+        return run_prepare_ai_model(id, args.render_size);
     }
 
     if args.audio_plan {
@@ -654,11 +660,12 @@ fn run_probe_ai_runtime() -> ExitCode {
 
 /// Prepare an add-on model's Core ML cache (see `ai_model_prep`) and print
 /// the result as JSON to stdout.
-fn run_prepare_ai_model(id: &str) -> ExitCode {
+fn run_prepare_ai_model(id: &str, render_size: Option<i32>) -> ExitCode {
     let json = match dependency_locator::DependencyLocator::new() {
         Ok(deps) => match (deps.vspipe_path(), script_generator::ScriptGenerator::pipe_source_dir()) {
             (Ok(vspipe), Ok(templates)) => ai_model_prep::prepare(
                 id,
+                render_size,
                 &deps.addons_dir(),
                 deps.platform_suffix(),
                 &vspipe,
