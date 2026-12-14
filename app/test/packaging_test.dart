@@ -314,7 +314,7 @@ print(json.dumps({"wanted": sorted(wanted), "unresolved": unresolved}))
           '{"wanted": ["libmpv.so.1"], "unresolved": ["libmedia_kit_video_plugin.so needs libmissing.so.1"]}');
     });
 
-    test('the exclude list keeps glibc, the GPU and ALSA out, and not libmpv', () {
+    test('the exclude list keeps glibc, the GPU, ALSA and the JDK out, and not libmpv', () {
       final patterns = _read(root, ['packaging', 'linux', 'bundle-libs-exclude.txt'])
           .split('\n')
           .map((l) => l.trim())
@@ -324,7 +324,9 @@ print(json.dumps({"wanted": sorted(wanted), "unresolved": unresolved}))
           RegExp('^${RegExp.escape(pat).replaceAll(r'\*', '.*')}\$').hasMatch(soname));
       for (final name in ['libc.so.6', 'ld-linux-x86-64.so.2', 'libGL.so.1',
           'libEGL.so.1', 'libvulkan.so.1', 'libdrm.so.2', 'libva.so.2',
-          'libasound.so.2', 'libX11.so.6', 'libwayland-client.so.0']) {
+          'libasound.so.2', 'libX11.so.6', 'libwayland-client.so.0',
+          // libdartjni.so links the runner's JDK (1.10.0 release build).
+          'libjvm.so']) {
         expect(excluded(name), isTrue, reason: name);
       }
       for (final name in ['libmpv.so.1', 'libmpv.so.2', 'libavcodec.so.58',
