@@ -300,6 +300,12 @@ Future<VspipeRun> runVspipe(
   }
   if (!gone) {
     await ProcessTree.killTree(process, ProcessSignal.sigkill);
+    // Also vspipe itself, directly (TerminateProcess on Windows): taskkill
+    // can answer "not found" (128, which killTree takes as done) for a
+    // process already in its exit, and then nothing terminated it. The
+    // nightly's six "still there" kills were all through taskkill, while a
+    // TerminateProcess ended a held vspipe at once (task #159).
+    process.kill(ProcessSignal.sigkill);
     gone = await process.exitCode
         .then((_) => true)
         .timeout(_killWait, onTimeout: () => false);

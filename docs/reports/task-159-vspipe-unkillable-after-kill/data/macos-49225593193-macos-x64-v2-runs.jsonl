@@ -1,0 +1,16 @@
+{"slot": 1, "run": 1, "vspipe_exit_s": 0.06, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 130.1}
+{"slot": 0, "run": 1, "vspipe_exit_s": 0.16, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 130.4}
+{"slot": 1, "run": 2, "vspipe_exit_s": 0.39, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 78.1}
+{"slot": 0, "run": 2, "vspipe_exit_s": 0.2, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 78.5}
+{"slot": 1, "run": 3, "vspipe_exit_s": 0.81, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 94.9}
+{"slot": 0, "run": 3, "vspipe_exit_s": 0.2, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 94.4}
+{"slot": 1, "run": 4, "vspipe_exit_s": null, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 127.0}
+{"slot": 0, "run": 4, "vspipe_exit_s": 0.15, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 127.0}
+{"slot": 1, "run": 5, "vspipe_exit_s": null, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 135.2}
+{"slot": 0, "run": 5, "vspipe_exit_s": 0.22, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 135.4}
+{"slot": 1, "run": 6, "vspipe_exit_s": 0.32, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 95.7}
+{"slot": 0, "run": 6, "vspipe_exit_s": 0.32, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 95.3}
+{"slot": 0, "run": 7, "vspipe_exit_s": 0.29, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 61.4}
+{"slot": 1, "run": 7, "vspipe_exit_s": 0.11, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 62.0}
+{"slot": 0, "run": 8, "vspipe_exit_s": 0.28, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 53.8}
+{"slot": 1, "run": 8, "vspipe_exit_s": 0.21, "stuck": false, "killed_gone_s": null, "kill_states": null, "success": true, "error": null, "seconds": 53.2}

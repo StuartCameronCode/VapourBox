@@ -4829,8 +4829,9 @@ sigma slider moved the picture a seventh as far. macOS/Linux built
     written. **The stop resumes before it kills (task #159)**: on Windows
     `NtResumeProcess` (`Waitable::release`), then `RESUME_WAIT` (2 s) for
     vspipe to finish its own exit, and only then the kill and `KILL_WAIT`
-    (60 s). TerminateProcess against a Defender-held vspipe ended none in 10
-    s in any nightly; a resume ends the hold at once. A vspipe that outlives
+    (60 s). With Defender on, 21 of 21 guard stops were resumes that exited
+    by themselves (a TerminateProcess ended a held vspipe at once too; the
+    nightly's "still there" kills were the test twin's `taskkill`). A vspipe that outlives
     its kill never hangs the job, and fails it only when its output may be
     missing (`unkillable_fails`): after a clean final line with the encoder
     already finished it is a warning; while the encoder still waits for the

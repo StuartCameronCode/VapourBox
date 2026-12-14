@@ -1,0 +1,2 @@
+windows-x64   11 vspipe printed "Output 1 frames in … seconds" but had not exited 30s later; something had suspended it in its exit (Windows Defender does), so it was resumed and exited by itself (task #122, #159)
+windows-x64-v2   10 vspipe printed "Output 1 frames in … seconds" but had not exited 30s later; something had suspended it in its exit (Windows Defender does), so it was resumed and exited by itself (task #122, #159)

@@ -21,12 +21,13 @@
 //! whether any `Error:` line came before it.
 //!
 //! The stop resumes before it kills (task #159). A process held that way is
-//! already inside `NtTerminateProcess` with its last thread suspended, and a
-//! TerminateProcess against it did not end one within 10 s in any nightly
-//! (6 of 6, 2026-11-30 to 12-07), while `NtResumeProcess` let 347 of 347 exit
-//! by themselves within 0.02 s (task #122's run 2). So [`stop_overdue`]
-//! first [`Waitable::release`]s the process and gives it [`RESUME_WAIT`],
-//! and only then kills it and waits [`KILL_WAIT`] for it to go
+//! already inside `NtTerminateProcess` with its last thread suspended;
+//! `NtResumeProcess` lets it finish its own exit, with its own status (347 of
+//! 347 in task #122's run 2; with the guard, 21 of 21 stops in 600 previews).
+//! So [`stop_overdue`] first [`Waitable::release`]s the process and gives it
+//! [`RESUME_WAIT`], and only then kills it and waits [`KILL_WAIT`] for it to
+//! go. The kill stays as the fallback for a vspipe stuck any other way; a
+//! TerminateProcess ended the one held vspipe it was tried on at once
 //! (docs/reports/task-159-vspipe-unkillable-after-kill).
 
 use std::io;
