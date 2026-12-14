@@ -11063,3 +11063,45 @@ fn test_277_noise_reduction_contra_sharpen() {
     assert!(script_for(NoiseReductionMethod::SmDegrain, true, 0).contains("_nr_presharp_src, rep=1)"));
     assert!(script_for(NoiseReductionMethod::SmDegrain, true, 99).contains("_nr_presharp_src, rep=24)"));
 }
+
+/// Task #158: zsmooth's Cnr4 scales its luma to the chroma size inside the
+/// plugin, per field on a field-flagged clip, so a 4:2:0 frame 2 mod 4 high
+/// (96x66, 720x486) has a last luma row nothing wrote, which Cnr4 used as a
+/// table index (0xC0000005 on Windows). Cnr4 runs through run_within with
+/// its contract (pads such frames to whole field chroma rows), and SCDetect
+/// stays outside it, on the unpadded picture. Both scripts.
+#[test]
+fn test_278_cnr4_runs_within_its_contract() {
+    create_output_dir();
+    let mut job = create_base_job("test_278_cnr4_within");
+    job.qtgmc_parameters.enabled = false;
+    job.processing_pipeline = Some(ProcessingPipeline {
+        deinterlace: QTGMCParameters { enabled: false, ..Default::default() },
+        chroma_denoise: ChromaDenoiseParameters {
+            enabled: true,
+            method: ChromaDenoiseMethod::Cnr4,
+            ..Default::default()
+        },
+        ..ProcessingPipeline::default()
+    });
+    let (encode, preview) = generate_both_scripts(&job);
+    for (name, script) in [("encode", &encode), ("preview", &preview)] {
+        let scd = script.find("clip = core.misc.SCDetect(clip)").unwrap_or_else(|| panic!("{name}: no SCDetect"));
+        let def = script.find("def _cnr4(c):").unwrap_or_else(|| panic!("{name}: no _cnr4"));
+        let call = script.find("core.zsmooth.Cnr4(\n        c,").unwrap_or_else(|| panic!("{name}: Cnr4 not called on _cnr4's argument"));
+        let within = script
+            .find("clip = _pf.run_within(clip, 'zsmooth.Cnr4', _cnr4, label='Chroma Denoise')")
+            .unwrap_or_else(|| panic!("{name}: Cnr4 is not run through its contract"));
+        assert!(scd < def && def < call && call < within, "{name}: SCDetect, _cnr4, Cnr4, run_within out of order");
+        assert_eq!(script.matches("core.zsmooth.Cnr4(").count(), 1, "{name}: one Cnr4 call");
+    }
+    let formats = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates/plugin_formats.py"),
+    )
+    .expect("read plugin_formats.py")
+    .replace("\r\n", "\n");
+    assert!(
+        formats.contains("'zsmooth.Cnr4': Contract(depths=ALL_DEPTHS, height_step=CHROMA, field_based_only=True),"),
+        "Cnr4's contract must pad field-flagged frames to whole field chroma rows"
+    );
+}

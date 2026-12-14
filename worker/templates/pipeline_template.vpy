@@ -1456,15 +1456,24 @@ clip = core.zsmooth.CCD(
 #
 # 2. It rejects 4:1:1 ("must be integer YUV420, YUV422, YUV440, or YUV444"),
 #    which the top of the script converts to 4:2:2 before any pass (task #48).
+#
+# Through run_within (task #158): Cnr4 scales its luma to the chroma size
+# itself, and on a field-flagged 4:2:0 frame 2 mod 4 high (96x66, 720x486)
+# that leaves the last luma row unwritten, which it then uses as a table
+# index (0xC0000005 on Windows). The contract pads such frames to whole field
+# chroma rows; every other frame runs as before. SCDetect stays outside, so
+# the scene-change decisions are the unpadded picture's.
 clip = core.misc.SCDetect(clip)
-clip = core.zsmooth.Cnr4(
-    clip,
-    sense={{CNR4_SENSE}},
-    str={{CNR4_STRENGTH}},
-    radius={{CNR4_RADIUS}},
-    tmode={{CNR4_TMODE}},
-    wmode={{CNR4_WMODE}},
-)
+def _cnr4(c):
+    return core.zsmooth.Cnr4(
+        c,
+        sense={{CNR4_SENSE}},
+        str={{CNR4_STRENGTH}},
+        radius={{CNR4_RADIUS}},
+        tmode={{CNR4_TMODE}},
+        wmode={{CNR4_WMODE}},
+    )
+clip = _pf.run_within(clip, 'zsmooth.Cnr4', _cnr4, label='Chroma Denoise')
 {{/CHROMA_DENOISE_CNR4}}
 {{/CHROMA_DENOISE}}
 

@@ -66,6 +66,18 @@ CONTRACTS = {
     # So a field-flagged 4:2:0 frame 2 mod 4 high (720x486) is padded to
     # whole field chroma rows; nothing refuses it, so the probe has no row.
     'havsfunc.LUTDeRainbow': Contract(depths=(8, 10), height_step=CHROMA, field_based_only=True),
+    # zsmooth's Cnr4 does the same inside the plugin (task #158): it scales
+    # its luma to the chroma size with resize.Bilinear, per field on a
+    # field-flagged clip, so at 96x66 4:2:0 the 33rd luma row is never
+    # written. Cnr4 then looks each luma difference up in a 256-entry table
+    # (the difference >> (depth - 8), unchecked in its release build), so
+    # at 10 or 12 bits a garbage row indexes up to 16 KB past the table:
+    # the output changed with the allocator's fill, and on Windows vspipe
+    # died with 0xC0000005 whenever the read crossed into an unmapped page
+    # (the nightly format sweep, AMD Zen 3 runners with the v2 bundle).
+    # Same treatment as LUTDeRainbow; nothing refuses it, so the probe has
+    # no row.
+    'zsmooth.Cnr4': Contract(depths=ALL_DEPTHS, height_step=CHROMA, field_based_only=True),
     # Whole field chroma rows (task #57): a 4:2:0 frame whose height is 2 mod
     # 4 (720x486) has an odd number of chroma rows. QTGMC and MCTD split it
     # into fields (SeparateFields) whatever the flag; the rest resample a
