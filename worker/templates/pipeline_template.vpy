@@ -1432,13 +1432,20 @@ _ccd_scale = max(1.0, clip.height / {{CCD_REFERENCE_HEIGHT}}.0)
 {{#CCD_SCALE_EXPLICIT}}
 _ccd_scale = {{CCD_SCALE}}
 {{/CCD_SCALE_EXPLICIT}}
-clip = core.zsmooth.CCD(
-    clip,
-    threshold={{CCD_THRESHOLD}},
-    temporal_radius={{CCD_TEMPORAL_RADIUS}},
-    points={{CCD_POINTS}},
-    scale=_ccd_scale,
-)
+# Through run_within (task #158): CCD, like Cnr4 below, scales its luma to the
+# chroma size itself, and on a field-flagged 4:2:0 frame 2 mod 4 high that
+# leaves the last luma row unwritten, which it then reads (its output changed
+# run to run). The contract pads such frames to whole field chroma rows; every
+# other frame runs as before. The scale is the unpadded picture's, from above.
+def _ccd(c):
+    return core.zsmooth.CCD(
+        c,
+        threshold={{CCD_THRESHOLD}},
+        temporal_radius={{CCD_TEMPORAL_RADIUS}},
+        points={{CCD_POINTS}},
+        scale=_ccd_scale,
+    )
+clip = _pf.run_within(clip, 'zsmooth.CCD', _ccd, label='Chroma Denoise')
 {{/CHROMA_DENOISE_CCD}}
 {{#CHROMA_DENOISE_CNR4}}
 # Cnr4 — temporal chroma denoise, gated on luma motion. A different failure mode

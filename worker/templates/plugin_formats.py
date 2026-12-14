@@ -75,9 +75,12 @@ CONTRACTS = {
     # the output changed with the allocator's fill, and on Windows vspipe
     # died with 0xC0000005 whenever the read crossed into an unmapped page
     # (the nightly format sweep, AMD Zen 3 runners with the v2 bundle).
-    # Same treatment as LUTDeRainbow; nothing refuses it, so the probe has
-    # no row.
+    # Same treatment as LUTDeRainbow (the probe finds no cell it refuses:
+    # the fault raises nothing). zsmooth's CCD scales its luma the same way
+    # and reads the same row (its output changed in 1 run in 12 at 96x66
+    # 10-bit; it looks nothing up by it, so no crash): the same contract.
     'zsmooth.Cnr4': Contract(depths=ALL_DEPTHS, height_step=CHROMA, field_based_only=True),
+    'zsmooth.CCD': Contract(depths=ALL_DEPTHS, height_step=CHROMA, field_based_only=True),
     # Whole field chroma rows (task #57): a 4:2:0 frame whose height is 2 mod
     # 4 (720x486) has an odd number of chroma rows. QTGMC and MCTD split it
     # into fields (SeparateFields) whatever the flag; the rest resample a
