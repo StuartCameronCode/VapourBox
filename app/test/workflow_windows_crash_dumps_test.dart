@@ -86,6 +86,13 @@ void main() {
     expect(text, contains('DumpFolder'));
     expect(text, contains('VAPOURBOX_DUMP_DIR'), reason: 'print-crash-reports.py reads it');
     expect(text.trimRight(), endsWith('exit 0'));
+    // A minidump, never a full one: MiniDumpWithFullMemory (0x2) would write
+    // a vspipe's whole frame cache, hundreds of MB per crash.
+    final flags = RegExp(r'CustomDumpFlags\s+-PropertyType\s+DWord\s+-Value\s+0x([0-9a-fA-F]+)')
+        .firstMatch(text);
+    expect(flags, isNotNull, reason: 'CustomDumpFlags not found');
+    expect(int.parse(flags!.group(1)!, radix: 16) & 0x2, 0,
+        reason: 'CustomDumpFlags includes MiniDumpWithFullMemory');
   });
 
   test('the check finds a Windows test job without dumps', () {

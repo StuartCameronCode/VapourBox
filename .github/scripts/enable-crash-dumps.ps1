@@ -19,12 +19,13 @@ try {
         New-Item -Path $key -Force | Out-Null
         New-ItemProperty -Path $key -Name DumpFolder -PropertyType ExpandString -Value $DumpDir -Force | Out-Null
         # 0 = custom: a minidump with every thread's stack, the faulting
-        # memory and the module list (CustomDumpFlags 0x1126:
-        # WithDataSegs | WithHandleData | WithUnloadedModules |
-        # WithIndirectlyReferencedMemory | WithThreadInfo), a few MB where a
-        # full dump of a vspipe holding frames is hundreds.
+        # memory and the module list (CustomDumpFlags 0x1065:
+        # WithDataSegs 0x1 | WithHandleData 0x4 | WithUnloadedModules 0x20 |
+        # WithIndirectlyReferencedMemory 0x40 | WithThreadInfo 0x1000), a few
+        # MB where a full dump of a vspipe holding frames is hundreds. Never
+        # add WithFullMemory (0x2).
         New-ItemProperty -Path $key -Name DumpType -PropertyType DWord -Value 0 -Force | Out-Null
-        New-ItemProperty -Path $key -Name CustomDumpFlags -PropertyType DWord -Value 0x1126 -Force | Out-Null
+        New-ItemProperty -Path $key -Name CustomDumpFlags -PropertyType DWord -Value 0x1065 -Force | Out-Null
         New-ItemProperty -Path $key -Name DumpCount -PropertyType DWord -Value 10 -Force | Out-Null
     }
     # WER must not queue the report or show a dialog instead of writing it.
