@@ -7790,3 +7790,29 @@ The script logs what the image has (unzip, tar, 7-Zip) each run.
 `workflow_windows_unzip_test.dart` (push gate) fails on a Windows job that
 reaches flutter-action without it. Remove both once flutter-action ships #409
 or the image regains `unzip`.
+
+### Noise Reduction's "Restore detail" works, but gently (issue #312, 2026-12-14)
+
+The report: "Detail restore mode" showed with "Restore detail after
+denoising" off, under every method, and neither seemed to change the
+preview. The mode's schema entry had no `ui.visibleWhen`, so its
+advanced-only section always showed; it now has `{"contraSharpen": true}`.
+The controls themselves were wired up end to end (ContraSharpening after
+whichever denoiser runs) but untested. Measured on two fixtures (8 frames
+each, with and without σ 6 noise, 8 and 10 bit, SMDegrain Medium/Strong and
+DFTTest):
+
+- **On vs off moves luma 0.15–0.68 levels on average**, p99 1.75–4.25, up to
+  40 on single edge samples: a slight crispening of edges, hard to see at
+  panel size. The descriptions now say so and suggest 1:1.
+- **The mode matters even less**: modes 1, 4 and 24 are within 0.16 levels of
+  the default 13.
+- **Mode 0 is excluded** (slider 1–24; clamped in the worker,
+  `contra_sharpen_effective_rep`, and the converter): Repair mode 0 copies the
+  sharpening term without limiting it to what the denoise removed, breaking
+  the control's "cannot invent detail".
+- A correction to the plan's first look: SMDegrain "removing nothing" from a
+  noisy clip was havsfunc's defaults without a prefilter; the app's settings
+  (`prefilter=2`) remove 3.5–6.8 levels.
+
+Report: [docs/reports/issue-312-detail-restore](reports/issue-312-detail-restore/index.html).
