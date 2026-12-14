@@ -277,6 +277,43 @@ void main() {
           reason: 'before the AppImage copies the tree');
     });
 
+    // The 1.10.0 release build failed here: Flutter's plugins keep the build
+    // tree's RUNPATH, so ldd found libflutter_linux_gtk.so in
+    // app/linux/flutter/ephemeral/, outside the package, and the script took
+    // it for a system library with no Ubuntu package.
+    test('a library the bundle already holds is never copied, wherever ldd finds it',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('bundle_libs_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final lib = Directory(p.join(tmp.path, 'pkg', 'lib'))..createSync(recursive: true);
+      for (final n in ['libflutter_linux_gtk.so', 'libmedia_kit_video_plugin.so']) {
+        File(p.join(lib.path, n)).writeAsStringSync('stub');
+      }
+      final script = p.join(root, 'Scripts', 'bundle-linux-libs.py');
+      const probe = r'''
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("b", sys.argv[1])
+b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
+pkg = sys.argv[2]
+seed = pkg + "/lib/libmedia_kit_video_plugin.so"
+deps = {seed: {
+  "libflutter_linux_gtk.so": "/build/app/linux/flutter/ephemeral/libflutter_linux_gtk.so",
+  "libmpv.so.1": "/usr/lib/x86_64-linux-gnu/libmpv.so.1",
+  "libgtk-3.so.0": "/usr/lib/x86_64-linux-gnu/libgtk-3.so.0",
+  "libc.so.6": "/lib/x86_64-linux-gnu/libc.so.6",
+  "libmissing.so.1": None}}
+wanted, unresolved = b.select_libraries(pkg, [seed], {"libgtk-3.so.0"}, ["libc.so*"],
+                                        lambda s: deps[s])
+print(json.dumps({"wanted": sorted(wanted), "unresolved": unresolved}))
+''';
+      final python = Platform.isWindows ? 'python' : 'python3';
+      final r = await Process.run(
+          python, ['-I', '-c', probe, script, p.join(tmp.path, 'pkg')]);
+      expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+      expect(r.stdout.toString().trim(),
+          '{"wanted": ["libmpv.so.1"], "unresolved": ["libmedia_kit_video_plugin.so needs libmissing.so.1"]}');
+    });
+
     test('the exclude list keeps glibc, the GPU and ALSA out, and not libmpv', () {
       final patterns = _read(root, ['packaging', 'linux', 'bundle-libs-exclude.txt'])
           .split('\n')
