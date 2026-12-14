@@ -214,7 +214,9 @@ class ParameterConverter {
         'td2PostMix': params.td2PostMix,
         'td2ChromaMotion': params.td2ChromaMotion,
         'contraSharpen': params.contraSharpen,
-        'contraSharpenRep': params.contraSharpenRep,
+        // 1-24, as the worker runs it (issue #312): 0 is Repair's unlimited
+        // copy, which an older pipeline may still carry.
+        'contraSharpenRep': params.contraSharpenRep.clamp(1, 24),
         'method': method,
         'smDegrainTr': params.smDegrainTr,
         'smDegrainThSAD': params.smDegrainThSAD,

@@ -67,7 +67,7 @@ Map<String, dynamic> _job(String name, ColorizeParameters? cz,
 }
 
 Future<String> _encode(String name, ColorizeParameters? cz,
-    {String? input, String pixFmt = 'yuv420p', double fps = 24}) async {
+    {String? input, String pixFmt = 'yuv420p', double fps = 24, Map<String, String> env = const {}}) async {
   final r = await WorkerHarness.runJob(_job(name, cz, input: input, pixFmt: pixFmt, fps: fps),
       label: name, timeout: const Duration(minutes: 25),
       // The Intel-Mac CI VMs are slow: on Core ML, CodeFormer's first frame
@@ -75,7 +75,7 @@ Future<String> _encode(String name, ColorizeParameters? cz,
       // worker's 600 s stall limit. Intel Macs run on the CPU since task #94
       // (Core ML's Metal compile could abort vspipe), which was faster there;
       // the budget is kept until the nightlies show the CPU's times.
-      extraEnv: const {'VAPOURBOX_STALL_TIMEOUT_SECS': '1200'});
+      extraEnv: {'VAPOURBOX_STALL_TIMEOUT_SECS': '1200', ...env});
   expect(r.success, isTrue, reason: '${r.error}\n${r.logs.reversed.take(30).toList().reversed.join('\n')}');
   // ignore: avoid_print
   print('  $name: ${r.duration.inMilliseconds / 1000}s for $_count frames');
@@ -220,4 +220,89 @@ void main() {
       expect(coloured, greaterThan(diff * 4), reason: 'the comparison cannot tell coloured from not');
     }
   }, timeout: const Timeout(Duration(minutes: 75)));
+
+  // Task #173: on Apple Silicon DDColor's compiled Core ML model is kept in
+  // the Core ML model cache, an entry per render size, built in advance by
+  // `--prepare-ai-model colorize-ddcolor --render-size N` (the app runs it
+  // when DDColor is chosen; three at once must all succeed, one building).
+  // A preview uses Core ML only from a ready entry, else the CPU as before;
+  // both must show the encode's picture. Render size 256 keeps the compile
+  // and the entry small. Timings are printed for
+  // docs/reports/task-173-ddcolor-coreml-cache.
+  test('DDColor\'s Core ML model cache: per render size, built in advance, previews use it', () async {
+    final cache = Directory(p.join(_dir, 'coreml-cache'));
+    if (await cache.exists()) await cache.delete(recursive: true);
+    await cache.create(recursive: true);
+    const cz = ColorizeParameters(enabled: true, ddcolorRenderSize: 256);
+    final env = {'VAPOURBOX_COREML_CACHE_DIR': cache.path, 'VAPOURBOX_COREML_CACHE_MAX_MB': '4096',
+        'VAPOURBOX_STALL_TIMEOUT_SECS': '1200'};
+    const frame = _start + 5;
+    Future<(PreviewResult, double)> preview() async {
+      final sw = Stopwatch()..start();
+      final r = await WorkerHarness.runPreview(_job('cz_cache', cz, trimmed: false), frame: frame,
+          timeout: const Duration(minutes: 20), extraEnv: env);
+      return (r, sw.elapsedMilliseconds / 1000);
+    }
+
+    final (cold, coldSecs) = await preview();
+    expect(cold.success, isTrue, reason: cold.errorTail);
+    final arm = WorkerHarness.platform == 'macos-arm64';
+    if (arm) {
+      expect(cold.logs, contains('on CPUExecutionProvider (its Core ML model for 256x256 is not in the Core ML '
+          'model cache yet)'));
+    }
+    expect(cache.listSync(), isEmpty, reason: 'a preview never builds an entry');
+
+    final sw = Stopwatch()..start();
+    final preps = await Future.wait([
+      for (var i = 0; i < 3; i++)
+        Process.run(WorkerHarness.workerPath, ['--prepare-ai-model', 'colorize-ddcolor', '--render-size', '256'],
+            environment: {...WorkerHarness.workerEnv, ...env}),
+    ]);
+    final prepSecs = sw.elapsedMilliseconds / 1000;
+    final lines = [for (final r in preps) (r.stdout as String).trim().split('\n').last];
+    // ignore: avoid_print
+    print('  --prepare-ai-model x3 at once (${prepSecs}s):\n    ${lines.join('\n    ')}');
+    for (final l in lines) {
+      expect(l, allOf(contains('"prepared":true'), contains('"renderSize":256')));
+    }
+    if (!arm) {
+      // Core ML is Apple Silicon's only; elsewhere nothing is cached.
+      expect(cache.listSync(), isEmpty);
+      return;
+    }
+    expect(lines.where((l) => l.contains('"state":"built"')).length, 1, reason: lines.join('\n'));
+    expect(lines.where((l) => l.contains('"state":"loaded"')).length, 2, reason: lines.join('\n'));
+    final entries = cache.listSync().whereType<Directory>().map((d) => p.basename(d.path)).toList();
+    expect(entries.single, endsWith('-CPUAndGPU-256x256'));
+
+    final (warm, warmSecs) = await preview();
+    expect(warm.success, isTrue, reason: warm.errorTail);
+    expect(warm.logs, allOf(contains('on CoreMLExecutionProvider'), contains('Core ML model loaded from its cache')));
+    final a = await WorkerHarness.imageToRgb24(warm.png!, label: 'czc_warm');
+    final b = await WorkerHarness.imageToRgb24(cold.png!, label: 'czc_cold');
+    final cpuVsCoreMl = WorkerHarness.meanAbsDiff(a, b);
+
+    final out = await _encode('cz_cache_enc', cz, env: env);
+    final encoded = await WorkerHarness.previewFrameRgb24(out, frame - _start, label: 'czc_enc');
+    final warmVsEncode = WorkerHarness.meanAbsDiff(a, encoded);
+    final coldVsEncode = WorkerHarness.meanAbsDiff(b, encoded);
+    // ignore: avoid_print
+    print('  preview on the CPU ${coldSecs}s, on Core ML from the cache ${warmSecs}s; '
+        'CPU vs Core ML preview $cpuVsCoreMl, Core ML preview vs encode $warmVsEncode, '
+        'CPU preview vs encode $coldVsEncode');
+    expect(warmVsEncode, lessThan(0.5), reason: 'the cached preview shows a different picture');
+    expect(coldVsEncode, lessThan(0.5), reason: 'the CPU preview shows a different picture');
+
+    // Another render size opens an entry of its own, never this one.
+    final (other, _) = await () async {
+      final r = await WorkerHarness.runPreview(
+          _job('cz_cache', const ColorizeParameters(enabled: true, ddcolorRenderSize: 288), trimmed: false),
+          frame: frame, timeout: const Duration(minutes: 20), extraEnv: env);
+      return (r, 0);
+    }();
+    expect(other.success, isTrue, reason: other.errorTail);
+    expect(other.logs, contains('Core ML model for 288x288 is not in the Core ML model cache yet'));
+    await cache.delete(recursive: true);
+  }, timeout: const Timeout(Duration(minutes: 60)));
 }

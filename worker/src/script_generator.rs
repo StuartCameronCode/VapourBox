@@ -1321,7 +1321,7 @@ impl ScriptGenerator {
                 script = script.replace("{{/NR_POST_CONTRASHARP}}", "");
                 script = script.replace(
                     "{{NR_POST_CONTRASHARP_REP}}",
-                    &nr.contra_sharpen_rep.to_string(),
+                    &nr.contra_sharpen_effective_rep().to_string(),
                 );
             } else {
                 script = remove_block("{{#NR_POST_CONTRASHARP}}", "{{/NR_POST_CONTRASHARP}}", script);

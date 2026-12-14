@@ -50,15 +50,27 @@ import plugin_formats
 
 MODELS = ("ddcolor", "deoldify")
 
-# Models a preview (preview=True) runs on the CPU. Core ML compiles DDColor's
-# transformer for 50-80 s when a session is created, which happens in every
-# vspipe process, and a preview is a process of its own that colours only
-# 2r+1 frames (0.8 s each on the CPU at 512). DeOldify compiles in about 5 s
-# and is 6x slower on the CPU, so it keeps the preferred provider. The two
+# Models a preview (preview=True) runs on the CPU unless their compiled Core
+# ML model is ready in the app's cache. Core ML compiles DDColor's transformer
+# for 50-80 s when a session is created, which happens in every vspipe
+# process, and a preview is a process of its own that colours only 2r+1
+# frames (0.8 s each on the CPU at 512). DeOldify compiles in about 5 s and is
+# 6x slower on the CPU, so it keeps the preferred provider. The two
 # providers' outputs differ by under 0.001 of a CIELAB unit. Measured in
 # docs/reports/2026-11-colourisation. This decides only on Apple Silicon:
 # Intel Macs run every model on the CPU (ai_runtime.cpu_reason, task #94).
 PREVIEW_ON_CPU = {"ddcolor": True, "deoldify": False}
+
+# DDColor's compiled Core ML model goes in the app's Core ML model cache
+# (ai_runtime, an entry per render size, ~0.9 GB each; task #173): an encode
+# builds or loads it, a preview uses it only when it is ready
+# (ai_runtime.coreml_cache_ready) and otherwise runs on the CPU as above, and
+# the app builds it in the background when DDColor is chosen
+# (`vapourbox-worker --prepare-ai-model colorize-ddcolor --render-size N`).
+# On the CPU and GPU only, as CodeFormer: with the Neural Engine allowed a
+# cached load re-specialises for it. Measured in
+# docs/reports/task-173-ddcolor-coreml-cache.
+COREML_SETTINGS = {"ddcolor": {"coreml_units": "CPUAndGPU", "coreml_cache": True}}
 
 # Temporal smoothing: neighbours are compared on the render-size luma,
 # averaged over MOTION_BLOCK x MOTION_BLOCK blocks; where a neighbour's block
@@ -81,6 +93,44 @@ LAB_F = 0.206893  # 6/29: the threshold on f
 
 # The runner of the most recent colorize() call, for diagnostics.
 last_runner = None
+
+
+def render_square(model, render_size):
+    """The square size `model` runs at for `render_size`: a multiple of 32
+    (DDColor) or 16 (DeOldify), rounded down, at least one step."""
+    step = 32 if model == "ddcolor" else 16
+    return max(step, int(render_size) // step * step)
+
+
+def colorize_runner(model, model_path, size, preview=False):
+    """The ai_runtime.Runner `model` colours with at `size`, and why a
+    preview runs it on the CPU (or None): the one place its session settings
+    are chosen, so prepare() fills the cache entry a job then reads."""
+    settings = COREML_SETTINGS.get(model, {})
+    dims = {"height": size, "width": size}
+    units, cache = settings.get("coreml_units"), settings.get("coreml_cache")
+    force_cpu, why = False, None
+    if preview and PREVIEW_ON_CPU[model]:
+        ready = bool(cache) and ai_runtime.coreml_cache_ready(model_path, units, dims)
+        force_cpu = not ready
+        if force_cpu and ai_runtime.preferred_providers()[0] != ai_runtime.CPU_PROVIDER:
+            why = ("its Core ML model for %dx%d is not in the Core ML model cache yet" % (size, size)
+                   if ai_runtime.coreml_cache_root() else "the Core ML model cache is off")
+    runner = ai_runtime.Runner(model_path, force_cpu=force_cpu, dims=dims, coreml_units=units, coreml_cache=cache)
+    return runner, why
+
+
+def prepare(model, model_path, render_size):
+    """Create `model`'s session at `render_size` once, so its compiled Core ML
+    model is cached before the first job or preview needs it. Returns what
+    happened (provider, fallback, cache) for `vapourbox-worker
+    --prepare-ai-model`."""
+    if model not in MODELS:
+        raise ValueError("colorize: unknown model %r" % model)
+    size = render_square(model, render_size)
+    runner, _ = colorize_runner(model, model_path, size)
+    return {"provider": runner.provider, "fallback": runner.fallback, "coremlCache": runner.coreml_cache,
+            "note": runner.coreml_cache_note(), "renderSize": size}
 
 
 # See the identical helper in the two .vpy templates: VapourSynth's std.Expr
@@ -172,7 +222,8 @@ def colorize(
     either side each frame's colour is averaged with (0: none). `matrix` /
     `color_range` are the source's (zimg names; `matrix` may be a dict with
     the transfer and primaries, see `ai_runtime.zimg_args`). `preview`: the preview
-    script's call, which runs the models in PREVIEW_ON_CPU on the CPU.
+    script's call, which runs the models in PREVIEW_ON_CPU on the CPU unless
+    their compiled Core ML model is ready in the cache (COREML_SETTINGS).
     `motion_limit`: the neighbour-blend cut-off (the report compares it).
     """
     global last_runner
@@ -187,20 +238,24 @@ def colorize(
         raise ValueError("colorize needs a constant-format YUV clip")
     if model not in MODELS:
         raise ValueError("colorize: unknown model %r" % model)
-    step = 32 if model == "ddcolor" else 16
-    size = max(step, int(render_size) // step * step)
+    size = render_square(model, render_size)
     r = max(0, int(temporal_radius))
     strength = max(0.0, float(strength))
 
-    force_cpu = bool(preview) and PREVIEW_ON_CPU[model]
-    if ai_runtime.preferred_providers(force_cpu)[0] != ai_runtime.CPU_PROVIDER:
+    settings = COREML_SETTINGS.get(model, {})
+    if (not (bool(preview) and PREVIEW_ON_CPU[model])
+            and ai_runtime.preferred_providers()[0] != ai_runtime.CPU_PROVIDER
+            and not (settings.get("coreml_cache")
+                     and ai_runtime.coreml_cache_ready(model_path, settings.get("coreml_units"),
+                                                       {"height": size, "width": size}))):
         sys.stderr.write("Colourisation: preparing %s (the first frame can take a minute or two while the "
                          "model is compiled for this machine)\n" % model)
-    runner = ai_runtime.Runner(model_path, force_cpu=force_cpu, dims={"height": size, "width": size})
+    runner, why = colorize_runner(model, model_path, size, preview=bool(preview))
     last_runner = runner
     in_name = runner.get_inputs()[0].name
-    sys.stderr.write("Colourisation: %s at %dx%d on %s%s\n" % (
-        model, size, size, runner.provider, runner.provider_note()))
+    sys.stderr.write("Colourisation: %s at %dx%d on %s%s%s\n" % (
+        model, size, size, runner.provider, " (%s)" % why if why else runner.provider_note(),
+        runner.coreml_cache_note()))
 
     # The luma as a grey picture in [0, 1], and the model's square copy of it.
     luma = core.std.ShufflePlanes(clip, 0, vs.GRAY)

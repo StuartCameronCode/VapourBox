@@ -584,6 +584,17 @@ impl NoiseReductionParameters {
         }
     }
 
+    /// ContraSharpening's Repair mode, clamped to 1-24 (issue #312).
+    ///
+    /// `rgvs.Repair` refuses a mode above 24, and mode 0 copies the
+    /// sharpening difference unlimited, which is the opposite of what
+    /// "Restore detail" promises (it adds back no more than the denoise
+    /// removed). The panel offers 1-24; this keeps an old preset or a
+    /// hand-edited job within it too.
+    pub fn contra_sharpen_effective_rep(&self) -> i32 {
+        self.contra_sharpen_rep.clamp(1, 24)
+    }
+
     /// FFT3DFilter's temporal window, clamped to the 1-5 it implements.
     pub fn fft3d_effective_bt(&self) -> i32 {
         self.fft3d_bt.clamp(1, 5)
@@ -649,6 +660,20 @@ const MCDS_BLUR_MAX: f64 = 1.58;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contra_sharpen_rep_is_clamped_to_the_limited_repair_modes() {
+        let mut p = NoiseReductionParameters::default();
+        assert_eq!(p.contra_sharpen_effective_rep(), 13);
+        p.contra_sharpen_rep = 0;
+        assert_eq!(p.contra_sharpen_effective_rep(), 1);
+        p.contra_sharpen_rep = -3;
+        assert_eq!(p.contra_sharpen_effective_rep(), 1);
+        p.contra_sharpen_rep = 24;
+        assert_eq!(p.contra_sharpen_effective_rep(), 24);
+        p.contra_sharpen_rep = 99;
+        assert_eq!(p.contra_sharpen_effective_rep(), 24);
+    }
 
     #[test]
     fn test_default_parameters() {

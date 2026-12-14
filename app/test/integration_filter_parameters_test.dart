@@ -207,6 +207,29 @@ void main() {
 
   group('Filter Parameters End-to-End', () {
     // --- NOISE REDUCTION (SMDegrain) ---
+    // Issue #312: "Restore detail after denoising" and its mode, through the
+    // panel's own values and the converter, reach ContraSharpening.
+    test('noise_reduction: Restore detail (ContraSharpening) and its mode', () async {
+      loadSchema('noise_reduction');
+      final dyn = ParameterConverter.fromNoiseReduction(
+        const NoiseReductionParameters(enabled: true),
+      ).withValue('contraSharpen', true).withValue('contraSharpenRep', 7);
+      final typed = ParameterConverter.toNoiseReduction(dyn);
+      expect(typed.contraSharpen, isTrue);
+      expect(typed.contraSharpenRep, 7);
+      final script = await generateScriptViaWorker(
+          buildJob(testName: 'nr_contra_sharpen', noiseReduction: typed));
+      expect(script, contains('_nr_presharp_src = clip'));
+      expect(script,
+          contains('clip = haf.ContraSharpening(clip, _nr_presharp_src, rep=7)'));
+
+      final off = await generateScriptViaWorker(buildJob(
+          testName: 'nr_contra_sharpen_off',
+          noiseReduction: ParameterConverter.toNoiseReduction(
+              dyn.withValue('contraSharpen', false))));
+      expect(off, isNot(contains('ContraSharpening(')));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
     test('noise_reduction: SMDegrain params', () async {
       final schema = loadSchema('noise_reduction');
       final method = schema.methods.firstWhere((m) => m.id == 'smdegrain');

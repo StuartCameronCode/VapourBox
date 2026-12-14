@@ -195,10 +195,22 @@ class AddonsTabLabel extends StatelessWidget {
   }
 }
 
+/// What Settings says when the Core ML cache's limit is too small for the
+/// models in use (task #173).
+String coreMlLimitTooSmallText(CoreMlCacheService service) {
+  final need = service.neededBytes / (1024 * 1024 * 1024);
+  final limit = service.maxMb / 1024;
+  String gb(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+  return 'The models you are using need about ${gb(need)} GB; with a limit of ${gb(limit)} GB '
+      'one of them is prepared again each time. Choose a larger limit to keep them all.';
+}
+
 /// Settings → Add-ons → Core ML model cache (task #171), on Apple Silicon
 /// only: keep the models Core ML compiles for the graphics card on disk, up
 /// to a size shared by every model, so a job or preview does not compile them
-/// again (CodeFormer: 40–45 s on an M1, then under a second).
+/// again (CodeFormer: 40–45 s on an M1, then under a second; DDColor per
+/// render size, task #173). Says when the limit is too small for the models
+/// in use ([CoreMlCacheService.limitTooSmall]); advisory only.
 class CoreMlCacheSection extends StatefulWidget {
   final CoreMlCacheService? service;
   const CoreMlCacheSection({super.key, this.service});
@@ -264,10 +276,11 @@ class _CoreMlCacheSectionState extends State<CoreMlCacheSection> {
                 ),
                 Text(
                   'On this Mac, AI models run on the graphics card once Core ML has '
-                  'prepared them for it. Some take a long time to prepare (CodeFormer: '
-                  'about a minute) and would be prepared again for every preview and '
-                  'job. The cache keeps them prepared on disk, and CodeFormer is '
-                  'prepared in the background as soon as you choose it.',
+                  'prepared them for it. Some take a long time to prepare (CodeFormer '
+                  'and DDColor: about a minute) and would be prepared again for every '
+                  'preview and job. The cache keeps them prepared on disk (about 1 GB '
+                  'each; DDColor once per render size), and they are prepared in the '
+                  'background as soon as you choose them.',
                   style: theme.textTheme.bodySmall,
                 ),
                 const SizedBox(height: 8),
@@ -314,6 +327,29 @@ class _CoreMlCacheSectionState extends State<CoreMlCacheSection> {
                   'when a new one would not fit. A model is removed with its add-on.',
                   style: theme.textTheme.bodySmall,
                 ),
+                if (_service.limitTooSmall) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    key: const ValueKey('coreml-cache-too-small'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline, size: 16, color: theme.colorScheme.tertiary),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          coreMlLimitTooSmallText(_service),
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                      if (_service.suggestedMaxMb case final mb?)
+                        TextButton(
+                          key: const ValueKey('coreml-cache-raise'),
+                          onPressed: _service.enabled ? () => _service.setMaxMb(mb) : null,
+                          child: Text('Use ${_size(mb)}'),
+                        ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),

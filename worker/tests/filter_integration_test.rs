@@ -11019,3 +11019,47 @@ fn test_276_preview_clip_composite() {
     let s = std::fs::read_to_string(generator.generate(&forced).unwrap()).unwrap();
     assert!(s.contains("out_sar = 1.7777777777777777 * proc.height / proc.width"), "forced DAR");
 }
+
+/// Issue #312: "Restore detail after denoising" brackets whichever denoiser
+/// runs with havsfunc's ContraSharpening, its Repair mode clamped to 1-24.
+#[test]
+fn test_277_noise_reduction_contra_sharpen() {
+    create_output_dir();
+    let generator = ScriptGenerator::new().unwrap();
+    let script_for = |method: NoiseReductionMethod, on: bool, rep: i32| {
+        let mut job = create_base_job("test_277_contra_sharpen");
+        job.qtgmc_parameters.enabled = false;
+        job.processing_pipeline = Some(ProcessingPipeline {
+            deinterlace: QTGMCParameters { enabled: false, ..QTGMCParameters::default() },
+            noise_reduction: NoiseReductionParameters {
+                enabled: true,
+                method,
+                contra_sharpen: on,
+                contra_sharpen_rep: rep,
+                ..NoiseReductionParameters::default()
+            },
+            ..ProcessingPipeline::default()
+        });
+        std::fs::read_to_string(generator.generate(&job).unwrap()).unwrap()
+    };
+
+    for method in [NoiseReductionMethod::SmDegrain, NoiseReductionMethod::Bm3d] {
+        let s = script_for(method, true, 7);
+        let capture = s.find("_nr_presharp_src = clip").expect("the input is captured");
+        let call = s
+            .find("clip = haf.ContraSharpening(clip, _nr_presharp_src, rep=7)")
+            .unwrap_or_else(|| panic!("{method:?}: ContraSharpening with rep=7"));
+        assert!(capture < call, "{method:?}: captured before the denoise, applied after");
+        assert!(!s.contains("NR_POST_CONTRASHARP"), "{method:?}: every tag is removed");
+
+        let off = script_for(method, false, 7);
+        assert!(
+            !off.contains("ContraSharpening(") && !off.contains("_nr_presharp_src"),
+            "{method:?}: nothing when the box is off"
+        );
+    }
+
+    // Mode 0 (Repair's unlimited copy) and modes past 24 never reach the script.
+    assert!(script_for(NoiseReductionMethod::SmDegrain, true, 0).contains("_nr_presharp_src, rep=1)"));
+    assert!(script_for(NoiseReductionMethod::SmDegrain, true, 99).contains("_nr_presharp_src, rep=24)"));
+}

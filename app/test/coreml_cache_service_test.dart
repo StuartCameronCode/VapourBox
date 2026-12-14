@@ -1,10 +1,13 @@
-// Settings → Add-ons → Core ML model cache (task #171): the environment the
-// worker gets, the background build when CodeFormer is chosen, and cleanup.
+// Settings → Add-ons → Core ML model cache (tasks #171, #173): the
+// environment the worker gets, the background build when CodeFormer or
+// DDColor (per render size) is chosen, cleanup, and when the limit is too
+// small for the models in use (the Settings line and the one-time notice).
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vapourbox/models/colorize_parameters.dart';
 import 'package:vapourbox/models/face_restore_parameters.dart';
 import 'package:vapourbox/models/processing_pipeline.dart';
 import 'package:vapourbox/services/coreml_cache_service.dart';
@@ -12,6 +15,14 @@ import 'package:vapourbox/services/coreml_cache_service.dart';
 ProcessingPipeline _face(FaceRestoreModel model, {bool enabled = true}) => ProcessingPipeline(
       faceRestore: FaceRestoreParameters(enabled: enabled, model: model),
     );
+
+ProcessingPipeline _both({int size = 512, ColorizeModel model = ColorizeModel.ddcolor, bool face = true}) =>
+    ProcessingPipeline(
+      faceRestore: FaceRestoreParameters(enabled: face, model: FaceRestoreModel.codeFormer),
+      colorize: ColorizeParameters(enabled: true, model: model, ddcolorRenderSize: size),
+    );
+
+const _gb = 1024 * 1024 * 1024;
 
 void main() {
   late Directory dir;
@@ -55,8 +66,8 @@ void main() {
       directory: dir,
       platformId: 'macos-arm64',
       installed: (_) => true,
-      runPrepare: (id) async {
-        runs.add(id);
+      runPrepare: (t) async {
+        runs.add(t.key);
         return {'prepared': true, 'note': ', compiled'};
       },
     );
@@ -73,8 +84,8 @@ void main() {
 
   test('nothing is built where it does not apply, or with the cache off', () async {
     final runs = <String>[];
-    Future<Map<String, dynamic>> run(String id) async {
-      runs.add(id);
+    Future<Map<String, dynamic>> run(CoreMlTarget t) async {
+      runs.add(t.key);
       return {'prepared': true};
     }
 
@@ -136,5 +147,127 @@ void main() {
     expect(await prefix.exists(), isTrue);
     await s.clear();
     expect(await s.usageBytes(), 0);
+  });
+
+  test('DDColor is built once per render size; DeOldify never', () async {
+    final runs = <String>[];
+    final s = CoreMlCacheService.forTest(
+      directory: dir,
+      platformId: 'macos-arm64',
+      installed: (ids) {
+        expect(ids, containsAll(['ai-runtime']));
+        return true;
+      },
+      runPrepare: (t) async {
+        runs.add(t.key);
+        return {'prepared': true};
+      },
+    );
+    s.want(_both(model: ColorizeModel.deoldify, face: false));
+    await pumpEventQueue();
+    expect(runs, isEmpty);
+    s.want(_both(face: false));
+    s.want(_both(face: false));
+    s.want(_both(size: 384, face: false));
+    s.want(_both());
+    await pumpEventQueue();
+    expect(runs, ['colorize-ddcolor@512', 'colorize-ddcolor@384', 'face-codeformer']);
+    expect(s.stateOf('colorize-ddcolor', renderSize: 384), CoreMlPrepareState.ready);
+    expect(s.stateOf('colorize-ddcolor'), isNull);
+  });
+
+  test('the worker is asked for the render size', () {
+    expect(CoreMlCacheService.prepareArgs(const CoreMlTarget('face-codeformer')),
+        ['--prepare-ai-model', 'face-codeformer']);
+    expect(CoreMlCacheService.prepareArgs(const CoreMlTarget('colorize-ddcolor', 640)),
+        ['--prepare-ai-model', 'colorize-ddcolor', '--render-size', '640']);
+  });
+
+  group('a limit too small for the models in use', () {
+    CoreMlCacheService service(Map<String, int> bytes, {Set<String> tooLarge = const {}}) =>
+        CoreMlCacheService.forTest(
+          directory: dir,
+          platformId: 'macos-arm64',
+          installed: (_) => true,
+          runPrepare: (t) async => {
+            'prepared': true,
+            'coremlCache': {
+              'state': tooLarge.contains(t.key) ? 'too-large' : 'built',
+              'bytes': bytes[t.key] ?? 0,
+            },
+          },
+        );
+
+    test('is measured from the entries the current pipeline uses', () async {
+      final s = service({'face-codeformer': (0.9 * _gb).round(), 'colorize-ddcolor@512': (0.9 * _gb).round(),
+          'colorize-ddcolor@640': (0.9 * _gb).round()});
+      s.want(_both());
+      await pumpEventQueue();
+      expect(s.neededBytes, 2 * (0.9 * _gb).round());
+      expect(s.limitTooSmall, isFalse); // 2 GB holds both
+      s.want(_both(size: 640));
+      await pumpEventQueue();
+      expect(s.limitTooSmall, isFalse); // 512 is no longer in use
+      await s.setMaxMb(1024);
+      expect(s.limitTooSmall, isTrue);
+      expect(s.suggestedMaxMb, 2048);
+      s.want(_both(size: 640, face: false));
+      expect(s.limitTooSmall, isFalse);
+    });
+
+    test('an entry larger than the whole limit counts too', () async {
+      final s = service({'colorize-ddcolor@768': 3 * _gb}, tooLarge: {'colorize-ddcolor@768'});
+      s.want(_both(size: 768, face: false));
+      await pumpEventQueue();
+      expect(s.limitTooSmall, isTrue);
+      expect(s.suggestedMaxMb, 4096);
+    });
+
+    test('the main window\'s notice is taken once, saved, and again only after lowering the limit', () async {
+      final s = service({'face-codeformer': _gb, 'colorize-ddcolor@512': _gb + 1});
+      expect(s.takeLimitNotice(), isFalse); // nothing in use yet
+      s.want(_both());
+      await pumpEventQueue();
+      expect(s.limitTooSmall, isTrue);
+      expect(s.takeLimitNotice(), isTrue);
+      expect(s.takeLimitNotice(), isFalse);
+      await pumpEventQueue();
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('coremlCacheLimitNoticeShown'), isTrue);
+      await s.setMaxMb(4096);
+      expect(s.limitTooSmall, isFalse);
+      expect(s.takeLimitNotice(), isFalse);
+      await s.setMaxMb(1024);
+      expect(prefs.getBool('coremlCacheLimitNoticeShown'), isFalse);
+      expect(s.takeLimitNotice(), isTrue);
+    });
+
+    test('says nothing with the cache off', () async {
+      final s = service({'colorize-ddcolor@512': 3 * _gb}, tooLarge: {'colorize-ddcolor@512'});
+      s.want(_both(face: false));
+      await pumpEventQueue();
+      expect(s.limitTooSmall, isTrue);
+      await s.setEnabled(false);
+      expect(s.limitTooSmall, isFalse);
+      expect(s.takeLimitNotice(), isFalse);
+    });
+  });
+
+  test('removing DDColor\'s add-on deletes every render size\'s entry', () async {
+    final addons = Directory(p.join(dir.path, 'addons'));
+    final cache = Directory(p.join(dir.path, 'cache'));
+    final s = CoreMlCacheService.forTest(directory: cache, platformId: 'macos-arm64');
+    final model = p.join(addons.path, 'colorize-ddcolor', 'colorize-ddcolor-tiny.onnx');
+    final entries = <Directory>[];
+    for (final size in [384, 512]) {
+      final d = Directory(p.join(cache.path, 'colorize-ddcolor-tiny-1-2-CPUAndGPU-${size}x$size', '9'));
+      await d.create(recursive: true);
+      await File(p.join(d.path, 'model.txt')).writeAsString(model);
+      entries.add(d.parent);
+    }
+    await s.clearForAddon(addons, 'colorize-ddcolor');
+    for (final e in entries) {
+      expect(await e.exists(), isFalse, reason: e.path);
+    }
   });
 }

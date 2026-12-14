@@ -7769,6 +7769,31 @@ builds CodeFormer's entry in the background when it is chosen
 
 Report: [docs/reports/task-171-codeformer-apple-silicon](reports/task-171-codeformer-apple-silicon/index.html).
 
+### DDColor uses the Core ML model cache, an entry per render size (task #173, 2026-12-14)
+
+Core ML compiled DDColor for 50–80 s in every vspipe process, so previews ran
+it on the CPU, and the 2026-11 colourisation report called the cache "not
+used" (a cached load took 14.5 s, and the key ignores the render size).
+
+- **Under `CPUAndGPU` a cached load takes 0.2–0.8 s** at 256–768 (compile
+  49–52 s), output identical to the compile's and to `ALL`'s, same speed;
+  `ALL` compiles in 80 s and still takes 16 s cached. 868–947 MB an entry.
+- **ORT's key is the path, not the free dimensions**: a 512 entry opened at
+  384 or 640 creates its session in 0.3 s and then fails every run. Entries
+  are now named `-<h>x<w>` when a session fixes `dims`; pruning removes only
+  another identity of the same file.
+- **A preview never compiles**: it uses Core ML only from a ready entry
+  (`ai_runtime.coreml_cache_ready`), else the CPU as before. An encode
+  builds or loads it; the app builds it per render size when DDColor is
+  chosen (`--prepare-ai-model colorize-ddcolor --render-size N`).
+- **A full cache evicts silently** (the user's decision); a limit too small
+  for the entries in use is said in Settings → Add-ons and once in the main
+  window. No build with under 3 GB free.
+
+One M1 under load; other Apple Silicon not measured.
+
+Report: [docs/reports/task-173-ddcolor-coreml-cache](reports/task-173-ddcolor-coreml-cache/index.html).
+
 ### Windows runners lost `unzip`; Setup Flutter failed (task #172, 2026-12-13)
 
 From GitHub's Windows image `20261207` every job running
@@ -7819,3 +7844,29 @@ waiting for EOF.
     is now a warning, not a failed job.
 
 Report: [docs/reports/task-159-vspipe-unkillable-after-kill](reports/task-159-vspipe-unkillable-after-kill/index.html).
+
+### Noise Reduction's "Restore detail" works, but gently (issue #312, 2026-12-14)
+
+The report: "Detail restore mode" showed with "Restore detail after
+denoising" off, under every method, and neither seemed to change the
+preview. The mode's schema entry had no `ui.visibleWhen`, so its
+advanced-only section always showed; it now has `{"contraSharpen": true}`.
+The controls themselves were wired up end to end (ContraSharpening after
+whichever denoiser runs) but untested. Measured on two fixtures (8 frames
+each, with and without σ 6 noise, 8 and 10 bit, SMDegrain Medium/Strong and
+DFTTest):
+
+- **On vs off moves luma 0.15–0.68 levels on average**, p99 1.75–4.25, up to
+  40 on single edge samples: a slight crispening of edges, hard to see at
+  panel size. The descriptions now say so and suggest 1:1.
+- **The mode matters even less**: modes 1, 4 and 24 are within 0.16 levels of
+  the default 13.
+- **Mode 0 is excluded** (slider 1–24; clamped in the worker,
+  `contra_sharpen_effective_rep`, and the converter): Repair mode 0 copies the
+  sharpening term without limiting it to what the denoise removed, breaking
+  the control's "cannot invent detail".
+- A correction to the plan's first look: SMDegrain "removing nothing" from a
+  noisy clip was havsfunc's defaults without a prefilter; the app's settings
+  (`prefilter=2`) remove 3.5–6.8 levels.
+
+Report: [docs/reports/issue-312-detail-restore](reports/issue-312-detail-restore/index.html).
