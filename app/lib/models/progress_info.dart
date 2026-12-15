@@ -11,13 +11,23 @@ class ProgressInfo {
   final double eta;
   final String? phase;
 
+  /// Frames the encoder has written to the file. An encode's [frame] counts
+  /// the frames VapourSynth delivered (task #179), which run ahead of it by
+  /// the encoder's delay; null (an older worker, or any other phase) means
+  /// the same as [frame].
+  final int? encodedFrame;
+
   const ProgressInfo({
     required this.frame,
     required this.totalFrames,
     required this.fps,
     required this.eta,
     this.phase,
+    this.encodedFrame,
   });
+
+  /// Frames in the file: [encodedFrame], else [frame].
+  int get framesWritten => encodedFrame ?? frame;
 
   factory ProgressInfo.fromJson(Map<String, dynamic> json) =>
       _$ProgressInfoFromJson(json);
@@ -81,6 +91,7 @@ class WorkerMessage {
   final double? fps;
   final double? eta;
   final String? phase;
+  final int? encodedFrame;
   final String? level;
   final String? message;
   final bool? success;
@@ -93,6 +104,7 @@ class WorkerMessage {
     this.fps,
     this.eta,
     this.phase,
+    this.encodedFrame,
     this.level,
     this.message,
     this.success,
@@ -116,6 +128,7 @@ class WorkerMessage {
       fps: fps ?? 0.0,
       eta: eta ?? 0.0,
       phase: phase,
+      encodedFrame: encodedFrame,
     );
   }
 }

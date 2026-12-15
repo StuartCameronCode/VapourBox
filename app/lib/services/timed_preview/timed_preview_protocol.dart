@@ -135,8 +135,17 @@ class TimedPreviewLoad {
 class TimedPreviewStatus {
   final String clipId;
 
-  /// Seconds of the clip written to the file.
+  /// Seconds of the clip written to the file: what the player buffers on.
   final double encodedSeconds;
+
+  /// Seconds of the clip VapourSynth has processed (task #179): ahead of
+  /// [encodedSeconds] by the encoder's delay, and what the progress line
+  /// shows. Never less than [encodedSeconds].
+  final double processedSeconds;
+
+  /// The worker has reported its first progress: the pipeline is running
+  /// (and is working on the first frame while [processedSeconds] is 0).
+  final bool running;
 
   /// Encode speed against real time (1.0 = as fast as it plays).
   final double speed;
@@ -145,8 +154,13 @@ class TimedPreviewStatus {
   final double fps;
   final double eta;
 
-  /// The worker's phase (`audio` while Audio Restoration renders), or null.
+  /// The worker's phase (`audio` while Audio Restoration renders), the
+  /// controller's [waitingForSeekCheck], or null.
   final String? phase;
+
+  /// [phase] while the preview waits for the source's timestamp check
+  /// (task #55) before it can start.
+  static const waitingForSeekCheck = 'waiting-seek';
 
   /// The encode has finished and the file is whole.
   final bool complete;
@@ -157,17 +171,23 @@ class TimedPreviewStatus {
   const TimedPreviewStatus({
     required this.clipId,
     this.encodedSeconds = 0,
+    double? processedSeconds,
+    this.running = false,
     this.speed = 0,
     this.fps = 0,
     this.eta = 0,
     this.phase,
     this.complete = false,
     this.error,
-  });
+  }) : processedSeconds = processedSeconds == null || processedSeconds < encodedSeconds
+            ? encodedSeconds
+            : processedSeconds;
 
   Map<String, Object?> toMap() => {
         'clipId': clipId,
         'encodedSeconds': encodedSeconds,
+        'processedSeconds': processedSeconds,
+        'running': running,
         'speed': speed,
         'fps': fps,
         'eta': eta,
@@ -180,6 +200,8 @@ class TimedPreviewStatus {
       TimedPreviewStatus(
         clipId: m['clipId'] as String,
         encodedSeconds: (m['encodedSeconds'] as num?)?.toDouble() ?? 0,
+        processedSeconds: (m['processedSeconds'] as num?)?.toDouble(),
+        running: m['running'] as bool? ?? false,
         speed: (m['speed'] as num?)?.toDouble() ?? 0,
         fps: (m['fps'] as num?)?.toDouble() ?? 0,
         eta: (m['eta'] as num?)?.toDouble() ?? 0,

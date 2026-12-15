@@ -11,6 +11,7 @@ pub mod dvd_reader;
 pub mod filter_registry;
 pub mod filter_schema;
 pub mod pipeline_executor;
+pub mod encode_progress;
 pub mod partial_output;
 pub mod vspipe_exit;
 pub mod vspipe_failure;

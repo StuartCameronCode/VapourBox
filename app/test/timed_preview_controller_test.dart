@@ -97,12 +97,37 @@ void main() {
     await pumpEvents();
     final s = host.statuses.last;
     expect(s.encodedSeconds, closeTo(2, 1e-9));
+    expect(s.processedSeconds, closeTo(2, 1e-9));
+    expect(s.running, isTrue);
     expect(s.speed, closeTo(2, 1e-9));
     expect(s.complete, isFalse);
     await runner.succeed();
     expect(host.statuses.last.complete, isTrue);
     expect(host.statuses.last.encodedSeconds, 5);
     expect(controller.isEncoding, isFalse);
+  });
+
+  test('what VapourSynth processed and what the encoder wrote are kept apart '
+      '(task #179)', () async {
+    await controller.start(request());
+    runner.emitProgress(const ProgressInfo(
+        frame: 50, totalFrames: 125, fps: 2, eta: 37.5, encodedFrame: 25));
+    await pumpEvents();
+    final s = host.statuses.last;
+    expect(s.processedSeconds, closeTo(2, 1e-9));
+    expect(s.encodedSeconds, closeTo(1, 1e-9));
+    // The worker's first report, frame 0: running, nothing processed.
+    runner.emitProgress(const ProgressInfo(frame: 0, totalFrames: 125, fps: 0, eta: 0));
+    await pumpEvents();
+    expect(host.statuses.last.running, isTrue);
+    expect(host.statuses.last.processedSeconds, 0);
+    // Audio Restoration's percentage is not frames in the file.
+    runner.emitProgress(
+        const ProgressInfo(frame: 60, totalFrames: 100, fps: 0, eta: 0, phase: 'audio'));
+    await pumpEvents();
+    expect(host.statuses.last.encodedSeconds, 0);
+    expect(host.statuses.last.running, isFalse);
+    expect(host.statuses.last.phase, 'audio');
   });
 
   test('a failed encode tells the window why', () async {
@@ -120,9 +145,15 @@ void main() {
     }
     expect(host.loads, hasLength(1), reason: 'the window opens at once');
     expect(runner.started, isEmpty);
+    for (var i = 0; i < 100 && host.statuses.lastOrNull?.phase == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(host.statuses.last.phase, TimedPreviewStatus.waitingForSeekCheck,
+        reason: 'the window says what it waits for (task #179)');
     ready.complete();
     await started;
     expect(runner.started, hasLength(1));
+    expect(host.statuses.last.phase, isNull);
   });
 
   test('a new preview cancels the running one and deletes its file', () async {

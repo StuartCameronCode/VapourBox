@@ -18,6 +18,12 @@ pub struct ProgressInfo {
 
     /// Estimated time remaining in seconds
     pub eta: f64,
+
+    /// Frames the encoder has written, when it differs in meaning from
+    /// `frame` (an encode's `frame` counts frames VapourSynth delivered,
+    /// task #179). `None` = the same as `frame`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoded_frame: Option<i32>,
 }
 
 #[allow(dead_code)]
@@ -29,7 +35,14 @@ impl ProgressInfo {
             total_frames,
             fps,
             eta,
+            encoded_frame: None,
         }
+    }
+
+    /// The same, with the encoder's own count (see `encoded_frame`).
+    pub fn with_encoded(mut self, encoded: i32) -> Self {
+        self.encoded_frame = Some(encoded);
+        self
     }
 
     /// Progress as a fraction (0.0 to 1.0).
@@ -87,6 +100,9 @@ pub enum WorkerMessage {
         eta: f64,
         #[serde(skip_serializing_if = "Option::is_none")]
         phase: Option<String>,
+        /// Frames the encoder has written (task #179); absent = `frame`.
+        #[serde(rename = "encodedFrame", default, skip_serializing_if = "Option::is_none")]
+        encoded_frame: Option<i32>,
     },
 
     /// Log message
@@ -117,6 +133,7 @@ impl WorkerMessage {
             fps: info.fps,
             eta: info.eta,
             phase: None,
+            encoded_frame: info.encoded_frame,
         }
     }
 
@@ -128,6 +145,7 @@ impl WorkerMessage {
             fps: info.fps,
             eta: info.eta,
             phase: Some(phase.to_string()),
+            encoded_frame: info.encoded_frame,
         }
     }
 
@@ -232,6 +250,20 @@ impl ProcessingState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The encoder's count rides beside the frame only when given (task
+    /// #179), so every other progress message is unchanged on the wire.
+    #[test]
+    fn encoded_frame_is_sent_only_when_set() {
+        let plain = serde_json::to_string(&WorkerMessage::progress(&ProgressInfo::new(5, 10, 2.0, 2.5))).unwrap();
+        assert!(!plain.contains("encodedFrame"), "{plain}");
+        let both = serde_json::to_string(&WorkerMessage::progress(
+            &ProgressInfo::new(5, 10, 2.0, 2.5).with_encoded(3),
+        ))
+        .unwrap();
+        assert!(both.contains("\"encodedFrame\":3"), "{both}");
+        assert!(both.contains("\"frame\":5"), "{both}");
+    }
 
     #[test]
     fn test_progress_info() {

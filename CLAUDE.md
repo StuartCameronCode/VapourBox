@@ -149,6 +149,7 @@ VapourBox/
 | `worker/src/ffprobe_run.rs` | One ffprobe run whose answer decides a source fact: why it failed (status, stderr) and `retrying` (task #83) |
 | `worker/src/source_continuity.rs` | Timestamp resets in an MPEG-PS/TS: the rule (`ResetScanner`, one packet line at a time), `--scan-timestamps` (streamed, with progress), and the continuous same-container copy decoded instead (see "Source Frame Size") |
 | `worker/src/partial_output.rs` | A cancelled encode's partial output: its sound cut at its picture's end by a bounded stream-copy remux (task #157, see "Cancelling a Job Keeps the Partial Output") |
+| `worker/src/encode_progress.rs` | An encode's progress from the frames vspipe delivered (`-p`, split at `\r`) and the encoder's count: the monotonic frame, the rate measured past start-up, the ETA (task #179, see "Encode progress") |
 | `worker/src/vspipe_exit.rs` | A vspipe that printed its final line but does not exit: the final lines, the grace, the stop (resume, then kill), and when one that outlives its kill fails the job (see Debugging Tips #10) |
 | `worker/src/vspipe_failure.rs` | A failed encode's blame (encoder first, unless it only saw vspipe's empty pipe) and vspipe's stderr turned into the job error (see Debugging Tips #11) |
 | `worker/src/source_timing.rs` | A variable-frame-rate source's stored frames placed on the constant-rate grid (see "Variable Frame Rate Sources") |
@@ -739,6 +740,19 @@ Use `run_job_and_verify` when you want to confirm specific VapourSynth function 
    the pipe: a successful encode read as failed. `WorkerManager.exitAfterOutput`
    (bounded) does it in the app, `WorkerHarness.runJob` in the tests
    (`worker_exit_after_output_test.dart`).
+5. **Encode progress counts the frames VapourSynth delivered (task #179).**
+   The encode's vspipe runs with `-p`; its `Frame: N/M` updates end in
+   `\r`, so its stderr is read with `encode_progress::split_progress_lines`
+   (never `lossy_lines`, which would glue them to `Output N frames …` and
+   hide that line from `vspipe_exit`), and they are never logged or kept as
+   a failure's tail. `ProgressTracker` reports `frame = max(delivered,
+   encoded)`, never lower than the last, clamped to the total, from frame 0
+   (the app then knows the pipeline is running); the encoder's own count goes
+   beside it as `encodedFrame` (omitted when unset, so every other progress
+   message is unchanged). **No fps or ETA until 5 frames and 3 s past the
+   first delivered frame** (0 = "--"): ffmpeg's `fps=` averaged start-up in
+   and gave `fps 0.1, eta 2490 s`. The rate is a 10 s window. The queue and
+   the timed preview share it; the stall watchdog counts delivered frames.
 
 ---
 
@@ -2503,14 +2517,22 @@ sound, in a second window while it is written. Rules:
   `pipe_source.track_output` stays the last node (test_270). The encoder
   doubles a forced DAR (`preview_clip_aspect`), drops the grid crop, and
   flushes clusters every 0.5 s (`preview_clip_muxer_args`) so the file is
-  playable while written. test_276 and the `preview_clip` tests in
-  `pipeline_executor.rs`.
+  playable while written. x264 gets `rc-lookahead=0:sync-lookahead=0`
+  (`PREVIEW_CLIP_X264_PARAMS`, in field order's `-x264-params` when it has
+  one, since ffmpeg keeps only the last; task #179): `veryfast` alone held
+  27 frames before writing the first (13 s at the 2 fps of QTGMC + SPAN),
+  this holds 16, at 99% of the speed, 2–13% larger. **Never `-tune
+  zerolatency`**: it writes after 1, but fed slowly with the sound read from
+  a non-interleaved AVI on a network share it stopped writing (3 of 3 runs,
+  killed at 40 s; 6.5 s without it), and a real 5 s clip took 311 s instead
+  of 96 (docs/reports/task-179-timed-preview-progress). test_276 and the
+  `preview_clip` tests in `pipeline_executor.rs`.
 - **A preview clip ends at its window's length (`-t`), never `-shortest`
   (task #180).** `encode_end_args` is the one decision. `-shortest`'s sync
   queue held the processed frames while ffmpeg's scheduler held the sound
   input back, so the file stopped growing part-way (about 150 of 250 frames
-  behind, 5.5–7 s) and the player waited there. It froze in 15 of 15 runs
-  with a non-interleaved AVI on an SMB share and in 0 of 9 with `-t`, the
+  behind, 5.5–7 s) and the player waited there. It froze in 19 of 19 runs
+  with a non-interleaved AVI on an SMB share and in 0 of 14 with `-t`, the
   sound still read from the share. Neither `-thread_queue_size` nor
   `-max_interleave_delta` changed it. A queue encode's trim keeps
   `-shortest` (docs/reports/task-180-timed-preview-shortest-stall).
@@ -2563,6 +2585,21 @@ sound, in a second window while it is written. Rules:
   1 s past it; seeks are clamped to 0.5 s before it. mpv gives up (EOF) after
   ~2 s without data, so the model revives it with seek + play. Once complete,
   the length is the file's, not frames over rate.
+- **Two counts, two uses (task #179).** `TimedPreviewStatus.processedSeconds`
+  (the worker's `frame`, what VapourSynth delivered) drives the progress
+  line and the list's percentage; `encodedSeconds` (its `encodedFrame`, what
+  is in the file) drives every buffering rule and the slider. Never buffer on
+  the processed count. Audio Restoration's `audio` phase reports a
+  percentage, which is neither. `running` is set by the first progress
+  message (the worker's frame 0), so the window says, in order: Waiting for
+  the timestamp check (`phase: waiting-seek`, while `seeksAllowed` is
+  pending) / Starting the encode / Processing the first frame… N s /
+  Encoding N% · fps · s left, or "estimating time left" while the ETA is 0.
+  **The model takes a status that arrived before its clip** (`load` reads
+  `_statuses`, and the window loads the clip before awaiting `setTitle`):
+  the window's channel handlers interleave across awaits, and the
+  controller's first status was wiped, leaving "Starting…" until the first
+  progress.
 - **Linux bundles libmpv.** media_kit's plugin links libmpv by soname; the app
   builds on 22.04 (`libmpv.so.1`) and 24.04 has only `.so.2`, so without it
   the app would not start. `package-linux.sh` runs `bundle-linux-libs.py`:

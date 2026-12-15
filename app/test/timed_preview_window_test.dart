@@ -99,10 +99,13 @@ const clip = TimedPreviewLoad(
   viewMode: 'split',
 );
 
-TimedPreviewStatus status(double encoded, {double speed = 2, bool complete = false, String? error}) =>
+TimedPreviewStatus status(double encoded,
+        {double speed = 2, bool complete = false, String? error, double? processed}) =>
     TimedPreviewStatus(
       clipId: 'a',
       encodedSeconds: encoded,
+      processedSeconds: processed,
+      running: true,
       speed: speed,
       fps: 50,
       eta: 1,
@@ -149,6 +152,69 @@ void main() {
           clipId: 'b', encodedSeconds: 5, complete: true));
       expect(player.opened, '/tmp/b.mkv');
       expect(player.calls.last, 'play');
+    });
+
+    test('a status that arrives before its clip is kept (task #179)', () async {
+      // The window's handlers interleave: the controller's first status can
+      // be handled while the load is still on its way.
+      await model.updateStatus(const TimedPreviewStatus(clipId: 'a'));
+      expect(model.statusText, 'Waiting for a preview…');
+      await model.load(clip);
+      expect(model.statusText, 'Starting the encode…');
+    });
+
+    test('the line before the first frame says what is happening (task #179)', () async {
+      var now = DateTime(2026, 12, 15, 10);
+      model = TimedPreviewPlayerModel(player, fileHasData: (_) => true, clock: () => now);
+      await model.load(clip);
+      expect(model.statusText, 'Starting…');
+      await model.updateStatus(const TimedPreviewStatus(
+          clipId: 'a', phase: TimedPreviewStatus.waitingForSeekCheck));
+      expect(model.statusText, 'Waiting for the timestamp check…');
+      await model.updateStatus(const TimedPreviewStatus(clipId: 'a'));
+      expect(model.statusText, 'Starting the encode…');
+      await model.updateStatus(const TimedPreviewStatus(clipId: 'a', running: true));
+      expect(model.statusText, 'Processing the first frame…');
+      now = now.add(const Duration(seconds: 14));
+      var notified = 0;
+      model.addListener(() => notified++);
+      await model.tick();
+      expect(model.statusText, 'Processing the first frame… 14 s');
+      expect(notified, greaterThan(0), reason: 'the seconds are redrawn');
+      // A frame processed, no rate measured yet.
+      await model.updateStatus(const TimedPreviewStatus(
+          clipId: 'a', running: true, processedSeconds: 0.2));
+      expect(model.statusText, 'Encoding 4% · estimating time left');
+      await model.updateStatus(const TimedPreviewStatus(
+          clipId: 'a', running: true, processedSeconds: 1, fps: 2.2, eta: 50.2));
+      expect(model.statusText, 'Encoding 20% · 2.2 fps · 51 s left');
+      // Everything processed, the encoder finishing: no estimate to wait for.
+      await model.updateStatus(const TimedPreviewStatus(
+          clipId: 'a', running: true, processedSeconds: 5, encodedSeconds: 4, fps: 2.2));
+      expect(model.statusText, 'Encoding 100% · 2.2 fps');
+    });
+
+    test("another clip's list line follows its processed count (task #179)", () async {
+      await model.load(clip);
+      var notified = 0;
+      model.addListener(() => notified++);
+      // Processed moves on while nothing more is written.
+      await model.updateStatus(const TimedPreviewStatus(
+          clipId: 'other', running: true, processedSeconds: 1));
+      await model.updateStatus(const TimedPreviewStatus(
+          clipId: 'other', running: true, processedSeconds: 3));
+      expect(notified, 2);
+    });
+
+    test('progress shows what is processed; playback waits for what is written '
+        '(task #179)', () async {
+      await model.load(clip);
+      // 4 s processed but only 1 s in the file: not enough to start at 2x.
+      await model.updateStatus(status(1.0, processed: 4.0));
+      expect(player.opened, isNull);
+      expect(model.statusText, startsWith('Encoding 80%'));
+      expect(model.encoded, 1.0);
+      expect(model.seekLimit, lessThanOrEqualTo(1.0));
     });
 
     test('unload before anything opened does not touch the player', () async {
@@ -328,7 +394,8 @@ void main() {
         model.setClips(listed());
         await model.load(clip);
         await model.updateStatus(status(5, complete: true));
-        await model.updateStatus(const TimedPreviewStatus(clipId: 'b', encodedSeconds: 2));
+        await model.updateStatus(
+            const TimedPreviewStatus(clipId: 'b', encodedSeconds: 2, running: true));
       });
       await tester.pump();
       expect(find.text('Second'), findsOneWidget);

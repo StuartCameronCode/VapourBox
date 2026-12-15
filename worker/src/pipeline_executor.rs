@@ -362,6 +362,7 @@ use crate::comment_metadata::{self, CommentFile};
 use crate::gpu_plugin::GpuPlugin;
 use crate::hdr_metadata::HdrMetadata;
 use crate::dependency_locator::DependencyLocator;
+use crate::encode_progress;
 use crate::models::{parse_ratio, AspectDeclaration, DeinterlaceMethod, EncoderFamily, FieldOrderSignal, LogLevel, ProcessingPipeline, ProgressInfo, SubtitleForm, SubtitleOutput, VideoCodec, VideoJob};
 use crate::pixel_format;
 use crate::source_decode;
@@ -426,10 +427,15 @@ pub fn field_order_args(job: &VideoJob) -> FieldOrderArgs {
             FieldOrderSignal::ProResFields => ildct(),
             FieldOrderSignal::X264Interlaced => {
                 let mut a = ildct();
-                a.extend([
-                    "-x264-params".to_string(),
-                    if tff { "tff=1" } else { "bff=1" }.to_string(),
-                ]);
+                let order = if tff { "tff=1" } else { "bff=1" };
+                // ffmpeg keeps only the last `-x264-params`: a preview
+                // clip's go in the same one (task #179).
+                let params = if job.preview_clip {
+                    format!("{order}:{PREVIEW_CLIP_X264_PARAMS}")
+                } else {
+                    order.to_string()
+                };
+                a.extend(["-x264-params".to_string(), params]);
                 a
             }
         },
@@ -481,6 +487,33 @@ pub fn preview_clip_muxer_args(job: &VideoJob) -> Vec<String> {
         .iter()
         .map(|a| a.to_string())
         .collect()
+}
+
+/// A timed preview's x264 options (task #179): no rate-control lookahead.
+/// x264 `veryfast` holds 27 frames before it writes the first (lookahead,
+/// B-frames, frame threads), so with a slow pipeline (an AI upscale at ~2
+/// fps) the player waited ~13 s for frames VapourSynth had already made.
+/// Without the lookahead it holds 16, at 99% of the speed and 2-13% larger
+/// (CRF 14, 2880x1152 / 1440x576 4:2:2 composites).
+///
+/// **Never `-tune zerolatency`** (no B-frames, no lookahead, sliced
+/// threads): it writes the first frame after one, but with the sound read
+/// from a non-interleaved AVI on a network share and frames arriving slowly
+/// the encode all but stopped (a 5 s clip: 311 s instead of 96, the encoder
+/// idle 213 s after its first frame; ffmpeg alone fed at 10 fps: not done
+/// in 10 min, 5.6 s without it). Any two of its three parts were fine, all
+/// three were not; local files were fine either way. The reported source
+/// was such a file (docs/reports/task-179-timed-preview-progress).
+pub const PREVIEW_CLIP_X264_PARAMS: &str = "rc-lookahead=0:sync-lookahead=0";
+
+/// A timed preview's encoder options: [`PREVIEW_CLIP_X264_PARAMS`], unless
+/// [`field_order_args`] already carries them in its own `-x264-params`.
+/// Empty for every other job.
+pub fn preview_clip_encoder_args(job: &VideoJob) -> Vec<String> {
+    if !job.preview_clip || field_order_args(job).encoder.iter().any(|a| a == "-x264-params") {
+        return Vec::new();
+    }
+    vec!["-x264-params".to_string(), PREVIEW_CLIP_X264_PARAMS.to_string()]
 }
 
 /// The aspect stamped on a timed preview's composite (task #169): two
@@ -686,7 +719,7 @@ impl StallWatchdog {
         if frame > 0 {
             format!("encoding (last frame {})", frame)
         } else {
-            "starting up (no frame encoded yet)".to_string()
+            "starting up (no frame processed yet)".to_string()
         }
     }
 }
@@ -911,7 +944,9 @@ impl PipelineExecutor {
 
         // Start vspipe with stdin from decoder
         let mut vspipe = Command::new(&vspipe_path)
-            .args(["-c", "y4m", script_path.to_string_lossy().as_ref(), "-"])
+            // `-p`: vspipe reports the frames it has written to the encoder,
+            // which progress counts (task #179, encode_progress.rs).
+            .args(["-c", "y4m", "-p", script_path.to_string_lossy().as_ref(), "-"])
             .envs(&env)
             .stdin(decoder_stdout) // pipe decoder output → vspipe stdin
             .stdout(Stdio::piped())
@@ -1028,6 +1063,9 @@ impl PipelineExecutor {
         // Parse vspipe stderr for input info (in background thread)
         let total_frames = Arc::new(AtomicI32::new(0));
         let total_frames_clone = total_frames.clone();
+        // Frames vspipe has written to the encoder (its `-p` lines).
+        let delivered = Arc::new(AtomicI32::new(0));
+        let delivered_clone = delivered.clone();
         let reporter_clone = self.reporter.clone();
         // Stops a vspipe that printed its final line but does not exit
         // (task #122).
@@ -1040,7 +1078,14 @@ impl PipelineExecutor {
             let mut autoload_failed = false;
             // vspipe's last lines, for the job error if it fails (task #28).
             let mut tail = std::collections::VecDeque::new();
-            for line in lossy_lines(reader) {
+            // Split at `\r` too: `-p`'s updates end with one (task #179).
+            for line in encode_progress::split_progress_lines(reader) {
+                // A progress update: counted, never logged or kept as the
+                // failure's tail.
+                if let Some((frames, _)) = encode_progress::parse_vspipe_progress(&line) {
+                    delivered_clone.fetch_max(frames, Ordering::SeqCst);
+                    continue;
+                }
                 // Log all stderr for debugging
                 reporter_clone.send_log(LogLevel::Debug, &format!("vspipe stderr: {}", line));
                 guard_clone.observe(&line);
@@ -1097,11 +1142,14 @@ impl PipelineExecutor {
         // of frames. File reads always return the latest data immediately.
         let reporter = self.reporter.clone();
         let progress_interval = Duration::from_millis(500);
+        // ffmpeg's encoded count, for `progress=end` and the final report.
         let mut current_frame = 0i32;
         let mut current_fps = 0.0f64;
-        let mut smoothed_fps = 0.0f64;
         let mut vspipe_total: i32 = 0;
-        let mut max_effective_total: i32 = 0;
+        // What is reported: frames delivered or encoded, rate measured past
+        // start-up (task #179).
+        let mut tracker = encode_progress::ProgressTracker::new();
+        let mut reported_frame = 0i32;
 
         // Stall watchdog (#50). Nothing else in this loop has a time limit: if a
         // child process wedges — the encoder blocked on an input that never
@@ -1137,17 +1185,6 @@ impl PipelineExecutor {
                         if let Ok(f) = val.trim().parse::<i32>() {
                             current_frame = f;
                         }
-                    } else if let Some(val) = line.strip_prefix("fps=") {
-                        if let Ok(f) = val.trim().parse::<f64>() {
-                            if f > 0.0 {
-                                current_fps = f;
-                                if smoothed_fps <= 0.0 {
-                                    smoothed_fps = f;
-                                } else {
-                                    smoothed_fps = 0.15 * f + 0.85 * smoothed_fps;
-                                }
-                            }
-                        }
                     } else if line.starts_with("progress=end") {
                         ffmpeg_done = progress_end_is_ours(current_frame);
                     }
@@ -1163,37 +1200,30 @@ impl PipelineExecutor {
                     .is_some();
             }
 
-            // Send progress if we have meaningful data
-            if current_frame > 0 {
-                let reported = total_frames.load(Ordering::SeqCst);
-                if reported > 0 {
-                    vspipe_total = reported;
-                }
-
-                if vspipe_total > 0 {
-                    let mut effective_total = pipeline.output_count(vspipe_total as u64) as i32;
-
-                    // Prevent the total from ever decreasing (avoids progress bar jumping backward)
-                    if effective_total > max_effective_total {
-                        max_effective_total = effective_total;
-                    }
-                    effective_total = max_effective_total;
-
-                    // Safety clamp: if current_frame exceeds total, metadata was wrong
-                    if current_frame > effective_total {
-                        effective_total = current_frame;
-                        max_effective_total = current_frame;
-                    }
-
-                    let eta = if smoothed_fps > 0.0 && effective_total > current_frame {
-                        ((effective_total - current_frame) as f64) / smoothed_fps
-                    } else {
-                        0.0
-                    };
-
-                    let progress = ProgressInfo::new(current_frame, effective_total, current_fps, eta);
-                    reporter.send_progress(&progress);
-                }
+            // Report as soon as the total is known, frame 0 included (the
+            // app then knows the encode has started), counting the frames
+            // vspipe delivered as well as those encoded (task #179). The
+            // tracker keeps the frame and the total from going back.
+            let reported = total_frames.load(Ordering::SeqCst);
+            if reported > 0 {
+                vspipe_total = reported;
+            }
+            let effective_total = if vspipe_total > 0 {
+                pipeline.output_count(vspipe_total as u64) as i32
+            } else {
+                0
+            };
+            if let Some(report) = tracker.update(
+                Instant::now(),
+                delivered.load(Ordering::SeqCst),
+                current_frame,
+                effective_total,
+            ) {
+                reported_frame = report.frame;
+                current_fps = report.fps;
+                let progress = ProgressInfo::new(report.frame, report.total, report.fps, report.eta)
+                    .with_encoded(report.encoded);
+                reporter.send_progress(&progress);
             }
 
             if ffmpeg_done {
@@ -1231,10 +1261,13 @@ impl PipelineExecutor {
                 }
             }
 
-            if let Some(stalled_for) = watchdog.tick(current_frame, Instant::now()) {
+            // A frame delivered is progress too (task #179): an encoder that
+            // stalls holds vspipe's pipe, so delivery stops with it.
+            let watched = reported_frame.max(current_frame);
+            if let Some(stalled_for) = watchdog.tick(watched, Instant::now()) {
                 // Say how far it got before giving up: without this the user has
                 // a hang and nothing to report.
-                let stage = StallWatchdog::stage(current_frame);
+                let stage = StallWatchdog::stage(watched);
                 reporter.send_log(
                     LogLevel::Error,
                     &format!(
@@ -1676,6 +1709,7 @@ impl PipelineExecutor {
                 args.extend(["-movflags".to_string(), "+faststart".to_string()]);
             }
         }
+        args.extend(preview_clip_encoder_args(job));
         args.extend(preview_clip_muxer_args(job));
 
         // Declare the output's aspect ratio. The Y4M pipe from vspipe strips it,
@@ -3101,7 +3135,7 @@ mod tests {
             watchdog.tick(0, start + Duration::from_secs(61)),
             Some(Duration::from_secs(61))
         );
-        assert_eq!(StallWatchdog::stage(0), "starting up (no frame encoded yet)");
+        assert_eq!(StallWatchdog::stage(0), "starting up (no frame processed yet)");
         assert_eq!(StallWatchdog::stage(1234), "encoding (last frame 1234)");
     }
 
@@ -4087,6 +4121,7 @@ mod tests {
                 args.extend(["-movflags".to_string(), "+faststart".to_string()]);
             }
         }
+        args.extend(preview_clip_encoder_args(job));
         args.extend(preview_clip_muxer_args(job));
 
         // Colour tags. This helper duplicates build_ffmpeg_args rather than
@@ -4611,6 +4646,8 @@ mod tests {
         let args = build_ffmpeg_args_for_test(&job);
         assert!(has_arg_pair(&args, "-c:v", "libx264"));
         assert!(has_arg_pair(&args, "-preset", "veryfast"));
+        assert!(has_arg_pair(&args, "-x264-params", PREVIEW_CLIP_X264_PARAMS), "task #179");
+        assert!(!args.iter().any(|a| a == "-tune"), "never zerolatency (task #179)");
         assert!(has_arg_pair(&args, "-cluster_time_limit", "500"));
         assert!(has_arg_pair(&args, "-flush_packets", "1"));
         assert!(!args.iter().any(|a| a == "libx265"), "custom arguments dropped");
@@ -4626,6 +4663,8 @@ mod tests {
         let args = build_ffmpeg_args_for_test(&job);
         assert!(!args.iter().any(|a| a == "-cluster_time_limit" || a == "-flush_packets"));
         assert!(preview_clip_muxer_args(&job).is_empty());
+        assert!(!args.iter().any(|a| a == "-x264-params"));
+        assert!(preview_clip_encoder_args(&job).is_empty());
         let dar = AspectDeclaration::Dar("16/9".into());
         assert_eq!(preview_clip_aspect(dar.clone(), false), dar);
         let sar = AspectDeclaration::Sar("16:15".into());

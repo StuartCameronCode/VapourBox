@@ -7905,21 +7905,55 @@ runner (11-30, 12-07, 12-09), and on none of the other 21 legs. It is task
 
 Report: [docs/reports/task-158-cnr4-unwritten-luma-row](reports/task-158-cnr4-unwritten-luma-row/index.html).
 
+### The timed preview's progress, from the first processed frame (task #179, 2026-12-15)
+
+A 5 s timed preview with QTGMC + Live Action SPAN 2x said "Starting…" for
+over a minute, then gave an ETA of tens of minutes.
+
+- **Progress came only from the encoder.** ffmpeg's `-progress` `frame=`
+  counts packets written, so it trailed VapourSynth by x264's delay (27
+  frames at `veryfast`, ~10 s at ~2.7 fps), and `fps=` averages start-up
+  in (first ETA 2490 s, 83 s left). The encode's vspipe runs with `-p`;
+  `encode_progress.rs` reports `max(delivered, encoded)`, monotonic, from
+  frame 0, and a rate only past 5 frames and 3 s. Same job, awake: running
+  at 0.6 s (was 13.5), first frame at 4.1 s (13.5), first ETA 92 s with 92 s
+  left; total unchanged.
+- **The window dropped its first status** (its `load` and `status`
+  handlers interleave across an await), which kept "Starting…" up.
+- **vspipe's `-p` updates end in `\r` only**: a reader that waits for
+  `\n` gets them all at the end. The first version did exactly that, and
+  only timing a real job showed it.
+- **x264 gets `rc-lookahead=0:sync-lookahead=0`** (first frame after 16
+  frames, not 27; 99% speed, 2–13% larger). **Never `-tune zerolatency`**:
+  it was shipped first, and on the reported source (non-interleaved AVI on
+  SMB, sound seeked 480 s in) it stopped the encoder: 311 s instead of 96,
+  and ffmpeg alone fed at 10 fps was killed at 40 s in 3 of 3 runs (6.5 s
+  without it). Any two of its parts were fine; local files were fine.
+- **Open:** on that source the encoder's count can freeze part-way until
+  the input ends, with or without the new options; the player waits there.
+  Fixed by task #180 (next entry).
+- The laptop slept for 27 min during the work; no run that overlapped it is
+  used, and each stall was reproduced awake. Keep a network-share timing
+  awake (`caffeinate -i`) and repeat it.
+
+Report: [docs/reports/task-179-timed-preview-progress](reports/task-179-timed-preview-progress/index.html).
+
 ### A timed preview stopped growing part-way: `-shortest` (task #180, 2026-12-16)
 
 Task #179 saw the encoder's count of a timed preview freeze part-way while
 vspipe kept delivering, on a non-interleaved Lagarith/PCM AVI on an SMB share.
 The player can only play what the file holds, so it waited there.
 
-- **Reproduced in every run on a window not read before** (15 of 15,
-  QTGMC-only, 250 output frames): 146–161 frames behind, frozen 5.5–7.1 s at
-  75–85 frames, all written when the video ended. A window read once is
-  cached by the share and did not freeze, which is why it looked intermittent.
+- **Reproduced in every run** (18 of 18 QTGMC-only, 250 output frames):
+  146–165 frames behind, frozen 5.5–7.1 s from about 80 frames on, all
+  written when the video ended; with SPAN 2x, 28 s. The same window run
+  again at once is cached and did not freeze, which is why it looked
+  intermittent.
 - **`-shortest`'s sync queue.** A sample of a frozen encoder: the sound
   demuxer parked in `sch_demux_send` / `tq_send` (one `read` in 971 samples),
   x264 idle in `tq_receive`. The queue held the frames for sound, and the
   scheduler held the sound back for the frames.
-- **`-t <window>` in place of it: 0 of 9 froze**, the sound still read from
+- **`-t <window>` in place of it: 0 of 14 froze** (SPAN 2x included), the sound still read from
   the share, the clip the same (250 frames, sound to 5.0 s, streams 0.12 s
   apart in the file). A local NUT or WAV copy of the window's sound also
   fixed it but cost ~3 s first; `-thread_queue_size 4096` and

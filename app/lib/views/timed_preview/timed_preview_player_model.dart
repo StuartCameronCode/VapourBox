@@ -16,10 +16,17 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
   TimedPreviewPlayerModel(
     this.player, {
     bool Function(String path)? fileHasData,
-  }) : _fileHasData = fileHasData ?? _hasData;
+    DateTime Function()? clock,
+  })  : _fileHasData = fileHasData ?? _hasData,
+        _clock = clock ?? DateTime.now;
 
   final PreviewPlayer player;
   final bool Function(String path) _fileHasData;
+  final DateTime Function() _clock;
+
+  /// When the playing clip's worker first reported (`running`), for the
+  /// "Processing the first frame… N s" line.
+  DateTime? _runningSince;
 
   static bool _hasData(String path) {
     try {
@@ -70,7 +77,7 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
     }
     if (s.complete) return '${info.seconds.toStringAsFixed(1)} s';
     final pct = info.seconds > 0
-        ? (100 * s.encodedSeconds / info.seconds).clamp(0, 100).round()
+        ? (100 * s.processedSeconds / info.seconds).clamp(0, 100).round()
         : 0;
     return 'Encoding $pct%';
   }
@@ -131,10 +138,30 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
     if (status.error != null) return status.error;
     if (status.complete) return null;
     if (status.phase == 'audio') return 'Preparing audio…';
-    final pct = total > 0 ? (100 * encoded / total).clamp(0, 100).round() : 0;
+    if (status.phase == TimedPreviewStatus.waitingForSeekCheck) {
+      return 'Waiting for the timestamp check…';
+    }
+    // Before the first frame (task #179): the pipeline is starting, then
+    // working on the first frame, which a slow pass can take many seconds.
+    if (!status.running) return 'Starting the encode…';
+    if (status.processedSeconds <= 0) {
+      final since = _runningSince;
+      final secs = since == null ? 0 : _clock().difference(since).inSeconds;
+      return secs >= 1
+          ? 'Processing the first frame… $secs s'
+          : 'Processing the first frame…';
+    }
+    final processed = status.processedSeconds;
+    final pct = total > 0 ? (100 * processed / total).clamp(0, 100).round() : 0;
     final parts = <String>['Encoding $pct%'];
     if (status.fps > 0) parts.add('${status.fps.toStringAsFixed(1)} fps');
-    if (status.eta > 0) parts.add('${status.eta.ceil()} s left');
+    // No ETA until the worker has measured the rate past start-up.
+    // At 100% the encoder is finishing: nothing left to estimate.
+    if (status.eta > 0) {
+      parts.add('${status.eta.ceil()} s left');
+    } else if (processed < total) {
+      parts.add('estimating time left');
+    }
     final line = parts.join(' · ');
     if (_waiting) return 'Buffering… $line';
     if (!_started && status.speed > 0 && status.speed < 1 && status.encodedSeconds > 0) {
@@ -147,9 +174,14 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
   /// A new clip: everything starts again (the mode, mute and loop stay).
   Future<void> load(TimedPreviewLoad clip) async {
     if (clip.clipId == _load?.clipId) return;
-    if (_opened) await player.pause();
+    // The new clip is taken before anything is awaited, so a status that
+    // arrives meanwhile is applied to it (task #179).
+    final wasOpened = _opened;
     _load = clip;
-    _status = null;
+    // A status for this clip can arrive before the clip (the window's
+    // handlers interleave): keep it (task #179).
+    _status = _statuses[clip.clipId];
+    _runningSince = _status?.running == true ? _clock() : null;
     final mode = clip.viewMode;
     if (mode != null) {
       _viewMode = ComparisonViewMode.values.asNameMap()[mode] ?? _viewMode;
@@ -159,6 +191,7 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
     _playing = false;
     _aspect = null;
     notifyListeners();
+    if (wasOpened) await player.pause();
   }
 
   /// The window was closed (it is hidden, never destroyed: see
@@ -169,6 +202,7 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
     final opened = _opened;
     _load = null;
     _status = null;
+    _runningSince = null;
     _opened = _started = _waiting = _userPaused = _ended = false;
     _position = 0;
     _playing = false;
@@ -184,12 +218,18 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
       // Another listed clip's encode: only its line in the list changes.
       if (before?.complete != status.complete ||
           before?.error != status.error ||
-          (before?.encodedSeconds ?? -1).floor() != status.encodedSeconds.floor()) {
+          // The list's percentage follows the processed count (task #179).
+          (before?.processedSeconds ?? -1).floor() != status.processedSeconds.floor()) {
         notifyListeners();
       }
       return;
     }
     _status = status;
+    if (status.running) {
+      _runningSince ??= _clock();
+    } else {
+      _runningSince = null;
+    }
     notifyListeners();
     await tick();
   }
@@ -204,6 +244,8 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
     } finally {
       _busy = false;
     }
+    // The first-frame line counts seconds: redraw when it changes.
+    if (statusText != _drawnText) notifyListeners();
   }
 
   Future<void> _step(TimedPreviewLoad clip) async {
@@ -255,6 +297,15 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
   Future<void> _resume() async {
     await player.seek(_position);
     await player.play();
+  }
+
+  /// The status line as last drawn ([notifyListeners]).
+  String? _drawnText;
+
+  @override
+  void notifyListeners() {
+    _drawnText = statusText;
+    super.notifyListeners();
   }
 
   void _sync() {
