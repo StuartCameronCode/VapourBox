@@ -2558,9 +2558,15 @@ sound, in a second window while it is written. Rules:
   builds on 22.04 (`libmpv.so.1`) and 24.04 has only `.so.2`, so without it
   the app would not start. `package-linux.sh` runs `bundle-linux-libs.py`:
   libmpv's closure minus what `libflutter_linux_gtk.so` needs and
-  `packaging/linux/bundle-libs-exclude.txt` (glibc, GPU, display, ALSA),
-  RUNPATH `$ORIGIN`, the Ubuntu copyright files into
-  `licenses/linux-libraries/`, and a check that everything resolves. Only
+  `packaging/linux/bundle-libs-exclude.txt` (glibc, GPU, display, ALSA,
+  and `libjvm.so`: package:jni's `libdartjni.so`, built for Linux though
+  nothing loads it there, links the runner's JDK), RUNPATH `$ORIGIN`, the
+  Ubuntu copyright files into
+  `licenses/linux-libraries/`, and a check that everything resolves. A
+  library already in `lib/` is never copied, wherever `ldd` finds it
+  (`select_libraries`): Flutter's plugins keep the build tree's RUNPATH, so
+  `ldd` finds `libflutter_linux_gtk.so` in `app/linux/flutter/ephemeral/`,
+  and the 1.10.0 release build failed taking it for a system library. Only
   `build-linux.yml` can run it. macOS and Windows take media-kit's prebuilt
   LGPL libmpv from the pub packages (MD5-checked download on Windows).
 - `tool/timed_preview_check.dart` (`flutter run -d <desktop> -t …`) runs the

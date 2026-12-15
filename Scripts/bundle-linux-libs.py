@@ -60,6 +60,33 @@ def read_patterns(path):
     return [l.strip() for l in text.split("\n") if l.strip() and not l.startswith("#")]
 
 
+def select_libraries(package, seeds, system, patterns, ldd_of):
+    """({soname: resolved path} to copy into lib/, [unresolved]) for `seeds`.
+
+    A library the bundle already holds is never copied, wherever ldd finds
+    it: Flutter's plugins keep the build tree's RUNPATH, so ldd resolves
+    libflutter_linux_gtk.so to app/linux/flutter/ephemeral/, outside the
+    package, and it was taken for a system library (copied over the bundle's
+    own, then no Ubuntu package owned it: the 1.10.0 build failed so).
+    """
+    libdir = os.path.join(package, "lib")
+    wanted = {}
+    unresolved = []
+    for seed in seeds:
+        for name, resolved in ldd_of(seed).items():
+            if os.path.exists(os.path.join(libdir, name)):
+                continue
+            if resolved is None:
+                unresolved.append(f"{os.path.basename(seed)} needs {name}")
+                continue
+            if os.path.realpath(resolved).startswith(os.path.realpath(package) + os.sep):
+                continue
+            if name in system or any(fnmatch.fnmatch(name, pat) for pat in patterns):
+                continue
+            wanted[name] = resolved
+    return wanted, unresolved
+
+
 def main():
     if len(sys.argv) != 3:
         print(__doc__)
@@ -77,19 +104,7 @@ def main():
 
     seeds = [os.path.join(libdir, n) for n in sorted(os.listdir(libdir))]
     seeds = [p for p in seeds if is_elf(p)]
-    wanted = {}
-    unresolved = []
-    for seed in seeds:
-        for name, resolved in ldd(seed).items():
-            if resolved is None:
-                if not os.path.exists(os.path.join(libdir, name)):
-                    unresolved.append(f"{os.path.basename(seed)} needs {name}")
-                continue
-            if os.path.realpath(resolved).startswith(os.path.realpath(package) + os.sep):
-                continue
-            if name in system or any(fnmatch.fnmatch(name, pat) for pat in patterns):
-                continue
-            wanted[name] = resolved
+    wanted, unresolved = select_libraries(package, seeds, system, patterns, ldd)
     if unresolved:
         print("ERROR: unresolved before bundling (is libmpv-dev installed?):")
         print("\n".join(f"  {u}" for u in unresolved))

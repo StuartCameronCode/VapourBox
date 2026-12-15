@@ -44,3 +44,9 @@ libudev.so.*
 
 # Sound: the machine's ALSA configuration and plugins
 libasound.so.*
+
+# Java: libdartjni.so (package:jni, a transitive Android dependency that
+# Flutter builds for Linux too, and nothing loads on the desktop) links the
+# build machine's JDK when one is installed, as on GitHub's runners. The
+# 1.10.0 release build would otherwise have copied Temurin's libjvm.so.
+libjvm.so
