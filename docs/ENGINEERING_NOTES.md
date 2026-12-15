@@ -7904,3 +7904,31 @@ runner (11-30, 12-07, 12-09), and on none of the other 21 legs. It is task
   left to name themselves that way.
 
 Report: [docs/reports/task-158-cnr4-unwritten-luma-row](reports/task-158-cnr4-unwritten-luma-row/index.html).
+
+### A timed preview stopped growing part-way: `-shortest` (task #180, 2026-12-16)
+
+Task #179 saw the encoder's count of a timed preview freeze part-way while
+vspipe kept delivering, on a non-interleaved Lagarith/PCM AVI on an SMB share.
+The player can only play what the file holds, so it waited there.
+
+- **Reproduced in every run on a window not read before** (15 of 15,
+  QTGMC-only, 250 output frames): 146–161 frames behind, frozen 5.5–7.1 s at
+  75–85 frames, all written when the video ended. A window read once is
+  cached by the share and did not freeze, which is why it looked intermittent.
+- **`-shortest`'s sync queue.** A sample of a frozen encoder: the sound
+  demuxer parked in `sch_demux_send` / `tq_send` (one `read` in 971 samples),
+  x264 idle in `tq_receive`. The queue held the frames for sound, and the
+  scheduler held the sound back for the frames.
+- **`-t <window>` in place of it: 0 of 9 froze**, the sound still read from
+  the share, the clip the same (250 frames, sound to 5.0 s, streams 0.12 s
+  apart in the file). A local NUT or WAV copy of the window's sound also
+  fixed it but cost ~3 s first; `-thread_queue_size 4096` and
+  `-max_interleave_delta 1000000` did not.
+- **Built:** `encode_end_args` gives preview clips `-t`, as it already did for
+  an encoder priming and a subtitle input. Queue encodes keep `-shortest`.
+- **Correction to the plan:** it blamed the reading. A non-interleaved AVI's
+  sound input does read every video byte (176 MB for 20 s of sound), which
+  doubles what a preview reads from the share, but with `-t` no run froze.
+  That doubled reading is left as it is, unmeasured on a full encode.
+
+Report: [docs/reports/task-180-timed-preview-shortest-stall](reports/task-180-timed-preview-shortest-stall/index.html).

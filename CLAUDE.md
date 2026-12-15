@@ -2505,6 +2505,15 @@ sound, in a second window while it is written. Rules:
   flushes clusters every 0.5 s (`preview_clip_muxer_args`) so the file is
   playable while written. test_276 and the `preview_clip` tests in
   `pipeline_executor.rs`.
+- **A preview clip ends at its window's length (`-t`), never `-shortest`
+  (task #180).** `encode_end_args` is the one decision. `-shortest`'s sync
+  queue held the processed frames while ffmpeg's scheduler held the sound
+  input back, so the file stopped growing part-way (about 150 of 250 frames
+  behind, 5.5–7 s) and the player waited there. It froze in 15 of 15 runs
+  with a non-interleaved AVI on an SMB share and in 0 of 9 with `-t`, the
+  sound still read from the share. Neither `-thread_queue_size` nor
+  `-max_interleave_delta` changed it. A queue encode's trim keeps
+  `-shortest` (docs/reports/task-180-timed-preview-shortest-stall).
 - **Its own `WorkerManager`, never the queue's.** `TimedPreviewController`
   encodes one clip at a time; a new one cancels the running encode and
   drops that clip. **The last `maxClips` (5) clips are kept** and listed

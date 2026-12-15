@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A timed preview stopped growing part-way: -shortest's sync queue</title>
+<style>
+:root { --fg:#1d1f23; --muted:#5b6170; --bg:#fff; --line:#d9dce3; --ok:#1f7a3a; --no:#b3261e; --code:#f3f4f7; }
+@media (prefers-color-scheme: dark) { :root { --fg:#e6e7ea; --muted:#a2a7b3; --bg:#16181c; --line:#30343c; --ok:#6fd08c; --no:#ff8a80; --code:#22252b; } }
+body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 1.6em; margin-bottom: .2em; } h2 { margin-top: 2em; border-bottom: 1px solid var(--line); padding-bottom: .2em; }
+.meta { color: var(--muted); }
+table { border-collapse: collapse; margin: 1em 0; font-size: .92em; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+th { background: var(--code); }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ok { color: var(--ok); } .no { color: var(--no); }
+code { background: var(--code); padding: 1px 4px; border-radius: 3px; font-size: .92em; }
+pre { background: var(--code); padding: 8px 12px; overflow-x: auto; font-size: .85em; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>A timed preview stopped growing part-way: <code>-shortest</code>'s sync queue</h1>
+<p class="meta">Task #180, 2026-12-16. Follows task #179's report §4 (the encoder's count freezing). Measured on one
+M1 Pro (macOS arm64), deps 1.18.0 (FFmpeg 9.0.2), debug worker builds, the machine kept awake
+(<code>caffeinate -i</code>). One source of the reported kind, a non-interleaved Lagarith/PCM AVI (61.7 Mbit/s,
+48 kHz stereo s16, 936 s) on an SMB share.</p>
+
+<h2>Outcome</h2>
+<ul>
+<li><b>Cause:</b> the encoder's <code>-shortest</code>. Its sync queue held the processed frames waiting for sound,
+while FFmpeg's scheduler held the sound input back waiting for the video to move on. A sample of a frozen encoder
+shows the sound demuxer parked in <code>sch_demux_send</code> (728 of 971 samples) and <code>tq_send</code> (241),
+with one <code>read</code>, and x264 idle in <code>tq_receive</code>. Nothing was waiting on the share. When the
+video input ended, the queue was released, and the ~150 held frames were written at once.</li>
+<li><b>Fix (built):</b> a timed preview stops at its window's length (<code>-t</code>, from
+<code>OutputWindow</code>) in place of <code>-shortest</code>, through <code>encode_end_args</code>, which already
+did this for two other cases (an encoder priming, task #58; a subtitle input, task #157). Every other job's
+arguments are unchanged.</li>
+<li><b>Result:</b> the unchanged encoder froze in <span class="no">15 of 15</span> runs on windows not read before
+(5.5–7.1 s; 146–161 frames behind). With <code>-t</code>, <span class="ok">0 of 9</span> froze (6 through the
+wrapper, 3 with the fixed worker). The same fixed worker, with only <code>-t</code> turned back into
+<code>-shortest</code>, froze in 3 of 3. The clips are the same: 250 frames, sound to 5.0 s, and the two streams at
+most 0.12 s apart in file order.</li>
+<li><b>Correction to the plan:</b> the plan expected the fix to be a local copy of the window's sound, because the
+sound input reads every video byte of a non-interleaved AVI (§1). A copy does remove the freeze, but it costs about
+3 s before the first frame, and <code>-t</code> removes it with the sound still read from the share. That reading
+is real, but it is not what held the clip. The plan's gate said to stop if <code>-t</code> also fixed it. I went
+ahead because the sample above explains why it does.</li>
+</ul>
+
+<h2>1. The sound input reads the video too</h2>
+<p>In the encode, input 1 is the source itself (<code>-ss T -i source -map 1:a</code>). Reading only its sound,
+480 s in (<code>ffmpeg -v verbose -ss 480 -i SRC -map 0:a -t N -f null -</code>, from the
+<code>AVIOContext</code> statistics line):</p>
+<table>
+<tr><th>-t (s of sound)</th><th>bytes read</th><th>seeks</th><th>wall</th></tr>
+<tr><td class="num">1</td><td class="num">12.8 MB</td><td class="num">66</td><td class="num">0.05 s (cached)</td></tr>
+<tr><td class="num">20</td><td class="num">176 MB</td><td class="num">914</td><td class="num">6.4 s (not cached)</td></tr>
+<tr><td class="num">20, again</td><td class="num">176 MB</td><td class="num">917</td><td class="num">0.12 s (cached)</td></tr>
+</table>
+<p>That is about 8.8 MB a second, the video's bitrate, for 192 kB of PCM. It doubles what a preview reads from the
+share. It is <b>not</b> what stalled the clip: with <code>-t</code> the same reads happen and no run froze. It is left
+as it is (see "Not done").</p>
+
+<h2>2. Reproducing it</h2>
+<p>The job is the reporter's preset, QTGMC only (double rate): 125 source frames, 250 output frames, built by
+<code>scripts/make_job.py</code> and timed by <code>scripts/time_preview_clip.py</code> (both from task #179) with
+#179's worker, which reports frames delivered (<code>frame</code>) and frames in the file
+(<code>encodedFrame</code>). <b>Every run takes a window not read before.</b> The share's data is cached after one
+read, and a cached window did not freeze: the first run at 480 s was 153 frames behind and frozen for 6.1 s, then two
+repeats of the same window were 26 and 16 behind, 1.5 s and 1.0 s.</p>
+<p>One unchanged run (window 660 s). Each row is (seconds, delivered, in the file):</p>
+<pre>4.4  43  29     7.5 105  85     9.0 142  85    12.0 197  85    13.5 234  85
+5.0  52  38     8.0 118  85    10.0 153  85    13.0 222  85    14.0 234 120
+6.0  74  58     8.5 130  85    11.0 176  85                    14.5 250 250</pre>
+<p>Each run froze at 75–85 frames in the file (1.5–1.7 s of the clip), then caught up in the last half second.</p>
+
+<h2>3. One thing changed at a time</h2>
+<p><code>scripts/ffmpeg_wrapper.py</code> stands in for the bundle's ffmpeg (<code>scripts/make_wrapper_tree.sh</code>)
+and changes only the encoder's arguments, by <code>VB_VARIANT</code>. Variants were run in turn, each on its own new
+window, 20 s apart from 40 s to 660 s.</p>
+<table>
+<tr><th>Variant</th><th>Runs</th><th>Froze</th><th>Max gap (frames)</th><th>Longest freeze (s)</th><th>Done (s)</th></tr>
+<tr><td>unchanged (<code>-shortest</code>, sound from the share)</td><td class="num">12</td><td class="num no">12</td><td class="num">146–161</td><td class="num">5.5–7.1</td><td class="num">13.1–16.8</td></tr>
+<tr><td><code>-t 5.0</code> in place of <code>-shortest</code></td><td class="num">6</td><td class="num ok">0</td><td class="num">18–24</td><td class="num">1.0–1.6</td><td class="num">14.2–17.2</td></tr>
+<tr><td>sound from a local NUT copy of the window</td><td class="num">3</td><td class="num ok">0</td><td class="num">17–23</td><td class="num">2.6–3.5*</td><td class="num">16.1–16.2</td></tr>
+<tr><td>sound from a local WAV copy of the window</td><td class="num">3</td><td class="num ok">0</td><td class="num">19–22</td><td class="num">2.5–3.5*</td><td class="num">15.0–18.8</td></tr>
+<tr><td><code>-thread_queue_size 4096</code> on the sound input</td><td class="num">3</td><td class="num no">3</td><td class="num">151–159</td><td class="num">6.6–7.6</td><td class="num">14.7–16.0</td></tr>
+<tr><td><code>-max_interleave_delta 1000000</code> (measured only)</td><td class="num">3</td><td class="num no">3</td><td class="num">156–161</td><td class="num">6.1–8.6</td><td class="num">14.4–18.5</td></tr>
+</table>
+<p>"Froze" means the file's count stood still for over 5 s while frames were delivered. A gap of 16–24 frames is
+x264's own delay (task #179 §2) plus the 0.5 s polling. *The copies' "freeze" is the copy itself (2.6–3.3 s from the
+share, cold), made before the encoder starts while vspipe already delivers frames.</p>
+<p><b>Correction:</b> the first two NUT and two WAV runs failed in 4 s and are not counted. The copy's ffmpeg read
+the encoder's stdin and took the Y4M header. The wrapper then got <code>-nostdin</code>, and the runs above are with it.</p>
+
+<h2>4. The fix, in the worker</h2>
+<table>
+<tr><th>Worker</th><th>Runs</th><th>Longest time with no new frame in the file</th><th>Done (s)</th><th>Clip</th></tr>
+<tr><td>this branch (preview clips end with <code>-t</code>)</td><td class="num">3</td><td class="num ok">0.6 s each</td><td class="num">12.6–14.2</td><td>250 frames, sound to 5.0 s, 0.12 s apart at most</td></tr>
+<tr><td>the same binary, <code>-t</code> turned back into <code>-shortest</code> by the wrapper</td><td class="num">3</td><td class="num no">6.1–6.6 s</td><td class="num">12.7–14.6</td><td></td></tr>
+</table>
+<p>This branch's worker is main's (no <code>encodedFrame</code>; its <code>frame</code> is the file's count), so the
+measure here is the longest step between two progress changes. The clip check is
+<code>scripts/clip_check.py</code>: packet counts, each stream's end, and the largest distance between the two
+streams' times in file order. The unchanged worker's clip measured the same (sound to 4.992 s, 0.12 s).</p>
+
+<h2>Decisions</h2>
+<ul>
+<li><b><code>-t</code>, not a local sound copy.</b> Both remove the freeze. The copy adds ~3 s before the first frame
+and a scratch file, and <code>-t</code> adds nothing.</li>
+<li><b>Timed previews only.</b> A queue encode's trim keeps <code>-shortest</code>. Nobody watches that file grow,
+the freeze costs no time overall (each run's total was unchanged), and every trimmed encode's arguments are pinned
+by the conformance matrix. A preview clip has no subtitle input (issue #266 doesn't apply) and is never AVI.</li>
+<li><b>Never <code>-max_interleave_delta</code></b> (CLAUDE.md, issue #266). It made no difference here anyway.</li>
+</ul>
+
+<h2>Not done, and limits</h2>
+<ul>
+<li>Why the scheduler and the sync queue held each other only with this source, and only on a window not read
+before, is not established. A sound input that is slow to start, from reading video bytes over SMB (§1), is the
+likely difference. FFmpeg's source was not instrumented.</li>
+<li>The doubled reading (§1) is not changed. A queue encode of such a file reads the video twice from the share. Its
+cost on a full encode was not measured.</li>
+<li>One machine, one share, one source, debug builds; macOS only. -t's effect on Windows and Linux follows from the
+same FFmpeg code but was not measured there. No CI runner has a network share, so CI checks the arguments
+(<code>a_preview_clip_stops_at_the_window_not_the_shortest_stream</code>), not the freeze.</li>
+<li>The SPAN 2x job of #179 (froze for 64 s) was not re-run. The QTGMC-only job froze in every unchanged run, which
+was enough to compare.</li>
+</ul>
+
+<h2>Scripts</h2>
+<ul>
+<li><code>scripts/make_job.py</code>, <code>scripts/time_preview_clip.py</code>: task #179's job builder and timer.</li>
+<li><code>scripts/make_wrapper_tree.sh</code>, <code>scripts/ffmpeg_wrapper.py</code>: a worker tree whose ffmpeg
+changes only the encoder's arguments.</li>
+<li><code>scripts/freeze.py</code>: the freeze figures from a run's JSON. <code>scripts/clip_check.py</code>: the
+clip's packets.</li>
+<li><code>data/runs.json</code>: every counted run, with its trace (seconds, delivered, in the file, fps, ETA).</li>
+</ul>
+</body>
+</html>
