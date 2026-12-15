@@ -484,6 +484,21 @@ pub fn preview_clip_muxer_args(job: &VideoJob) -> Vec<String> {
         .collect()
 }
 
+/// A timed preview's encoder options (task #179): `-tune zerolatency`.
+/// x264 `veryfast` otherwise holds ~26 frames (lookahead, B-frames, frame
+/// threads) before it writes the first, so with a slow pipeline (an AI
+/// upscale at ~2 fps) the player waited ~13 s for frames VapourSynth had
+/// already made. Measured at CRF 14 on 2880x1152 and 1440x576 4:2:2
+/// composites: the first frame after 1 frame fed instead of 27, as fast or
+/// faster, 7-23% larger (docs/reports/task-179-timed-preview-progress).
+/// Empty for every other job.
+pub fn preview_clip_encoder_args(job: &VideoJob) -> Vec<String> {
+    if !job.preview_clip {
+        return Vec::new();
+    }
+    ["-tune", "zerolatency"].iter().map(|a| a.to_string()).collect()
+}
+
 /// The aspect stamped on a timed preview's composite (task #169): two
 /// frames of the processed size side by side, so the same SAR, and twice a
 /// forced display aspect. The player halves the whole frame's aspect.
@@ -1677,6 +1692,7 @@ impl PipelineExecutor {
                 args.extend(["-movflags".to_string(), "+faststart".to_string()]);
             }
         }
+        args.extend(preview_clip_encoder_args(job));
         args.extend(preview_clip_muxer_args(job));
 
         // Declare the output's aspect ratio. The Y4M pipe from vspipe strips it,
@@ -4057,6 +4073,7 @@ mod tests {
                 args.extend(["-movflags".to_string(), "+faststart".to_string()]);
             }
         }
+        args.extend(preview_clip_encoder_args(job));
         args.extend(preview_clip_muxer_args(job));
 
         // Colour tags. This helper duplicates build_ffmpeg_args rather than
@@ -4581,6 +4598,7 @@ mod tests {
         let args = build_ffmpeg_args_for_test(&job);
         assert!(has_arg_pair(&args, "-c:v", "libx264"));
         assert!(has_arg_pair(&args, "-preset", "veryfast"));
+        assert!(has_arg_pair(&args, "-tune", "zerolatency"), "task #179: no encoder delay");
         assert!(has_arg_pair(&args, "-cluster_time_limit", "500"));
         assert!(has_arg_pair(&args, "-flush_packets", "1"));
         assert!(!args.iter().any(|a| a == "libx265"), "custom arguments dropped");
@@ -4596,6 +4614,8 @@ mod tests {
         let args = build_ffmpeg_args_for_test(&job);
         assert!(!args.iter().any(|a| a == "-cluster_time_limit" || a == "-flush_packets"));
         assert!(preview_clip_muxer_args(&job).is_empty());
+        assert!(!args.iter().any(|a| a == "-tune"));
+        assert!(preview_clip_encoder_args(&job).is_empty());
         let dar = AspectDeclaration::Dar("16/9".into());
         assert_eq!(preview_clip_aspect(dar.clone(), false), dar);
         let sar = AspectDeclaration::Sar("16:15".into());

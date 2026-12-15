@@ -1,0 +1,44 @@
+{
+  "2880x1152 A veryfast (current)": {
+    "fps": 46.3,
+    "bytes": 39585085,
+    "first_after_frames": 27,
+    "first_after_secs": 6.9,
+    "lag_frames": 26
+  },
+  "2880x1152 B + tune zerolatency": {
+    "fps": 52.6,
+    "bytes": 42208330,
+    "first_after_frames": 1,
+    "first_after_secs": 0.13,
+    "lag_frames": 0
+  },
+  "2880x1152 C + rc-lookahead=0:sync-lookahead=0": {
+    "fps": 45.7,
+    "bytes": 40535563,
+    "first_after_frames": 16,
+    "first_after_secs": 4.0,
+    "lag_frames": 15
+  },
+  "1440x576 A veryfast (current)": {
+    "fps": 160.6,
+    "bytes": 14551051,
+    "first_after_frames": 27,
+    "first_after_secs": 6.77,
+    "lag_frames": 26
+  },
+  "1440x576 B + tune zerolatency": {
+    "fps": 167.4,
+    "bytes": 17941033,
+    "first_after_frames": 1,
+    "first_after_secs": 0.13,
+    "lag_frames": 0
+  },
+  "1440x576 C + rc-lookahead=0:sync-lookahead=0": {
+    "fps": 164.4,
+    "bytes": 16462073,
+    "first_after_frames": 16,
+    "first_after_secs": 3.98,
+    "lag_frames": 15
+  }
+}
