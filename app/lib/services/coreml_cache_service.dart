@@ -487,7 +487,9 @@ class CoreMlCacheService extends ChangeNotifier {
       // Compiled, but nothing was kept: say so (task #176).
       _states[target] = CoreMlPrepareState.notCached;
       _cacheStates[target] = cacheState ?? 'unavailable';
-      final error = cache is Map ? cache['error'] : null;
+      // No cache status at all: Core ML was not used (the worker fell back
+      // to the CPU), whose reason is `fallback`.
+      final error = (cache is Map ? cache['error'] : null) ?? result['fallback'];
       _errors[target] = '${error ?? 'the cache did not store it'}';
       debugPrint('Core ML cache: $target not kept ($cacheState): ${_errors[target]}');
     } else {
