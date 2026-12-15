@@ -151,12 +151,17 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
           ? 'Processing the first frame… $secs s'
           : 'Processing the first frame…';
     }
-    final processed = status.complete ? total : status.processedSeconds;
+    final processed = status.processedSeconds;
     final pct = total > 0 ? (100 * processed / total).clamp(0, 100).round() : 0;
     final parts = <String>['Encoding $pct%'];
     if (status.fps > 0) parts.add('${status.fps.toStringAsFixed(1)} fps');
     // No ETA until the worker has measured the rate past start-up.
-    parts.add(status.eta > 0 ? '${status.eta.ceil()} s left' : 'estimating time left');
+    // At 100% the encoder is finishing: nothing left to estimate.
+    if (status.eta > 0) {
+      parts.add('${status.eta.ceil()} s left');
+    } else if (processed < total) {
+      parts.add('estimating time left');
+    }
     final line = parts.join(' · ');
     if (_waiting) return 'Buffering… $line';
     if (!_started && status.speed > 0 && status.speed < 1 && status.encodedSeconds > 0) {
@@ -213,7 +218,8 @@ class TimedPreviewPlayerModel extends ChangeNotifier {
       // Another listed clip's encode: only its line in the list changes.
       if (before?.complete != status.complete ||
           before?.error != status.error ||
-          (before?.encodedSeconds ?? -1).floor() != status.encodedSeconds.floor()) {
+          // The list's percentage follows the processed count (task #179).
+          (before?.processedSeconds ?? -1).floor() != status.processedSeconds.floor()) {
         notifyListeners();
       }
       return;

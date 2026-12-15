@@ -188,6 +188,22 @@ void main() {
       await model.updateStatus(const TimedPreviewStatus(
           clipId: 'a', running: true, processedSeconds: 1, fps: 2.2, eta: 50.2));
       expect(model.statusText, 'Encoding 20% · 2.2 fps · 51 s left');
+      // Everything processed, the encoder finishing: no estimate to wait for.
+      await model.updateStatus(const TimedPreviewStatus(
+          clipId: 'a', running: true, processedSeconds: 5, encodedSeconds: 4, fps: 2.2));
+      expect(model.statusText, 'Encoding 100% · 2.2 fps');
+    });
+
+    test("another clip's list line follows its processed count (task #179)", () async {
+      await model.load(clip);
+      var notified = 0;
+      model.addListener(() => notified++);
+      // Processed moves on while nothing more is written.
+      await model.updateStatus(const TimedPreviewStatus(
+          clipId: 'other', running: true, processedSeconds: 1));
+      await model.updateStatus(const TimedPreviewStatus(
+          clipId: 'other', running: true, processedSeconds: 3));
+      expect(notified, 2);
     });
 
     test('progress shows what is processed; playback waits for what is written '
