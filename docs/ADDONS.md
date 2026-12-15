@@ -129,6 +129,20 @@ the new one into place. A failure or cancel at any point leaves the previous
 state; the app and the worker both treat a directory without a matching marker
 (id, version, *platform*) as not installed.
 
+### Moving a file to another add-on
+
+To split an add-on (task #176 moved RestoreFormer++ out of
+`face-restoration` into `face-restoreformer`), keep the file's `name`, `url`,
+`size` and `sha256` exactly, list it in the new add-on, drop it from the old
+one, and **don't bump the old add-on's `version`**: both sides check an
+install against the files its *current* manifest lists, so existing installs
+stay installed. The app then adopts the file: when every file of a `files`
+add-on (no `extract`) is in another installed add-on's directory, unlisted by
+that add-on's manifest and matching its size and hash, `AddonService.load()`
+(run at startup) installs it by moving them, and `install()` takes such a
+file instead of downloading it (`ManifestAddonInstaller.adoptable`,
+`_orphan`). Nothing is ever deleted that is not adopted.
+
 ### Testing before the files exist: the mirror
 
 `VAPOURBOX_ADDON_MIRROR=<dir>` makes the installer take each file from

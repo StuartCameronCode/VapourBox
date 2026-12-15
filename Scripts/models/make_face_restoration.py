@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Convert the face-restoration add-on's three models to ONNX:
+"""Convert the face restoration base models and RestoreFormer++ to ONNX. The
+first two are the `face-restoration` add-on (every face model needs them);
+RestoreFormer++ is the `face-restoreformer` add-on (task #176 split them;
+the file names are unchanged):
 
   face-restoration-retinaface-r50.onnx   RetinaFace ResNet-50 face detector
                                          (facexlib's detection_Resnet50_Final.pth,

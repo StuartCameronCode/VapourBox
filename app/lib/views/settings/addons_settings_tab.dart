@@ -327,6 +327,25 @@ class _CoreMlCacheSectionState extends State<CoreMlCacheSection> {
                   'when a new one would not fit. A model is removed with its add-on.',
                   style: theme.textTheme.bodySmall,
                 ),
+                if (_service.lacksSpace) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    key: const ValueKey('coreml-cache-no-space'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline, size: 16, color: theme.colorScheme.tertiary),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Not enough free disk space to keep prepared models: the cache '
+                          'needs $coreMlCacheMinFreeGb GB free to store one, so each preview '
+                          'prepares it again.',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 if (_service.limitTooSmall) ...[
                   const SizedBox(height: 8),
                   Row(

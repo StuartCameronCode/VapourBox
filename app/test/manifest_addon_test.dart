@@ -237,6 +237,103 @@ void main() {
     });
   });
 
+  group('adopting a file another add-on no longer lists (task #176)', () {
+    // The base used to hold `rf.onnx`; its manifest now lists only
+    // `det.onnx`, and `rf` is an add-on of its own that requires it.
+    final det = utf8.encode('detector');
+    AddonManifest base() => AddonManifest.fromJson(_manifest(id: 'base', files: [_entry('det.onnx', det)]));
+    AddonManifest oldBase() =>
+        AddonManifest.fromJson(_manifest(id: 'base', files: [_entry('det.onnx', det), _entry('rf.onnx', model)]));
+    AddonManifest rf() =>
+        AddonManifest.fromJson(_manifest(id: 'rf', requires: ['base'], files: [_entry('rf.onnx', model)]));
+
+    /// The old base installed, as an earlier version of the app left it.
+    Future<void> installOldBase() async {
+      final server = _Serve({
+        'https://example.invalid/dl/det.onnx': det,
+        'https://example.invalid/dl/rf.onnx': model,
+      });
+      await newInstaller(oldBase(), 'linux-x64').install(addons, server);
+    }
+
+    test('at load, the orphan is moved into its new add-on with no download', () async {
+      await installOldBase();
+      final server = _Serve({});
+      final service = AddonService.forTest(
+          addonsDir: addons,
+          installers: [newInstaller(base(), 'linux-x64'), newInstaller(rf(), 'linux-x64')],
+          downloader: server);
+      await service.load();
+      expect(service.isInstalled('base'), isTrue, reason: 'the same version stays installed');
+      expect(service.isInstalled('rf'), isTrue);
+      expect(server.fetched, isEmpty);
+      expect(File(p.join(addons.path, 'rf', 'rf.onnx')).readAsBytesSync(), model);
+      expect(File(p.join(addons.path, 'base', 'rf.onnx')).existsSync(), isFalse,
+          reason: 'moved, not copied: the space comes back');
+      expect(File(p.join(addons.path, 'base', 'det.onnx')).existsSync(), isTrue);
+    });
+
+    test('install() adopts it too, instead of downloading', () async {
+      await installOldBase();
+      final rfInstaller = newInstaller(rf(), 'linux-x64');
+      final service = AddonService.forTest(
+          addonsDir: addons, installers: [newInstaller(base(), 'linux-x64')], downloader: _Serve({}));
+      await service.load();
+      // Not loaded with the service: install it by hand, as Settings would.
+      final withRf = AddonService.forTest(
+          addonsDir: addons,
+          installers: [newInstaller(base(), 'linux-x64'), rfInstaller],
+          downloader: _Serve({}));
+      File(p.join(addons.path, 'base', 'rf.onnx')).renameSync(p.join(tmp.path, 'aside'));
+      await withRf.load();
+      expect(withRf.isInstalled('rf'), isFalse);
+      File(p.join(tmp.path, 'aside')).renameSync(p.join(addons.path, 'base', 'rf.onnx'));
+      expect(await withRf.install('rf'), isTrue);
+      expect(withRf.isInstalled('rf'), isTrue);
+      expect(File(p.join(addons.path, 'base', 'rf.onnx')).existsSync(), isFalse);
+    });
+
+    test('a file the other add-on still lists is not taken', () async {
+      await installOldBase();
+      final server = _Serve({'https://example.invalid/dl/rf.onnx': model});
+      final service = AddonService.forTest(
+          addonsDir: addons,
+          installers: [newInstaller(oldBase(), 'linux-x64'), newInstaller(rf(), 'linux-x64')],
+          downloader: server);
+      await service.load();
+      expect(service.isInstalled('rf'), isFalse);
+      expect(await service.install('rf'), isTrue);
+      expect(server.fetched, ['https://example.invalid/dl/rf.onnx']);
+      expect(File(p.join(addons.path, 'base', 'rf.onnx')).existsSync(), isTrue);
+      expect(service.isInstalled('base'), isTrue);
+    });
+
+    test('a file that does not match its hash is neither adopted nor moved', () async {
+      await installOldBase();
+      final stale = File(p.join(addons.path, 'base', 'rf.onnx'))..writeAsBytesSync(utf8.encode('model weightz'));
+      final service = AddonService.forTest(
+          addonsDir: addons,
+          installers: [newInstaller(base(), 'linux-x64'), newInstaller(rf(), 'linux-x64')],
+          downloader: _Serve({}));
+      await service.load();
+      expect(service.isInstalled('rf'), isFalse);
+      expect(stale.existsSync(), isTrue);
+    });
+
+    test('an add-on with one file missing adopts nothing', () async {
+      await installOldBase();
+      final two = AddonManifest.fromJson(_manifest(
+          id: 'rf', requires: ['base'], files: [_entry('rf.onnx', model), _entry('more.onnx', other)]));
+      final service = AddonService.forTest(
+          addonsDir: addons,
+          installers: [newInstaller(base(), 'linux-x64'), newInstaller(two, 'linux-x64')],
+          downloader: _Serve({}));
+      await service.load();
+      expect(service.isInstalled('rf'), isFalse);
+      expect(File(p.join(addons.path, 'base', 'rf.onnx')).existsSync(), isTrue);
+    });
+  });
+
   group('python add-on', () {
     test('unpacks each wheel into site-packages, as pip lays it out', () async {
       final wheel = _zip({

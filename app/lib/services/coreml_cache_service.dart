@@ -25,7 +25,36 @@ const coreMlCachedAddonIds = {'face-codeformer', 'colorize-ddcolor'};
 const coreMlPerRenderSizeAddonIds = {'colorize-ddcolor'};
 
 /// What a background build of one model's cache did.
-enum CoreMlPrepareState { preparing, ready, failed }
+///
+/// [notCached]: the model was compiled, but the cache could not keep it
+/// (task #176): too little free disk space (`no-space`), larger than the
+/// size limit (`too-large`) or a cache that would not store it
+/// (`unavailable`). Every preview then compiles it again, so it is shown,
+/// never reported as [ready].
+enum CoreMlPrepareState { preparing, ready, notCached, failed }
+
+/// The least free space on the cache's disk for the worker to build an entry,
+/// in GB: `ai_runtime.COREML_CACHE_MIN_FREE_BYTES` (3 GiB), which
+/// `ai_runtime_coreml_cache_test.dart` checks this matches.
+const coreMlCacheMinFreeGb = 3;
+
+/// The worker's cache states (`coremlCache.state`) that mean the compiled
+/// model is on disk for the next process.
+const _keptStates = {'built', 'rebuilt', 'loaded'};
+
+/// What the panel says when [name]'s compiled model was compiled but not
+/// kept ([CoreMlPrepareState.notCached]): the worker's [cacheState] and
+/// [error] (task #176).
+String coreMlNotKeptText(String name, String? cacheState, String? error) {
+  final why = switch (cacheState) {
+    'no-space' => '${error ?? 'too little free disk space'}; the cache needs '
+        '$coreMlCacheMinFreeGb GB free to store it. Free some space and try again',
+    'too-large' => 'it is larger than the cache\'s size limit (Settings → Add-ons)',
+    _ => 'the cache could not store it${error == null ? '' : ' ($error)'}',
+  };
+  return '$name could not be kept prepared for the graphics card: $why. '
+      'Until then each preview prepares it again (about 30 s).';
+}
 
 /// One cache entry the app builds: an add-on's model, at a render size for
 /// the models that have one ([coreMlPerRenderSizeAddonIds]).
@@ -76,7 +105,9 @@ class CoreMlCacheService extends ChangeNotifier {
     required String platformId,
     Future<Map<String, dynamic>> Function(CoreMlTarget target)? runPrepare,
     bool Function(Iterable<String> addonIds)? installed,
+    Listenable? addonChanges,
   })  : _directoryOverride = directory,
+        _addonChangesOverride = addonChanges,
         _platformOverride = platformId,
         _runPrepareOverride = runPrepare,
         _installedOverride = installed,
@@ -96,6 +127,7 @@ class CoreMlCacheService extends ChangeNotifier {
   String? _platformOverride;
   Future<Map<String, dynamic>> Function(CoreMlTarget target)? _runPrepareOverride;
   bool Function(Iterable<String> addonIds)? _installedOverride;
+  Listenable? _addonChangesOverride;
 
   bool _loaded = false;
   bool _enabled = true;
@@ -103,6 +135,7 @@ class CoreMlCacheService extends ChangeNotifier {
 
   final Map<CoreMlTarget, CoreMlPrepareState> _states = {};
   final Map<CoreMlTarget, String> _errors = {};
+  final Map<CoreMlTarget, String> _cacheStates = {};
   final Set<CoreMlTarget> _wanted = {};
   bool _listeningToAddons = false;
 
@@ -168,12 +201,29 @@ class CoreMlCacheService extends ChangeNotifier {
     _enabled = value;
     notifyListeners();
     await _save((p) => p.setBool(_enabledKey, value));
-    if (value) _retryWanted();
+    if (value) {
+      _forgetUnfinished();
+      _retryWanted();
+    }
+  }
+
+  /// Forget the targets that failed or were not kept, so the next
+  /// [_retryWanted] tries them again (a changed setting may let them build).
+  void _forgetUnfinished() {
+    _states.removeWhere((t, s) {
+      final drop = s == CoreMlPrepareState.failed || s == CoreMlPrepareState.notCached;
+      if (drop) {
+        _errors.remove(t);
+        _cacheStates.remove(t);
+      }
+      return drop;
+    });
   }
 
   Future<void> setMaxMb(int value) async {
     final lowered = value < _maxMb;
     _maxMb = value;
+    _forgetUnfinished();
     // A model too large for the old limit may fit the new one: building it
     // again finds out.
     for (final t in _tooLarge.toList()) {
@@ -264,9 +314,13 @@ class CoreMlCacheService extends ChangeNotifier {
     }
     _states.clear();
     _errors.clear();
+    _cacheStates.clear();
     _entryBytes.clear();
     _tooLarge.clear();
     notifyListeners();
+    // What the current pipeline uses is built again (task #176): a Clear
+    // must not leave every preview compiling until the app restarts.
+    _retryWanted();
   }
 
   /// Delete the entries compiled from models inside add-on [addonId]'s
@@ -276,10 +330,14 @@ class CoreMlCacheService extends ChangeNotifier {
     bool ofAddon(CoreMlTarget t) => t.addonId == addonId;
     _states.removeWhere((t, _) => ofAddon(t));
     _errors.removeWhere((t, _) => ofAddon(t));
+    _cacheStates.removeWhere((t, _) => ofAddon(t));
     _entryBytes.removeWhere((t, _) => ofAddon(t));
     _tooLarge.removeWhere(ofAddon);
     final dir = directory;
-    if (!await dir.exists()) return;
+    if (!await dir.exists()) {
+      _retryWanted();
+      return;
+    }
     final prefix = path.join(addonsDir.path, addonId) + path.separator;
     await for (final entry in dir.list(followLinks: false)) {
       if (entry is! Directory) continue;
@@ -297,12 +355,33 @@ class CoreMlCacheService extends ChangeNotifier {
       }
     }
     notifyListeners();
+    // Built again once the add-on is back (the add-on listener), or now if
+    // only the entries were removed.
+    _retryWanted();
   }
 
   /// The background build's state for [addonId] (at [renderSize] for a
   /// model that has one), or null if none ran.
   CoreMlPrepareState? stateOf(String addonId, {int? renderSize}) => _states[CoreMlTarget(addonId, renderSize)];
   String? errorOf(String addonId, {int? renderSize}) => _errors[CoreMlTarget(addonId, renderSize)];
+
+  /// The worker's cache state (`no-space`, `too-large`, `unavailable`) for a
+  /// [CoreMlPrepareState.notCached] target, or null.
+  String? cacheStateOf(String addonId, {int? renderSize}) => _cacheStates[CoreMlTarget(addonId, renderSize)];
+
+  /// Whether a current target could not be kept for lack of disk space:
+  /// Settings → Add-ons says so.
+  bool get lacksSpace => _current.any((t) => _cacheStates[t] == 'no-space');
+
+  /// Build [target] again after it failed or was not kept (the panels' Try
+  /// again).
+  Future<void> retry(CoreMlTarget target) {
+    if (_states[target] == CoreMlPrepareState.preparing) return Future.value();
+    _states.remove(target);
+    _errors.remove(target);
+    _cacheStates.remove(target);
+    return prepareTarget(target);
+  }
 
   /// The entries [pipeline] would like built: CodeFormer's while Face
   /// Restoration is on with it, DDColor's at its render size while
@@ -329,18 +408,25 @@ class CoreMlCacheService extends ChangeNotifier {
       _current = targets;
       if (limitTooSmall != wasTooSmall) notifyListeners();
     }
-    if (targets.isEmpty || targets.every(_wanted.contains)) return;
+    if (targets.isEmpty) return;
     _wanted.addAll(targets);
-    _retryWanted();
+    // Any current target without a state is built: new ones, and ones whose
+    // state a Clear or an add-on's removal took away (task #176). Built or
+    // building ones keep theirs, so this is once per run otherwise.
+    if (targets.any((t) => !_states.containsKey(t))) _retryWanted();
   }
 
+  /// Build each current target that has no state yet. Only the current
+  /// pipeline's ([_current]): a model the user switched away from is not
+  /// rebuilt after a Clear.
   void _retryWanted() {
-    for (final t in _wanted.toList()) {
+    if (!_loaded || !applies || !_enabled) return;
+    // Registered whenever something is wanted, so a reinstalled add-on is
+    // always built again (not only when it was missing the first time).
+    if (_wanted.isNotEmpty) _listenToAddons();
+    for (final t in _current.toList()) {
       if (_states.containsKey(t)) continue;
-      if (!_installed(_requiredFor(t.addonId))) {
-        _listenToAddons();
-        continue;
-      }
+      if (!_installed(_requiredFor(t.addonId))) continue;
       unawaited(prepareTarget(t));
     }
   }
@@ -362,9 +448,11 @@ class CoreMlCacheService extends ChangeNotifier {
   }
 
   void _listenToAddons() {
-    if (_listeningToAddons || _installedOverride != null) return;
+    if (_listeningToAddons) return;
+    final changes = _addonChangesOverride ?? (_installedOverride == null ? AddonService.instance : null);
+    if (changes == null) return;
     _listeningToAddons = true;
-    AddonService.instance.addListener(_retryWanted);
+    changes.addListener(_retryWanted);
   }
 
   /// Build [addonId]'s cache now (`vapourbox-worker --prepare-ai-model`),
@@ -378,6 +466,7 @@ class CoreMlCacheService extends ChangeNotifier {
     if (state == CoreMlPrepareState.preparing || state == CoreMlPrepareState.ready) return;
     _states[target] = CoreMlPrepareState.preparing;
     _errors.remove(target);
+    _cacheStates.remove(target);
     notifyListeners();
     final result = await (_runPrepareOverride ?? _runWorker)(target);
     final cache = result['coremlCache'];
@@ -390,9 +479,17 @@ class CoreMlCacheService extends ChangeNotifier {
         _tooLarge.remove(target);
       }
     }
-    if (result['prepared'] == true) {
+    final cacheState = cache is Map ? cache['state'] as String? : null;
+    if (result['prepared'] == true && _keptStates.contains(cacheState)) {
       _states[target] = CoreMlPrepareState.ready;
       debugPrint('Core ML cache: $target${result['note'] ?? ''}');
+    } else if (result['prepared'] == true) {
+      // Compiled, but nothing was kept: say so (task #176).
+      _states[target] = CoreMlPrepareState.notCached;
+      _cacheStates[target] = cacheState ?? 'unavailable';
+      final error = cache is Map ? cache['error'] : null;
+      _errors[target] = '${error ?? 'the cache did not store it'}';
+      debugPrint('Core ML cache: $target not kept ($cacheState): ${_errors[target]}');
     } else {
       _states[target] = CoreMlPrepareState.failed;
       _errors[target] = '${result['error'] ?? 'unknown error'}';

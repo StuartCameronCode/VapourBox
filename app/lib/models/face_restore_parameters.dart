@@ -6,9 +6,9 @@ part 'face_restore_parameters.g.dart';
 /// [FaceRestoreModel.addonIds]); the wire names match the worker's
 /// `FaceRestoreModel` (`worker/src/models/face_restore_parameters.rs`).
 enum FaceRestoreModel {
-  /// RestoreFormer++ (Apache-2.0), in the base `face-restoration` add-on.
+  /// RestoreFormer++ (Apache-2.0), its own add-on (task #176).
   @JsonValue('restoreFormer')
-  restoreFormer('RestoreFormer++', 'face-restoration'),
+  restoreFormer('RestoreFormer++', 'face-restoreformer'),
 
   /// GFPGAN v1.4: non-commercial (NVIDIA's licence on its StyleGAN2 code).
   @JsonValue('gfpgan')
@@ -35,20 +35,19 @@ enum FaceRestoreModel {
       .firstWhere((m) => m.value == value, orElse: () => FaceRestoreModel.restoreFormer);
 }
 
-/// The base add-on: the face detector, the face parser and RestoreFormer++.
+/// The base add-on every model needs: the face detector and the face parser.
+/// RestoreFormer++ was in it until task #176 made it its own add-on, so a
+/// GFPGAN or CodeFormer user downloads no model they don't use.
 const faceRestorationAddonId = 'face-restoration';
 
 /// The add-ons a Face Restoration job with [model] needs: the base always
 /// (detector and parser), plus the model's own. The worker refuses a job
 /// without them (`FaceRestoreParameters::required_addons`); the manifests'
 /// `requires` bring in the AI runtime.
-List<String> faceRestoreAddonIds(FaceRestoreModel model) => [
-      faceRestorationAddonId,
-      if (model.addonId != faceRestorationAddonId) model.addonId,
-    ];
+List<String> faceRestoreAddonIds(FaceRestoreModel model) => [faceRestorationAddonId, model.addonId];
 
 /// What the add-on prompt says the download is for.
-const faceRestoreAddonReason = 'Face restoration needs its AI models.';
+const faceRestoreAddonReason = 'Face restoration needs the face detector and the chosen model.';
 
 /// The add-ons the Face Restoration panel's current [values] need, or null
 /// for any other panel, or while the pass is off.

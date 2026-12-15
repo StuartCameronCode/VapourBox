@@ -40,8 +40,7 @@ const RESULT: &str = "AI_MODEL_PREP_RESULT:";
 const FACE_MODELS: [FaceRestoreModel; 3] =
     [FaceRestoreModel::RestoreFormer, FaceRestoreModel::Gfpgan, FaceRestoreModel::CodeFormer];
 
-/// The face model whose own file is in add-on `id` (the base add-on holds
-/// RestoreFormer++).
+/// The face model whose own file is in add-on `id`.
 pub fn face_model_for_addon(id: &str) -> Option<FaceRestoreModel> {
     FACE_MODELS.iter().copied().find(|m| m.addon() == id)
 }

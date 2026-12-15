@@ -7407,9 +7407,14 @@ fn test_190_face_restore_refused_without_addons() {
     assert!(err.contains("Face restoration"), "{err}");
     assert!(err.contains("Settings → Add-ons"), "{err}");
     assert!(err.to_lowercase().contains("gfpgan"), "{err}");
-    // RestoreFormer++ needs only the base.
+    // RestoreFormer++ is its own add-on too (task #176): the base alone is
+    // the detector and parser.
     let rf = face_restore_job("test_190_rf", FaceRestoreParameters::default());
-    let (encode, _) = both_scripts_with(&generator, &rf).expect("the base add-on is enough");
+    let err = both_scripts_with(&generator, &rf).unwrap_err().to_string();
+    assert!(err.contains("face-restoreformer") || err.contains("RestoreFormer++"), "{err}");
+    let with_rf = fake_addons_with_requirements("190-rf", &["face-restoreformer"], platform);
+    let generator = ScriptGenerator::new().unwrap().with_addons(with_rf, platform);
+    let (encode, _) = both_scripts_with(&generator, &rf).expect("the base and RestoreFormer++ are enough");
     assert!(encode.contains("model=\"restoreformer\""));
     assert!(encode.contains("strength=0.800"));
     // Nothing installed at all.
@@ -10320,7 +10325,7 @@ fn test_264_yuv_rgb_conversions_name_the_whole_colour_space() {
 
     // Face Restoration and Colourisation take a Python literal.
     let platform = "macos-arm64";
-    let root = fake_addons_with_requirements("263", &["face-restoration", "colorize-ddcolor"], platform);
+    let root = fake_addons_with_requirements("263", &["face-restoreformer", "colorize-ddcolor"], platform);
     let generator = ScriptGenerator::new().unwrap().with_addons(root, platform);
     let mut fr = face_restore_job("test_264_fr", FaceRestoreParameters::default());
     tag(&mut fr, "ictcp", Some("bt2020"), Some("smpte2084"));

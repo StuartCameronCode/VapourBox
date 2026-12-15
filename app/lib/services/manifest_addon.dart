@@ -282,6 +282,11 @@ class ManifestAddonInstaller implements AddonInstaller {
   /// version and platform. The worker reads the same file.
   static const markerName = '.vapourbox-addon.json';
 
+  /// The other installed add-ons, for [adoptable] (task #176): each one's
+  /// directory with the paths its own manifest lists. Set by [AddonService];
+  /// null means nothing is adopted.
+  Map<String, Set<String>> Function()? otherInstalls;
+
   String? get mirror {
     if (_mirror != null) return _mirror.isEmpty ? null : _mirror;
     final env = Platform.environment[addonMirrorEnv];
@@ -408,7 +413,7 @@ class ManifestAddonInstaller implements AddonInstaller {
       for (final f in _files) {
         final file = File(path.join(downloads.path, f.name));
         await file.parent.create(recursive: true);
-        await _fetch(f, file, downloader);
+        await _fetch(f, file, downloader, addonsDir);
         if (downloader.isCancelled) return;
         fetched[f] = file;
       }
@@ -423,7 +428,9 @@ class ManifestAddonInstaller implements AddonInstaller {
         } else {
           final out = File(path.join(staging.path, f.name));
           await out.parent.create(recursive: true);
-          await file.copy(out.path);
+          // Moved, not copied: the downloads directory is deleted below, and
+          // a copy would need the model's size again in free space.
+          await _move(file, out);
         }
       }
       if (Platform.isMacOS) {
@@ -472,8 +479,13 @@ class ManifestAddonInstaller implements AddonInstaller {
 
   /// Get [f] into [file], from the mirror if one is set and holds it, else
   /// the network; either way it must match its size and hash.
-  Future<void> _fetch(AddonManifestFile f, File file, AddonManager downloader) async {
+  Future<void> _fetch(AddonManifestFile f, File file, AddonManager downloader, Directory addonsDir) async {
     if (await file.exists() && await _matches(file, f)) return;
+    final orphan = await _orphan(addonsDir, f);
+    if (orphan != null) {
+      await _move(orphan, file);
+      return;
+    }
     final mirrorDir = mirror;
     final source = mirrorDir == null
         ? null
@@ -490,6 +502,44 @@ class ManifestAddonInstaller implements AddonInstaller {
       await file.delete();
       throw StateError('${f.name} does not match the pinned size and hash '
           '(got $length bytes, sha256 $actual; expected ${f.size} bytes, sha256 ${f.sha256})');
+    }
+  }
+
+  /// Whether every file this add-on installs is already on disk as an
+  /// orphan in another add-on's directory ([_orphan]), so [install] would
+  /// download nothing: what [AddonService] adopts at startup.
+  Future<bool> adoptable(Directory addonsDir) async {
+    if (manifest.kind != 'files' || _files.isEmpty || unavailableReason != null) return false;
+    for (final f in _files) {
+      if (await _orphan(addonsDir, f) == null) return false;
+    }
+    return true;
+  }
+
+  /// A file identical to [f] (name, size and hash) left in another installed
+  /// add-on's directory that its own manifest no longer lists (task #176:
+  /// RestoreFormer++ moved out of `face-restoration` into its own add-on),
+  /// or null. Taking it saves the download, and gives the space back.
+  Future<File?> _orphan(Directory addonsDir, AddonManifestFile f) async {
+    final others = otherInstalls?.call();
+    if (others == null || manifest.kind != 'files' || f.extract != null) return null;
+    for (final MapEntry(key: id, value: owned) in others.entries) {
+      if (id == manifest.id || owned.contains(f.name)) continue;
+      final candidate = File(path.join(addonsDir.path, id, f.name));
+      if (await candidate.exists() && await candidate.length() == f.size && await _matches(candidate, f)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  /// Rename [from] to [to], copying when they are on different volumes.
+  static Future<void> _move(File from, File to) async {
+    try {
+      await from.rename(to.path);
+    } on FileSystemException {
+      await from.copy(to.path);
+      await from.delete();
     }
   }
 

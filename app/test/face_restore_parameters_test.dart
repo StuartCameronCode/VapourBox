@@ -87,7 +87,7 @@ void main() {
   });
 
   test('each model names the add-ons the worker requires', () {
-    expect(faceRestoreAddonIds(FaceRestoreModel.restoreFormer), ['face-restoration']);
+    expect(faceRestoreAddonIds(FaceRestoreModel.restoreFormer), ['face-restoration', 'face-restoreformer']);
     expect(faceRestoreAddonIds(FaceRestoreModel.gfpgan), ['face-restoration', 'face-gfpgan']);
     expect(faceRestoreAddonIds(FaceRestoreModel.codeFormer),
         ['face-restoration', 'face-codeformer']);

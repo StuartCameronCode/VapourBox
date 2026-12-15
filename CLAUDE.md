@@ -204,7 +204,7 @@ VapourBox/
 | `app/lib/models/strength_advice.dart` | Which Noise Reduction Strength step suits the measured noise: the panel's advisory line (issue #177) |
 | `app/lib/views/pass_settings/crop_detect_panel.dart` | Crop & Resize's Detect borders panel: findings, Apply crop / Crop the bars too / Repair the band instead |
 | `app/lib/services/addon_service.dart` | Every optional third-party download (Whisper, AnimeJaNai): catalogue, install with requirements, remove with dependants (see "Add-ons") |
-| `app/lib/services/manifest_addon.dart` | `AddonManifest` + `ManifestAddonInstaller`: the generic installer for `app/assets/addons/*.json` (docs/ADDONS.md) |
+| `app/lib/services/manifest_addon.dart` | `AddonManifest` + `ManifestAddonInstaller`: the generic installer for `app/assets/addons/*.json`, and adoption of a file another add-on no longer lists (task #176) (docs/ADDONS.md) |
 | `app/lib/models/audio_restoration_parameters.dart` | The Audio Restoration pass (`ProcessingPipeline.audio`, `PassType.audioRestoration`) and the DeepFilterNet and UVR-DeNoise-Lite add-on prompts |
 | `app/lib/models/ai_runtime_status.dart` | The worker's `--probe-ai-runtime` result |
 | `app/lib/services/coreml_cache_service.dart` | Settings → Add-ons → Core ML model cache: the setting, the worker's environment, the background build when CodeFormer or DDColor (per render size) is chosen, cleanup, and `limitTooSmall` (tasks #171, #173) |
@@ -3059,9 +3059,11 @@ it to the face itself with BiSeNet and blends it back
 (`worker/templates/face_restore.py`, on `ai_runtime`). Rules:
 
 - **Models are add-ons, converted by committed scripts.** `face-restoration`
-  (RetinaFace R50 + BiSeNet + RestoreFormer++, the base), `face-gfpgan` and
-  `face-codeformer` (each `requires` the base; both non-commercial, with a
-  `usageNote`). `Scripts/models/make_face_*.py` reproduce the ONNX files from
+  (RetinaFace R50 + BiSeNet, the base every model needs), `face-restoreformer`,
+  `face-gfpgan` and `face-codeformer` (each `requires` the base; GFPGAN and
+  CodeFormer non-commercial, with a `usageNote`). RestoreFormer++ was in the
+  base until task #176; an install from then is adopted, not downloaded again
+  (docs/ADDONS.md, "Moving a file to another add-on"). `Scripts/models/make_face_*.py` reproduce the ONNX files from
   upstream checkpoints pinned by hash; files are hosted on `addon-models-v1`.
   Static shapes (detector 640x640 padded, 512x512 faces) so Core ML takes the
   whole graph. GFPGAN is exported with its **fixed noise buffers**
@@ -3133,7 +3135,12 @@ it to the face itself with BiSeNet and blends it back
     → Add-ons (with a larger limit to pick) and, once per machine
     (`coremlCacheLimitNoticeShown`, reset when the limit is lowered), a
     SnackBar in the main window (`CoreMlCacheLimitNotice`, never during a
-    job). Advisory only. `integration_face_restore_test.dart`'s Core ML cache test
+    job). Advisory only. **A build the cache could not keep (`no-space`,
+    `too-large`, `unavailable`) is `notCached`, never "prepared"** (task
+    #176): the panel says why, with Try again, and Settings says when it is
+    disk space. A Clear, or the add-on removed and reinstalled, builds what
+    the pipeline uses again (`_retryWanted` over `_current`).
+    `integration_face_restore_test.dart`'s Core ML cache test
     (heavy) checks the prepare, three concurrent previews loading it and the
     picture against an uncached preview
     (docs/reports/task-171-codeformer-apple-silicon).

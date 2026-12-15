@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'models/filter_registry.dart';
 import 'services/advanced_mode_service.dart';
+import 'services/addon_service.dart';
 import 'services/coreml_cache_service.dart';
 import 'services/dependency_manager.dart';
 import 'services/encoding_settings_store.dart';
@@ -52,6 +53,15 @@ Future<void> runVapourBox({
   // (the dependency download on first run is the earliest of them).
   await TempDirectoryService.instance.initialize();
   await CoreMlCacheService.instance.initialize();
+
+  // Read the add-ons before the first preview or job asks the worker for
+  // one: loading also adopts files a moved add-on already has on disk
+  // (task #176, RestoreFormer++), which the worker would otherwise refuse.
+  try {
+    await AddonService.instance.load();
+  } catch (e) {
+    debugPrint('Add-ons could not be read at startup: $e');
+  }
 
   // Load the advanced-mode choice before the first panel builds, so the filter
   // settings don't flash from simple to advanced on startup.

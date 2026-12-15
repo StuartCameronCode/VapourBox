@@ -164,6 +164,36 @@ class AddonService extends ChangeNotifier {
     _installers
       ..clear()
       ..addEntries(installers.map((i) => MapEntry(i.info.id, i)));
+    for (final i in installers.whereType<ManifestAddonInstaller>()) {
+      i.otherInstalls = _otherInstalls;
+    }
+  }
+
+  /// Every installed manifest add-on with the paths its manifest lists: where
+  /// an installer may find a file to adopt instead of downloading it.
+  Map<String, Set<String>> _otherInstalls() => {
+        for (final MapEntry(key: id, value: i) in _installers.entries)
+          if (i is ManifestAddonInstaller && _installed.contains(id)) id: i.expectedPaths.toSet(),
+      };
+
+  /// Install every manifest add-on whose files are all already on disk,
+  /// left in another add-on's directory by a manifest that no longer lists
+  /// them (task #176: RestoreFormer++ moved out of `face-restoration`), so
+  /// an existing user keeps their model without a download or a prompt.
+  Future<void> _adoptOrphans(Directory dir) async {
+    for (final i in _installers.values.whereType<ManifestAddonInstaller>()) {
+      if (_installed.contains(i.info.id) || !await i.adoptable(dir)) continue;
+      if (!i.manifest.requires.every(_installed.contains)) continue;
+      try {
+        await i.install(dir, _downloader);
+        if (i.isInstalled(dir)) {
+          _installed.add(i.info.id);
+          debugPrint('Add-ons: ${i.info.id} installed from files already on disk');
+        }
+      } catch (e) {
+        debugPrint('Add-ons: could not adopt ${i.info.id}: $e');
+      }
+    }
   }
 
   /// Read the catalogue and check what is installed. Safe to call repeatedly.
@@ -190,6 +220,8 @@ class AddonService extends ChangeNotifier {
       ]);
     }
     await refresh();
+    await _adoptOrphans(await addonsDir());
+    notifyListeners();
   }
 
   /// Re-check what is installed (the user may have deleted files).
