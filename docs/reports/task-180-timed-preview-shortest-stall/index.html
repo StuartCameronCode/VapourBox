@@ -37,10 +37,9 @@ video input ended, the queue was released, and the ~150 held frames were written
 <code>OutputWindow</code>) in place of <code>-shortest</code>, through <code>encode_end_args</code>, which already
 did this for two other cases (an encoder priming, task #58; a subtitle input, task #157). Every other job's
 arguments are unchanged.</li>
-<li><b>Result:</b> the unchanged encoder froze in <span class="no">15 of 15</span> runs on windows not read before
-(5.5–7.1 s; 146–161 frames behind). With <code>-t</code>, <span class="ok">0 of 9</span> froze (6 through the
-wrapper, 3 with the fixed worker). The same fixed worker, with only <code>-t</code> turned back into
-<code>-shortest</code>, froze in 3 of 3. The clips are the same: 250 frames, sound to 5.0 s, and the two streams at
+<li><b>Result:</b> with <code>-shortest</code>, <span class="no">19 of 19</span> runs froze: 18 QTGMC-only (5.5–7.1 s,
+146–165 frames behind) and one QTGMC + SPAN 2x (28 s). With <code>-t</code>, <span class="ok">0 of 14</span> froze (6
+through the wrapper, 3 with the fixed worker, and 5 with it after #179 was merged, one of them SPAN 2x). The clips are the same: 250 frames, sound to 5.0 s, and the two streams at
 most 0.12 s apart in file order.</li>
 <li><b>Correction to the plan:</b> the plan expected the fix to be a local copy of the window's sound, because the
 sound input reads every video byte of a non-interleaved AVI (§1). A copy does remove the freeze, but it costs about
@@ -67,7 +66,7 @@ as it is (see "Not done").</p>
 <p>The job is the reporter's preset, QTGMC only (double rate): 125 source frames, 250 output frames, built by
 <code>scripts/make_job.py</code> and timed by <code>scripts/time_preview_clip.py</code> (both from task #179) with
 #179's worker, which reports frames delivered (<code>frame</code>) and frames in the file
-(<code>encodedFrame</code>). <b>Every run takes a window not read before.</b> The share's data is cached after one
+(<code>encodedFrame</code>). <b>Each run was meant to take a window not read before</b> (five did not, §5). The share's data is cached after one
 read, and a cached window did not freeze: the first run at 480 s was 153 frames behind and frozen for 6.1 s, then two
 repeats of the same window were 26 and 16 behind, 1.5 s and 1.0 s.</p>
 <p>One unchanged run (window 660 s). Each row is (seconds, delivered, in the file):</p>
@@ -78,8 +77,8 @@ repeats of the same window were 26 and 16 behind, 1.5 s and 1.0 s.</p>
 
 <h2>3. One thing changed at a time</h2>
 <p><code>scripts/ffmpeg_wrapper.py</code> stands in for the bundle's ffmpeg (<code>scripts/make_wrapper_tree.sh</code>)
-and changes only the encoder's arguments, by <code>VB_VARIANT</code>. Variants were run in turn, each on its own new
-window, 20 s apart from 40 s to 660 s.</p>
+and changes only the encoder's arguments, by <code>VB_VARIANT</code>. Variants were run in turn, each on its own
+window, 20 s apart from 40 s to 660 s (the first six unchanged runs: 540–840 s).</p>
 <table>
 <tr><th>Variant</th><th>Runs</th><th>Froze</th><th>Max gap (frames)</th><th>Longest freeze (s)</th><th>Done (s)</th></tr>
 <tr><td>unchanged (<code>-shortest</code>, sound from the share)</td><td class="num">12</td><td class="num no">12</td><td class="num">146–161</td><td class="num">5.5–7.1</td><td class="num">13.1–16.8</td></tr>
@@ -101,10 +100,29 @@ the encoder's stdin and took the Y4M header. The wrapper then got <code>-nostdin
 <tr><td>this branch (preview clips end with <code>-t</code>)</td><td class="num">3</td><td class="num ok">0.6 s each</td><td class="num">12.6–14.2</td><td>250 frames, sound to 5.0 s, 0.12 s apart at most</td></tr>
 <tr><td>the same binary, <code>-t</code> turned back into <code>-shortest</code> by the wrapper</td><td class="num">3</td><td class="num no">6.1–6.6 s</td><td class="num">12.7–14.6</td><td></td></tr>
 </table>
-<p>This branch's worker is main's (no <code>encodedFrame</code>; its <code>frame</code> is the file's count), so the
+<p>The worker here is main's from before #179 was merged (no <code>encodedFrame</code>; its <code>frame</code> is the file's count), so the
 measure here is the longest step between two progress changes. The clip check is
 <code>scripts/clip_check.py</code>: packet counts, each stream's end, and the largest distance between the two
 streams' times in file order. The unchanged worker's clip measured the same (sound to 4.992 s, 0.12 s).</p>
+
+<h2>5. Again with #179 merged, and a correction about the windows</h2>
+<p><b>Correction (review, 2026-12-16):</b> this report first said that every run took a window not read before.
+<code>data/runs.json</code> shows five that an earlier run of the session had read: unchanged at 600 s and the §4
+control at 780 s (both froze anyway), and <code>-t</code> at 660 s, the fix at 720 s and NUT at 540 s (none froze,
+which a cached window could also explain). The three <code>-max_interleave_delta</code> windows were also recorded
+60 times too large; they are 140, 260 and 380 s. So the comparison was repeated on windows none of these runs had
+started at, 10 s off the earlier grid, the two arguments strictly alternating. The worker is this branch with #179
+merged (<code>rc-lookahead=0:sync-lookahead=0</code>, <code>encodedFrame</code>), and <code>shortest</code> is the
+wrapper's control.</p>
+<table>
+<tr><th>Job</th><th>Ends with</th><th>Runs</th><th>Froze</th><th>Max gap (frames)</th><th>Longest freeze (s)</th><th>Done (s)</th></tr>
+<tr><td>QTGMC only</td><td><code>-t</code></td><td class="num">4</td><td class="num ok">0</td><td class="num">17–25</td><td class="num">1.5–2.0</td><td class="num">12.7–14.2</td></tr>
+<tr><td>QTGMC only</td><td><code>-shortest</code></td><td class="num">3</td><td class="num no">3</td><td class="num">148–165</td><td class="num">5.6–6.2</td><td class="num">13.2–13.7</td></tr>
+<tr><td>QTGMC + SPAN 2x (#179's job)</td><td><code>-t</code></td><td class="num">1</td><td class="num ok">0</td><td class="num">17</td><td class="num">9.2*</td><td class="num">88.5</td></tr>
+<tr><td>QTGMC + SPAN 2x (#179's job)</td><td><code>-shortest</code></td><td class="num">1</td><td class="num no">1</td><td class="num">100</td><td class="num">28.0</td><td class="num">90.8</td></tr>
+</table>
+<p>*Start-up: x264 holds 16 frames before its first, at about 3 fps. After it the file never stood still for 3 s.
+The control's was part-way, from 60 s to 88 s. Every clip was whole (250 frames, sound to 4.992 or 5.0 s).</p>
 
 <h2>Decisions</h2>
 <ul>
@@ -126,8 +144,7 @@ cost on a full encode was not measured.</li>
 <li>One machine, one share, one source, debug builds; macOS only. -t's effect on Windows and Linux follows from the
 same FFmpeg code but was not measured there. No CI runner has a network share, so CI checks the arguments
 (<code>a_preview_clip_stops_at_the_window_not_the_shortest_stream</code>), not the freeze.</li>
-<li>The SPAN 2x job of #179 (froze for 64 s) was not re-run. The QTGMC-only job froze in every unchanged run, which
-was enough to compare.</li>
+<li>The SPAN 2x job of #179 was run once each way (§5).</li>
 </ul>
 
 <h2>Scripts</h2>
