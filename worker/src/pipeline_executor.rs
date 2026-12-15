@@ -427,10 +427,15 @@ pub fn field_order_args(job: &VideoJob) -> FieldOrderArgs {
             FieldOrderSignal::ProResFields => ildct(),
             FieldOrderSignal::X264Interlaced => {
                 let mut a = ildct();
-                a.extend([
-                    "-x264-params".to_string(),
-                    if tff { "tff=1" } else { "bff=1" }.to_string(),
-                ]);
+                let order = if tff { "tff=1" } else { "bff=1" };
+                // ffmpeg keeps only the last `-x264-params`: a preview
+                // clip's go in the same one (task #179).
+                let params = if job.preview_clip {
+                    format!("{order}:{PREVIEW_CLIP_X264_PARAMS}")
+                } else {
+                    order.to_string()
+                };
+                a.extend(["-x264-params".to_string(), params]);
                 a
             }
         },
@@ -484,19 +489,31 @@ pub fn preview_clip_muxer_args(job: &VideoJob) -> Vec<String> {
         .collect()
 }
 
-/// A timed preview's encoder options (task #179): `-tune zerolatency`.
-/// x264 `veryfast` otherwise holds ~26 frames (lookahead, B-frames, frame
-/// threads) before it writes the first, so with a slow pipeline (an AI
-/// upscale at ~2 fps) the player waited ~13 s for frames VapourSynth had
-/// already made. Measured at CRF 14 on 2880x1152 and 1440x576 4:2:2
-/// composites: the first frame after 1 frame fed instead of 27, as fast or
-/// faster, 7-23% larger (docs/reports/task-179-timed-preview-progress).
+/// A timed preview's x264 options (task #179): no rate-control lookahead.
+/// x264 `veryfast` holds 27 frames before it writes the first (lookahead,
+/// B-frames, frame threads), so with a slow pipeline (an AI upscale at ~2
+/// fps) the player waited ~13 s for frames VapourSynth had already made.
+/// Without the lookahead it holds 16, at 99% of the speed and 2-13% larger
+/// (CRF 14, 2880x1152 / 1440x576 4:2:2 composites).
+///
+/// **Never `-tune zerolatency`** (no B-frames, no lookahead, sliced
+/// threads): it writes the first frame after one, but with the sound read
+/// from a non-interleaved AVI on a network share and frames arriving slowly
+/// the encode all but stopped (a 5 s clip: 311 s instead of 96, the encoder
+/// idle 213 s after its first frame; ffmpeg alone fed at 10 fps: not done
+/// in 10 min, 5.6 s without it). Any two of its three parts were fine, all
+/// three were not; local files were fine either way. The reported source
+/// was such a file (docs/reports/task-179-timed-preview-progress).
+pub const PREVIEW_CLIP_X264_PARAMS: &str = "rc-lookahead=0:sync-lookahead=0";
+
+/// A timed preview's encoder options: [`PREVIEW_CLIP_X264_PARAMS`], unless
+/// [`field_order_args`] already carries them in its own `-x264-params`.
 /// Empty for every other job.
 pub fn preview_clip_encoder_args(job: &VideoJob) -> Vec<String> {
-    if !job.preview_clip {
+    if !job.preview_clip || field_order_args(job).encoder.iter().any(|a| a == "-x264-params") {
         return Vec::new();
     }
-    ["-tune", "zerolatency"].iter().map(|a| a.to_string()).collect()
+    vec!["-x264-params".to_string(), PREVIEW_CLIP_X264_PARAMS.to_string()]
 }
 
 /// The aspect stamped on a timed preview's composite (task #169): two
@@ -3110,7 +3127,7 @@ mod tests {
             watchdog.tick(0, start + Duration::from_secs(61)),
             Some(Duration::from_secs(61))
         );
-        assert_eq!(StallWatchdog::stage(0), "starting up (no frame encoded yet)");
+        assert_eq!(StallWatchdog::stage(0), "starting up (no frame processed yet)");
         assert_eq!(StallWatchdog::stage(1234), "encoding (last frame 1234)");
     }
 
@@ -4598,7 +4615,8 @@ mod tests {
         let args = build_ffmpeg_args_for_test(&job);
         assert!(has_arg_pair(&args, "-c:v", "libx264"));
         assert!(has_arg_pair(&args, "-preset", "veryfast"));
-        assert!(has_arg_pair(&args, "-tune", "zerolatency"), "task #179: no encoder delay");
+        assert!(has_arg_pair(&args, "-x264-params", PREVIEW_CLIP_X264_PARAMS), "task #179");
+        assert!(!args.iter().any(|a| a == "-tune"), "never zerolatency (task #179)");
         assert!(has_arg_pair(&args, "-cluster_time_limit", "500"));
         assert!(has_arg_pair(&args, "-flush_packets", "1"));
         assert!(!args.iter().any(|a| a == "libx265"), "custom arguments dropped");
@@ -4614,7 +4632,7 @@ mod tests {
         let args = build_ffmpeg_args_for_test(&job);
         assert!(!args.iter().any(|a| a == "-cluster_time_limit" || a == "-flush_packets"));
         assert!(preview_clip_muxer_args(&job).is_empty());
-        assert!(!args.iter().any(|a| a == "-tune"));
+        assert!(!args.iter().any(|a| a == "-x264-params"));
         assert!(preview_clip_encoder_args(&job).is_empty());
         let dar = AspectDeclaration::Dar("16/9".into());
         assert_eq!(preview_clip_aspect(dar.clone(), false), dar);

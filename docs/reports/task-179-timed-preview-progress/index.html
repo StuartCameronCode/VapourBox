@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task #179: the timed preview's progress and ETA from the first processed frame</title>
+<style>
+:root { --bg:#fff; --fg:#1d1d1f; --muted:#6e6e73; --line:#d2d2d7; --code:#f5f5f7; --bad:#b3261e; --good:#1b7f3b; }
+@media (prefers-color-scheme: dark) { :root { --bg:#161618; --fg:#ececf0; --muted:#a1a1a6; --line:#3a3a3e; --code:#232326; --bad:#ff8a80; --good:#7ee2a0; } }
+body { background:var(--bg); color:var(--fg); font:15px/1.55 -apple-system, "Segoe UI", sans-serif; max-width:960px; margin:0 auto; padding:24px 16px 64px; }
+h1 { font-size:26px; margin-bottom:4px; } h2 { margin-top:36px; border-bottom:1px solid var(--line); padding-bottom:4px; }
+.sub { color:var(--muted); margin-top:0; }
+code, pre { background:var(--code); border-radius:4px; font:13px/1.45 ui-monospace, Menlo, monospace; }
+code { padding:1px 4px; } pre { padding:10px 12px; overflow-x:auto; }
+table { border-collapse:collapse; width:100%; margin:12px 0; font-size:14px; display:block; overflow-x:auto; }
+th, td { border:1px solid var(--line); padding:5px 8px; text-align:left; vertical-align:top; }
+th { background:var(--code); }
+.bad { color:var(--bad); font-weight:600; } .good { color:var(--good); font-weight:600; }
+.note { border-left:3px solid var(--line); padding:2px 12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<h1>Task #179: the timed preview's progress and ETA from the first processed frame</h1>
+<p class="sub">A 5 s timed preview of a PAL DV-style capture (Lagarith 720x576 4:2:2 in a non-interleaved AVI on an SMB share) with QTGMC and Live Action SPAN 2x said "Starting…" for over a minute, then showed an ETA of tens of minutes. Measured 2026-12-15 on macOS arm64 (M1 Pro), deps 1.18.0, debug worker builds of the branch and of main (34df985c).</p>
+
+<h2>Summary</h2>
+<ul>
+<li><strong>Progress came only from the encoder.</strong> ffmpeg's <code>-progress</code> <code>frame=</code> counts packets written, so it trailed what VapourSynth had made by x264's delay (27 frames at <code>veryfast</code>, ~10 s at SPAN's ~2.7 fps), and its <code>fps=</code> averages start-up in: the first ETA was <span class="bad">2490 s</span> for a clip that took 83 s more. The encode's vspipe now runs with <code>-p</code>; the worker reports <code>frame = max(delivered, encoded)</code>, never going back, from frame 0, with the encoder's own count beside it (<code>encodedFrame</code>), and gives a rate only from 5 frames and 3 s past the first delivered frame (<code>worker/src/encode_progress.rs</code>). The queue gets the same.</li>
+<li><strong>Result</strong> (same job, before → after, the machine kept awake): the window knows the encode is running at <span class="good">0.6 s</span> (was 13.5), shows the first processed frame at <span class="good">4.1 s</span> (was 13.5), and its first ETA at 7.2 s says <span class="good">92 s</span>, with 92 s actually left (was 2490 s). The total time is unchanged (98.8 s vs 96.0).</li>
+<li><strong>The window lost its first status.</strong> The player window's <code>load</code> and <code>status</code> handlers interleave across an await, and the status that said the encode had started was dropped, so "Starting…" stayed until the first progress. Fixed in the app; the window now names each stage (waiting for the timestamp check, starting the encode, processing the first frame, encoding with the ETA or "estimating time left").</li>
+<li><strong>x264 now gets <code>rc-lookahead=0:sync-lookahead=0</code> for preview clips</strong>: it writes its first frame after 16 frames instead of 27, at 99% of the speed, 2–13% larger.</li>
+<li class="bad"><strong>Correction, left visible:</strong> the first version shipped <code>-tune zerolatency</code> (first frame after 1 frame). On the reported source it stopped the encoder writing: the 5 s clip took 311 s, the no-SPAN one 4 min 13 s (17.7 s before). With the sound read from that AVI and frames arriving at 10 fps, ffmpeg alone was killed at 40 s in 3 of 3 runs, where the shipped options finished in about 6.5 s. Any two of zerolatency's three parts (no B-frames, no lookahead, sliced threads) were fine; all three were not; the repo's local AVI and MP4 were fine either way. Not understood further; never use it here.</li>
+<li><strong>A bug in the first version, found by measuring:</strong> the stderr reader split lines with <code>read_until(b'\n')</code>, and vspipe writes no <code>\n</code> until its final line, so every <code>-p</code> update waited for the end of the encode and the delivered count never led. The reader now splits as bytes arrive, with a unit test that fails if it asks for more than an update.</li>
+<li><strong>Open, not caused by this change:</strong> on this source the encoder's count can freeze part-way (at 53 of 250 frames on one run, 75 on another) until the input ends, while vspipe keeps delivering. It happens with or without the new x264 options (161 frames behind without them, 24–138 with, run to run) and not with local files. The window's percentage now follows the processed count, but the player can only play what is in the file, so it buffers until the clip completes. Filed as a follow-up task.</li>
+<li><strong>Advisory line:</strong> Crop &amp; Resize now notes that an AI upscale after double-rate deinterlacing upscales two frames per source frame and runs well below real time. Advice only (<code>pass_advice.dart</code>).</li>
+</ul>
+
+<h2>1. When the timed preview can say something</h2>
+<p><code>scripts/time_preview_clip.py</code> runs the worker on a timed-preview job as the app does and times each step from the spawn. The jobs come from the reporter's saved preset (<code>scripts/make_job.py</code>): 125 source frames from 8 min in, QTGMC double rate (250 output frames), with and without SPAN 2x. Both workers were run back to back with the machine kept awake (<code>caffeinate -i</code>). Raw results: <code>data/preview_clip_timings.json</code>.</p>
+<table>
+<tr><th>Job</th><th>Worker</th><th>First progress (the encode is running)</th><th>First processed frame shown</th><th>First frame in the file</th><th>First ETA: at / says / actually left</th><th>Done</th></tr>
+<tr><td rowspan="2">QTGMC + SPAN 2x</td><td>before</td><td>13.5 s</td><td>13.5 s</td><td>13.5 s</td><td class="bad">13.5 s / 2490 s / 83 s</td><td>96.0 s</td></tr>
+<tr><td>after</td><td class="good">0.6 s</td><td class="good">4.1 s</td><td>10.2 s</td><td class="good">7.2 s / 92 s / 92 s</td><td>98.8 s</td></tr>
+<tr><td rowspan="2">QTGMC</td><td>before</td><td>3.4 s</td><td>3.4 s</td><td>3.4 s</td><td class="bad">3.4 s / 188 s / 14 s</td><td>17.7 s</td></tr>
+<tr><td>after</td><td class="good">1.2 s</td><td class="good">2.2 s</td><td>3.2 s</td><td class="good">5.3 s / 14 s / 12 s</td><td>17.6 s</td></tr>
+</table>
+<p>The "before" worker reports nothing until ffmpeg writes a frame, and reports ffmpeg's start-up-averaged rate straight away. The decoder is spawned 0.1–0.7 s after the worker starts in every run, so nothing before the pipeline accounts for the reported minute; the reporter's "Starting…" was the window's dropped status above, plus the encoder's delay.</p>
+<p class="note">The laptop slept for 27 minutes during this work (22:50–23:17 in its power log). Runs that overlapped it are not used; every number here is from a run made awake, and the stalls were each reproduced awake.</p>
+
+<h2>2. x264's delay</h2>
+<p><code>scripts/x264_latency.py</code> encodes stand-ins for a preview clip's frames (the repo's <code>Tests/TestResources/interlaced_test.avi</code>, Lagarith 720x576 4:2:2, at the composite's 2880x1152 and 1440x576, yuv422p) at CRF 14, as the worker encodes a preview clip. Speed and size come from an unthrottled run; the delay is the number of frames fed through a pipe at 4 fps before ffmpeg's <code>-progress</code> first counted a frame. Raw results: <code>data/x264_latency.json</code>.</p>
+<table>
+<tr><th>Size</th><th>Options</th><th>fps</th><th>Size</th><th>First frame after</th></tr>
+<tr><td rowspan="3">2880x1152</td><td><code>veryfast</code> (before)</td><td>46.3</td><td>39.6 MB</td><td>27 frames</td></tr>
+<tr><td><code>-tune zerolatency</code> (rejected, §3)</td><td>52.6</td><td>42.2 MB</td><td>1 frame</td></tr>
+<tr><td><code>rc-lookahead=0:sync-lookahead=0</code> (shipped)</td><td>45.7</td><td>40.5 MB (+2%)</td><td>16 frames</td></tr>
+<tr><td rowspan="3">1440x576</td><td><code>veryfast</code> (before)</td><td>160.6</td><td>14.6 MB</td><td>27 frames</td></tr>
+<tr><td><code>-tune zerolatency</code></td><td>167.4</td><td>17.9 MB</td><td>1 frame</td></tr>
+<tr><td><code>rc-lookahead=0:sync-lookahead=0</code></td><td>164.4</td><td>16.5 MB (+13%)</td><td>16 frames</td></tr>
+</table>
+<p>When the clip is still interlaced, the options go in field order's own <code>-x264-params</code> (<code>tff=1:rc-lookahead=0:sync-lookahead=0</code>), since ffmpeg keeps only the last <code>-x264-params</code>.</p>
+
+<h2>3. <code>-tune zerolatency</code> stops the encoder on this source</h2>
+<p><code>scripts/slow_feed_stall.py</code> feeds 60 frames of a preview clip to ffmpeg at 10 fps, with the sound read from the source seeked 480 s in, exactly as the worker encodes a preview clip, and kills a run still going at 40 s. Machine kept awake:</p>
+<pre>run 1  tune zerolatency                              killed at 40 s
+run 1  rc-lookahead=0:sync-lookahead=0 (shipped)     done at 6.4 s
+run 2  tune zerolatency                              killed at 40 s
+run 2  rc-lookahead=0:sync-lookahead=0 (shipped)     done at 6.5 s
+run 3  tune zerolatency                              killed at 40 s
+run 3  rc-lookahead=0:sync-lookahead=0 (shipped)     done at 7.1 s</pre>
+<p>Its parts alone, each once on the same source: <code>-bf 0</code> 6.1 s, <code>sliced-threads=1</code> 5.6 s, <code>rc-lookahead=0:sync-lookahead=0</code> 5.6 s, B-frames off and no lookahead together 6.0 s; B-frames off, no lookahead and sliced threads together: killed at 45 s. Fed as fast as possible it finished either way (1–2 s). With the repo's <code>interlaced_test.avi</code> and <code>small_clip.mp4</code> as the sound it finished in 5.4–5.6 s. In the worker the 5 s SPAN clip took 311 s: one frame in the file at 4.9 s, then nothing until 218.5 s.</p>
+
+<h2>4. Open: the encoder's count freezing on this source</h2>
+<p>With the delivered count now visible, the gap between frames made and frames in the file can be seen. On the reported source it sometimes grows without bound part-way through: the SPAN run above froze at 53 frames from 30 s to 94 s, then wrote the remaining 195 in the last 4 s; the QTGMC-only run froze at 75. Without the new x264 options (main's encoder arguments, new progress) two QTGMC-only runs ended 161 and 59 frames behind; with them, 138 and 24. Local files did not do it. Plausibly the muxer holding video while it waits for sound packets from the network AVI (<code>-shortest</code>), but not established. The total time is unaffected; the player waits at the frozen point. Left to a follow-up task.</p>
+
+<h2>Limits</h2>
+<ul>
+<li>One machine (M1 Pro), one source of the reported kind, on one SMB share, and debug worker builds. The timings are single runs except where counts are given.</li>
+<li>"First frame in the file" is ffmpeg's <code>-progress</code> count, read every 0.5 s; vspipe's <code>-p</code> updates come about every 0.5 s too.</li>
+<li>The stall in §3 depends on the sound source; on a network share an unrelated pause (sleep, the share stalling) looks the same, so the script runs each candidate several times, alternating.</li>
+<li>Sizes in §2 are of one picture played twice at CRF 14.</li>
+</ul>
+
+<h2>Scripts</h2>
+<ul>
+<li><code>scripts/make_job.py</code>: a timed-preview job from a saved preset, a source and its <code>--probe-source</code> model.</li>
+<li><code>scripts/time_preview_clip.py</code>: the timings in §1 and §4.</li>
+<li><code>scripts/x264_latency.py</code>: §2.</li>
+<li><code>scripts/slow_feed_stall.py</code>: §3.</li>
+</ul>
+</body>
+</html>

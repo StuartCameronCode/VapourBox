@@ -30,9 +30,9 @@ import threading
 import time
 
 CANDIDATES = {
-    "A veryfast (current)": [],
+    "A veryfast (before task #179)": [],
     "B + tune zerolatency": ["-tune", "zerolatency"],
-    "C + rc-lookahead=0:sync-lookahead=0": ["-x264-params", "rc-lookahead=0:sync-lookahead=0"],
+    "C + rc-lookahead=0:sync-lookahead=0 (shipped)": ["-x264-params", "rc-lookahead=0:sync-lookahead=0"],
 }
 SIZES = {"2880x1152": (2880, 1152), "1440x576": (1440, 576)}
 FEED_FPS = 4.0

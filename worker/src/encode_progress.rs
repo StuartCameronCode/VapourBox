@@ -33,22 +33,35 @@ pub const RATE_WINDOW_SECS: f64 = 10.0;
 /// `Output N frames …` line after one: read by `\n` alone, that final line
 /// would be glued to the updates, out of sight of `vspipe_exit`'s guard.
 pub fn split_progress_lines<R: BufRead>(mut reader: R) -> impl Iterator<Item = String> {
-    let mut pending: VecDeque<String> = VecDeque::new();
-    let mut buf = Vec::new();
+    // Never `read_until(b'\n')`: vspipe writes no `\n` until its final
+    // line, so every update would wait for the end of the encode.
+    let mut line = Vec::new();
     std::iter::from_fn(move || loop {
-        if let Some(line) = pending.pop_front() {
-            return Some(line);
-        }
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => return None,
-            Ok(_) => {
-                for piece in buf.split(|b| *b == b'\n' || *b == b'\r') {
-                    if !piece.is_empty() {
-                        pending.push_back(String::from_utf8_lossy(piece).into_owned());
-                    }
+        let (consumed, done) = match reader.fill_buf() {
+            Ok([]) | Err(_) => {
+                if line.is_empty() {
+                    return None;
                 }
+                let out = String::from_utf8_lossy(&line).into_owned();
+                line.clear();
+                return Some(out);
             }
+            Ok(chunk) => match chunk.iter().position(|b| *b == b'\n' || *b == b'\r') {
+                Some(i) => {
+                    line.extend_from_slice(&chunk[..i]);
+                    (i + 1, true)
+                }
+                None => {
+                    line.extend_from_slice(chunk);
+                    (chunk.len(), false)
+                }
+            },
+        };
+        reader.consume(consumed);
+        if done && !line.is_empty() {
+            let out = String::from_utf8_lossy(&line).into_owned();
+            line.clear();
+            return Some(out);
         }
     })
 }
@@ -167,6 +180,33 @@ impl ProgressTracker {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// A reader whose data ends in `\r` updates and then would block (a
+    /// pipe vspipe has not written its final line to): each update must be
+    /// returned before the reader is asked for more than it has.
+    struct Chunks(Vec<&'static [u8]>, usize);
+    impl std::io::Read for Chunks {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let Some(chunk) = self.0.get(self.1) else {
+                panic!("read past the data: an update was held back for a \\n");
+            };
+            self.1 += 1;
+            out[..chunk.len()].copy_from_slice(chunk);
+            Ok(chunk.len())
+        }
+    }
+
+    #[test]
+    fn updates_are_returned_before_any_newline_arrives() {
+        let reader = std::io::BufReader::new(Chunks(
+            vec![b"Script evaluation done\nFrame: 2/", b"10\rFrame: 4/10\r"],
+            0,
+        ));
+        let mut lines = split_progress_lines(reader);
+        assert_eq!(lines.next().as_deref(), Some("Script evaluation done"));
+        assert_eq!(lines.next().as_deref(), Some("Frame: 2/10"));
+        assert_eq!(lines.next().as_deref(), Some("Frame: 4/10"));
+    }
 
     fn secs(s: f64) -> Duration {
         Duration::from_secs_f64(s)

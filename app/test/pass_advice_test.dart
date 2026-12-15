@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vapourbox/models/chroma_denoise_parameters.dart';
 import 'package:vapourbox/models/color_correction_parameters.dart';
 import 'package:vapourbox/models/colorize_parameters.dart';
+import 'package:vapourbox/models/crop_resize_parameters.dart';
 import 'package:vapourbox/models/deband_parameters.dart';
 import 'package:vapourbox/models/geometry_parameters.dart';
 import 'package:vapourbox/models/dehalo_parameters.dart';
@@ -573,6 +574,36 @@ void main() {
                       enabled: true, target: FrameRateTarget.pal25)),
               info(25, scan: ScanType.interlaced)),
           contains('nothing to convert'));
+    });
+  });
+
+  group('an AI upscale after a double-rate deinterlace (task #179)', () {
+    ProcessingPipeline pipeline(UpscaleMethod method,
+            {bool upscale = true, int? fpsDivisor, bool deinterlace = true}) =>
+        ProcessingPipeline(
+          deinterlace: QTGMCParameters(enabled: deinterlace, fpsDivisor: fpsDivisor),
+          cropResize: CropResizeParameters(
+              enabled: true, useIntegerUpscale: upscale, upscaleMethod: method),
+        );
+
+    test('is said against Crop & Resize for every AI method', () {
+      for (final method in aiUpscaleMethods) {
+        expect(adviceFor(PassType.cropResize, pipeline(method)),
+            contains('well below real time'),
+            reason: method.name);
+      }
+    });
+
+    test('is silent for the classical upscalers, single rate, no deinterlace '
+        'or no upscale', () {
+      expect(adviceFor(PassType.cropResize, pipeline(UpscaleMethod.spline36)), isNull);
+      expect(adviceFor(PassType.cropResize, pipeline(UpscaleMethod.nnedi3Rpow2)), isNull);
+      expect(adviceFor(PassType.cropResize,
+          pipeline(UpscaleMethod.liveAction, fpsDivisor: 2)), isNull);
+      expect(adviceFor(PassType.cropResize,
+          pipeline(UpscaleMethod.liveAction, deinterlace: false)), isNull);
+      expect(adviceFor(PassType.cropResize,
+          pipeline(UpscaleMethod.liveAction, upscale: false)), isNull);
     });
   });
 }

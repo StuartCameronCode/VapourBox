@@ -1,4 +1,5 @@
 import '../services/field_order_detector.dart' show VideoInfo;
+import 'crop_resize_parameters.dart';
 import 'frame_rate_parameters.dart';
 import 'processing_pipeline.dart';
 import 'qtgmc_parameters.dart';
@@ -252,6 +253,28 @@ List<PassAdvice> adviseOn(ProcessingPipeline pipeline, {VideoInfo? info}) {
     ));
   }
 
+  // --- An AI upscale after a double-rate deinterlace ---
+  // The networks run at a few frames a second, and double-rate
+  // deinterlacing hands them two frames per source frame (task #179: QTGMC
+  // + SPAN 2x on a PAL capture made ~2.7 frames a second on an M1 Pro, and
+  // a 5 s timed preview took ~97 s). Said, never changed.
+  final d = pipeline.deinterlace;
+  if (on(PassType.cropResize) &&
+      pipeline.cropResize.useIntegerUpscale &&
+      aiUpscaleMethods.contains(pipeline.cropResize.upscaleMethod) &&
+      d.enabled &&
+      d.method != DeinterlaceMethod.ivtc &&
+      d.method != DeinterlaceMethod.softTelecine &&
+      (d.fpsDivisor ?? 1) == 1) {
+    advice.add(const PassAdvice(
+      PassType.cropResize,
+      'AI upscaling runs at a few frames a second, and Deinterlace is at '
+      'double rate, so it upscales two frames for every source frame: '
+      'previews and encodes will run well below real time. Single-rate '
+      'deinterlacing halves the work, at the cost of smooth motion.',
+    ));
+  }
+
   // --- Rotating interlaced material destroys it ---
   // Fields are stored as alternating horizontal lines. A quarter turn puts them
   // in alternating COLUMNS, where no deinterlacer can find them: measured,
@@ -273,6 +296,16 @@ List<PassAdvice> adviseOn(ProcessingPipeline pipeline, {VideoInfo? info}) {
 
   return advice;
 }
+
+/// The upscale methods that run a neural network (on the GPU).
+const aiUpscaleMethods = {
+  UpscaleMethod.realEsrgan,
+  UpscaleMethod.realCugan,
+  UpscaleMethod.animeJanai,
+  UpscaleMethod.realEsrganGeneral,
+  UpscaleMethod.liveAction,
+  UpscaleMethod.realEsrganPlus,
+};
 
 /// A rate to three decimals, trailing zeros dropped: 25, 23.976, 29.97.
 String _fps(double v) {
