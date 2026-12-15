@@ -240,7 +240,15 @@ class TimedPreviewController extends ChangeNotifier {
     }
 
     final wait = request.seeksAllowed;
-    if (wait != null) await wait;
+    if (wait != null) {
+      // Say what it waits for rather than "Starting…" (task #179).
+      await _sendStatus(TimedPreviewStatus(
+          clipId: clipId, phase: TimedPreviewStatus.waitingForSeekCheck));
+      await wait;
+      if (_encodingId == clipId && _encoding && !_disposed) {
+        await _sendStatus(TimedPreviewStatus(clipId: clipId));
+      }
+    }
     if (_encodingId != clipId || !_encoding || _disposed) return;
 
     final runner = _runner ??= _attach(_runnerFactory());
@@ -264,12 +272,19 @@ class TimedPreviewController extends ChangeNotifier {
   void _onProgress(ProgressInfo info) {
     final clip = _find(_encodingId);
     if (clip == null || !_encoding) return;
-    final total = info.totalFrames;
+    // Audio Restoration's render reports a percentage, not frames: nothing
+    // is in the file yet.
+    final encoding = info.phase == null;
+    final total = encoding ? info.totalFrames : 0;
     final seconds = clip.seconds;
     final outFps = total > 0 && seconds > 0 ? total / seconds : 0.0;
+    // Two counts (task #179): what VapourSynth has processed (the progress
+    // line) and what the encoder has written (what the player may play).
     _sendStatus(TimedPreviewStatus(
       clipId: clip.id,
-      encodedSeconds: total > 0 ? seconds * info.frame / total : 0,
+      encodedSeconds: total > 0 ? seconds * info.framesWritten / total : 0,
+      processedSeconds: total > 0 ? seconds * info.frame / total : 0,
+      running: encoding,
       speed: outFps > 0 ? info.fps / outFps : 0,
       fps: info.fps,
       eta: info.eta,

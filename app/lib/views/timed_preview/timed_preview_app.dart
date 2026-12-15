@@ -97,8 +97,10 @@ class _TimedPreviewAppState extends State<TimedPreviewApp> {
           _closing = false;
           final clip = TimedPreviewLoad.fromMap(args);
           _title = 'Preview — ${clip.title}';
-          await PreviewWindowControls.setTitle(_title);
+          // The clip first: a status handled while setTitle is awaited then
+          // finds it (task #179).
           await widget.model.load(clip);
+          await PreviewWindowControls.setTitle(_title);
         case TimedPreviewMessages.status:
           await widget.model.updateStatus(TimedPreviewStatus.fromMap(args));
         case TimedPreviewMessages.clips:

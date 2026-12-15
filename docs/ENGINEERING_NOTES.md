@@ -7904,3 +7904,36 @@ runner (11-30, 12-07, 12-09), and on none of the other 21 legs. It is task
   left to name themselves that way.
 
 Report: [docs/reports/task-158-cnr4-unwritten-luma-row](reports/task-158-cnr4-unwritten-luma-row/index.html).
+
+### The timed preview's progress, from the first processed frame (task #179, 2026-12-15)
+
+A 5 s timed preview with QTGMC + Live Action SPAN 2x said "Starting…" for
+over a minute, then gave an ETA of tens of minutes.
+
+- **Progress came only from the encoder.** ffmpeg's `-progress` `frame=`
+  counts packets written, so it trailed VapourSynth by x264's delay (27
+  frames at `veryfast`, ~10 s at ~2.7 fps), and `fps=` averages start-up
+  in (first ETA 2490 s, 83 s left). The encode's vspipe runs with `-p`;
+  `encode_progress.rs` reports `max(delivered, encoded)`, monotonic, from
+  frame 0, and a rate only past 5 frames and 3 s. Same job, awake: running
+  at 0.6 s (was 13.5), first frame at 4.1 s (13.5), first ETA 92 s with 92 s
+  left; total unchanged.
+- **The window dropped its first status** (its `load` and `status`
+  handlers interleave across an await), which kept "Starting…" up.
+- **vspipe's `-p` updates end in `\r` only**: a reader that waits for
+  `\n` gets them all at the end. The first version did exactly that, and
+  only timing a real job showed it.
+- **x264 gets `rc-lookahead=0:sync-lookahead=0`** (first frame after 16
+  frames, not 27; 99% speed, 2–13% larger). **Never `-tune zerolatency`**:
+  it was shipped first, and on the reported source (non-interleaved AVI on
+  SMB, sound seeked 480 s in) it stopped the encoder: 311 s instead of 96,
+  and ffmpeg alone fed at 10 fps was killed at 40 s in 3 of 3 runs (6.5 s
+  without it). Any two of its parts were fine; local files were fine.
+- **Open:** on that source the encoder's count can freeze part-way until
+  the input ends, with or without the new options; the player waits there.
+  Filed as a follow-up.
+- The laptop slept for 27 min during the work; no run that overlapped it is
+  used, and each stall was reproduced awake. Keep a network-share timing
+  awake (`caffeinate -i`) and repeat it.
+
+Report: [docs/reports/task-179-timed-preview-progress](reports/task-179-timed-preview-progress/index.html).
