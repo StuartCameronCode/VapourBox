@@ -1,0 +1,25 @@
+{
+  "id": "face-restoreformer",
+  "version": "1.0.0",
+  "name": "RestoreFormer++ face restoration model",
+  "feature": "Face restoration",
+  "description": "RestoreFormer++, the Face Restoration pass's default model: natural-looking restored faces, free for any use. Needs the face detection add-on, which is installed with it. Converted to ONNX from the project's own published weights.",
+  "licence": "Apache-2.0",
+  "licenceUrl": "https://github.com/wzhouxiff/RestoreFormerPlusPlus/blob/main/LICENSE",
+  "credit": "Zhouxia Wang, Jiawei Zhang, Tianshui Chen, Wenping Wang and Ping Luo",
+  "noticeName": "RestoreFormer++ model",
+  "homepage": "https://github.com/wzhouxiff/RestoreFormerPlusPlus",
+  "requires": [
+    "face-restoration"
+  ],
+  "kind": "files",
+  "platforms": "all",
+  "files": [
+    {
+      "name": "face-restoration-restoreformerpp.onnx",
+      "url": "https://github.com/StuartCameronCode/VapourBox/releases/download/addon-models-v1/face-restoration-restoreformerpp.onnx",
+      "size": 295272527,
+      "sha256": "640da24f9eaae52fe4e840b4394c65583b69e0091947a0d659ccd2176c8cd86b"
+    }
+  ]
+}

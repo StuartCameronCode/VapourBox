@@ -2,13 +2,15 @@
 //! neural network (RestoreFormer++, GFPGAN or CodeFormer), blended back into
 //! the frame at the clip's own resolution. Runs on ONNX Runtime from the
 //! ai-runtime add-on; the models are add-ons too (`face-restoration`, the
-//! base with the detector, parser and RestoreFormer++; `face-gfpgan` and
-//! `face-codeformer`, each non-commercial). See `worker/templates/face_restore.py`.
+//! base every model needs, with the detector and parser; `face-restoreformer`;
+//! `face-gfpgan` and `face-codeformer`, each non-commercial). See `worker/templates/face_restore.py`.
 
 use serde::{Deserialize, Serialize};
 
-/// The base add-on: RetinaFace, BiSeNet and RestoreFormer++.
+/// The base add-on every model needs: RetinaFace and BiSeNet (task #176
+/// moved RestoreFormer++ out of it, into its own add-on).
 pub const FACE_RESTORATION_ADDON: &str = "face-restoration";
+pub const FACE_RESTOREFORMER_ADDON: &str = "face-restoreformer";
 pub const FACE_GFPGAN_ADDON: &str = "face-gfpgan";
 pub const FACE_CODEFORMER_ADDON: &str = "face-codeformer";
 
@@ -25,7 +27,7 @@ pub const FACE_SMOOTHING_RADIUS: u32 = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum FaceRestoreModel {
-    /// RestoreFormer++ (Apache-2.0): the default, in the base add-on.
+    /// RestoreFormer++ (Apache-2.0): the default, its own add-on.
     #[default]
     RestoreFormer,
     /// GFPGAN v1.4 (non-commercial): its own add-on.
@@ -39,7 +41,7 @@ impl FaceRestoreModel {
     /// The add-on holding this model's file.
     pub fn addon(&self) -> &'static str {
         match self {
-            FaceRestoreModel::RestoreFormer => FACE_RESTORATION_ADDON,
+            FaceRestoreModel::RestoreFormer => FACE_RESTOREFORMER_ADDON,
             FaceRestoreModel::Gfpgan => FACE_GFPGAN_ADDON,
             FaceRestoreModel::CodeFormer => FACE_CODEFORMER_ADDON,
         }
@@ -130,11 +132,7 @@ impl FaceRestoreParameters {
     /// The add-ons a job with this pass needs: the base (detector and parser)
     /// always, and the chosen model's own add-on.
     pub fn required_addons(&self) -> Vec<&'static str> {
-        let mut ids = vec![FACE_RESTORATION_ADDON];
-        if self.model.addon() != FACE_RESTORATION_ADDON {
-            ids.push(self.model.addon());
-        }
-        ids
+        vec![FACE_RESTORATION_ADDON, self.model.addon()]
     }
 
     /// The smoothing radius `restore_faces(temporal_radius=...)` takes: each
@@ -181,12 +179,11 @@ mod tests {
         }
     }
 
-    /// Every model needs the base add-on (detector and parser); the
-    /// non-commercial ones need their own as well.
+    /// Every model needs the base add-on (detector and parser) and its own.
     #[test]
     fn required_addons_per_model() {
         let with = |model| FaceRestoreParameters { model, ..Default::default() }.required_addons();
-        assert_eq!(with(FaceRestoreModel::RestoreFormer), vec!["face-restoration"]);
+        assert_eq!(with(FaceRestoreModel::RestoreFormer), vec!["face-restoration", "face-restoreformer"]);
         assert_eq!(with(FaceRestoreModel::Gfpgan), vec!["face-restoration", "face-gfpgan"]);
         assert_eq!(with(FaceRestoreModel::CodeFormer), vec!["face-restoration", "face-codeformer"]);
     }
@@ -202,5 +199,10 @@ mod tests {
         let base = read(FACE_RESTORATION_ADDON);
         assert!(base.contains(&format!("\"name\": \"{FACE_DETECTOR_FILE}\"")));
         assert!(base.contains(&format!("\"name\": \"{FACE_PARSER_FILE}\"")));
+        // The base holds no model of its own (task #176): CodeFormer and
+        // GFPGAN users don't download RestoreFormer++.
+        for m in [FaceRestoreModel::RestoreFormer, FaceRestoreModel::Gfpgan, FaceRestoreModel::CodeFormer] {
+            assert!(!base.contains(m.file()), "{m:?}");
+        }
     }
 }

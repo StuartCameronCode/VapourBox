@@ -150,6 +150,7 @@ void main() {
     // The base add-on (detector, parser, RestoreFormer++) and the two
     // non-commercial models, each with its requirements (the AI runtime).
     await WorkerHarness.ensureAddon('face-restoration');
+    await WorkerHarness.ensureAddon('face-restoreformer');
     await WorkerHarness.ensureAddon('face-gfpgan');
     await WorkerHarness.ensureAddon('face-codeformer');
     baseline = await _encode('baseline', null);

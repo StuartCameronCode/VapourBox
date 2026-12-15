@@ -285,7 +285,7 @@ void main() {
   group('Colourisation and Face Restoration on these tags (task #88)', () {
     setUpAll(() async {
       await WorkerHarness.ensureAddon('colorize-ddcolor');
-      await WorkerHarness.ensureAddon('face-restoration');
+      await WorkerHarness.ensureAddon('face-restoreformer');
     });
     const env = {'VAPOURBOX_STALL_TIMEOUT_SECS': '1200'};
     for (final tags in const <_Tags>[('bt2020c', 'bt2020', 'bt709'), ('ictcp', 'bt2020', 'smpte2084')]) {

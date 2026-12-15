@@ -1,22 +1,15 @@
 {
   "id": "face-restoration",
   "version": "1.0.0",
-  "name": "Face restoration (RestoreFormer++)",
+  "name": "Face detection for face restoration",
   "feature": "Face restoration",
-  "description": "Restores blurry, low-resolution faces in the Face Restoration pass: the RetinaFace face detector, the BiSeNet face parser that keeps the blend to the face itself, and RestoreFormer++, the default restoration model. Converted to ONNX from the projects' own published weights.",
-  "licence": "Apache-2.0",
-  "licenceUrl": "https://github.com/wzhouxiff/RestoreFormerPlusPlus/blob/main/LICENSE",
-  "credit": "Zhouxia Wang, Jiawei Zhang, Tianshui Chen, Wenping Wang and Ping Luo",
-  "noticeName": "RestoreFormer++ model",
-  "homepage": "https://github.com/wzhouxiff/RestoreFormerPlusPlus",
+  "description": "Needed by every Face Restoration model (RestoreFormer++, GFPGAN and CodeFormer): the RetinaFace face detector, which finds the faces, and the BiSeNet face parser, which keeps the blend to the face itself. Converted to ONNX from the projects' own published weights.",
+  "licence": "MIT",
+  "licenceUrl": "https://github.com/biubug6/Pytorch_Retinaface/blob/master/LICENSE.MIT",
+  "credit": "biubug6 (Pytorch_Retinaface)",
+  "noticeName": "RetinaFace face detector",
+  "homepage": "https://github.com/biubug6/Pytorch_Retinaface",
   "components": [
-    {
-      "noticeName": "RetinaFace face detector",
-      "licence": "MIT",
-      "licenceUrl": "https://github.com/biubug6/Pytorch_Retinaface/blob/master/LICENSE.MIT",
-      "credit": "biubug6 (Pytorch_Retinaface)",
-      "homepage": "https://github.com/biubug6/Pytorch_Retinaface"
-    },
     {
       "noticeName": "BiSeNet face parser",
       "licence": "MIT",
@@ -49,12 +42,6 @@
       "url": "https://github.com/StuartCameronCode/VapourBox/releases/download/addon-models-v1/face-restoration-bisenet.onnx",
       "size": 52598302,
       "sha256": "2e8a24164b64477200bf7d0c7022858a736f36409e184e4bf3c8cb39844bf048"
-    },
-    {
-      "name": "face-restoration-restoreformerpp.onnx",
-      "url": "https://github.com/StuartCameronCode/VapourBox/releases/download/addon-models-v1/face-restoration-restoreformerpp.onnx",
-      "size": 295272527,
-      "sha256": "640da24f9eaae52fe4e840b4394c65583b69e0091947a0d659ccd2176c8cd86b"
     }
   ]
 }

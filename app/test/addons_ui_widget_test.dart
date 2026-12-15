@@ -9,7 +9,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:vapourbox/services/addon_manager.dart';
+import 'package:vapourbox/models/face_restore_parameters.dart';
 import 'package:vapourbox/services/addon_service.dart';
+import 'package:vapourbox/services/coreml_cache_service.dart';
 import 'package:vapourbox/views/pass_settings/pass_settings_inline.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -147,6 +149,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Name of upscale-general: installed.'), findsOneWidget);
     expect(find.textContaining('Download'), findsNothing);
+  });
+
+  testWidgets('CodeFormer\'s notice says a model that was not kept, with Try again (task #176)',
+      (tester) async {
+    final own = AddonService.forTest(addonsDir: tmp, installers: [
+      _Marker(_info('face-restoration', 'Face restoration')),
+      _Marker(_info('face-codeformer', 'Face restoration', usageNote: 'Non-commercial use only.')),
+    ]);
+    // Both installed (a _Marker's install is its file).
+    for (final id in ['face-restoration', 'face-codeformer']) {
+      File(p.join(tmp.path, id)).writeAsStringSync('x');
+    }
+    await own.load();
+    final answers = [
+      {'prepared': true, 'coremlCache': {'state': 'no-space', 'error': 'only 2.4 GB free on the disk'}},
+      {'prepared': true, 'coremlCache': {'state': 'built'}},
+    ];
+    final cache = CoreMlCacheService.forTest(
+      directory: Directory(p.join(tmp.path, 'cache')),
+      platformId: 'macos-arm64',
+      installed: (_) => true,
+      runPrepare: (_) async => answers.removeAt(0),
+    );
+    await tester.runAsync(() => cache.prepare('face-codeformer'));
+    await pump(tester,
+        FaceRestoreNotice(model: FaceRestoreModel.codeFormer, service: own, cacheService: cache));
+    expect(find.textContaining('could not be kept prepared'), findsOneWidget);
+    expect(find.textContaining('only 2.4 GB free on the disk'), findsOneWidget);
+    expect(find.byKey(const ValueKey('coreml-cache-retry')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('coreml-cache-retry')));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(find.text('CodeFormer is prepared for the graphics card.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('coreml-cache-retry')), findsNothing);
   });
 
   // The Settings tabs share the dialog's width equally (at most 600 px). A

@@ -440,8 +440,8 @@ RestoreFormer++ model — Apache-2.0
   https://github.com/wzhouxiff/RestoreFormerPlusPlus
   Licence text: Apache-2.0.txt
   The trained RestoreFormer++ network (release v1.0.0), the Face Restoration
-  pass's default model. NOT distributed with VapourBox: part of the optional
-  face restoration add-on, which the app downloads only when the user asks
+  pass's default model. NOT distributed with VapourBox: the optional
+  RestoreFormer++ add-on, which the app downloads only when the user asks
   (Settings → Add-ons, or on switching the pass on), as an ONNX conversion of
   the published weights (Scripts/models/make_face_restoration.py).
 
@@ -452,22 +452,22 @@ RetinaFace face detector — MIT
   The RetinaFace ResNet-50 face detector (detection_Resnet50_Final.pth as
   facexlib publishes it), which finds the faces and their landmarks for the
   Face Restoration pass. NOT distributed with VapourBox: part of the optional
-  face restoration add-on, downloaded as an ONNX conversion only when the user
-  asks.
+  face detection add-on for face restoration, downloaded as an ONNX conversion
+  only when the user asks.
 
 BiSeNet face parser — MIT
   Copyright (c) 2019 zll (face-parsing.PyTorch)
   https://github.com/zllrunning/face-parsing.PyTorch
   The BiSeNet face-parsing network (parsing_bisenet.pth as facexlib publishes
   it), which limits the Face Restoration pass's blend to the face itself. NOT
-  distributed with VapourBox: part of the optional face restoration add-on,
+  distributed with VapourBox: part of the optional face detection add-on,
   downloaded as an ONNX conversion only when the user asks.
 
 facexlib — MIT
   Copyright (c) 2020 Xintao Wang
   https://github.com/xinntao/facexlib
   The face-restoration reference code whose detector and parser weights the
-  face restoration add-on converts, and whose FFHQ alignment template and
+  face detection add-on converts, and whose FFHQ alignment template and
   paste-back the pass reproduces (worker/templates/face_restore.py). Its
   weights reach users only through that optional add-on, downloaded when the
   user asks.

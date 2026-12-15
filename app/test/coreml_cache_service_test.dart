@@ -4,6 +4,7 @@
 // small for the models in use (the Settings line and the one-time notice).
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -68,7 +69,7 @@ void main() {
       installed: (_) => true,
       runPrepare: (t) async {
         runs.add(t.key);
-        return {'prepared': true, 'note': ', compiled'};
+        return {'prepared': true, 'note': ', compiled', 'coremlCache': {'state': 'built'}};
       },
     );
     s.want(_face(FaceRestoreModel.restoreFormer));
@@ -86,7 +87,7 @@ void main() {
     final runs = <String>[];
     Future<Map<String, dynamic>> run(CoreMlTarget t) async {
       runs.add(t.key);
-      return {'prepared': true};
+      return {'prepared': true, 'coremlCache': {'state': 'built'}};
     }
 
     CoreMlCacheService.forTest(directory: dir, platformId: 'macos-x64', installed: (_) => true, runPrepare: run)
@@ -160,7 +161,7 @@ void main() {
       },
       runPrepare: (t) async {
         runs.add(t.key);
-        return {'prepared': true};
+        return {'prepared': true, 'coremlCache': {'state': 'built'}};
       },
     );
     s.want(_both(model: ColorizeModel.deoldify, face: false));
@@ -269,5 +270,148 @@ void main() {
     for (final e in entries) {
       expect(await e.exists(), isFalse, reason: e.path);
     }
+  });
+
+  group('what the worker kept (task #176)', () {
+    CoreMlCacheService service(String state, {String? error}) => CoreMlCacheService.forTest(
+          directory: dir,
+          platformId: 'macos-arm64',
+          installed: (_) => true,
+          runPrepare: (_) async => {
+            'prepared': true,
+            'coremlCache': {'state': state, 'error': error},
+          },
+        );
+
+    for (final state in ['built', 'rebuilt', 'loaded']) {
+      test('$state is ready', () async {
+        final s = service(state);
+        await s.prepare('face-codeformer');
+        expect(s.stateOf('face-codeformer'), CoreMlPrepareState.ready);
+        expect(s.cacheStateOf('face-codeformer'), isNull);
+      });
+    }
+
+    test('no-space is not kept, with the worker\'s reason, and said in Settings', () async {
+      final s = service('no-space', error: 'only 2.4 GB free on the disk');
+      s.want(_face(FaceRestoreModel.codeFormer));
+      await pumpEventQueue();
+      expect(s.stateOf('face-codeformer'), CoreMlPrepareState.notCached);
+      expect(s.cacheStateOf('face-codeformer'), 'no-space');
+      expect(s.errorOf('face-codeformer'), 'only 2.4 GB free on the disk');
+      expect(s.lacksSpace, isTrue);
+    });
+
+    test('unavailable, too-large and a missing cache report are not kept', () async {
+      for (final state in ['unavailable', 'too-large']) {
+        final s = service(state, error: 'x');
+        await s.prepare('face-codeformer');
+        expect(s.stateOf('face-codeformer'), CoreMlPrepareState.notCached, reason: state);
+        expect(s.lacksSpace, isFalse);
+      }
+      final bare = CoreMlCacheService.forTest(
+          directory: dir,
+          platformId: 'macos-arm64',
+          installed: (_) => true,
+          runPrepare: (_) async => {'prepared': true});
+      await bare.prepare('face-codeformer');
+      expect(bare.stateOf('face-codeformer'), CoreMlPrepareState.notCached);
+      expect(bare.cacheStateOf('face-codeformer'), 'unavailable');
+    });
+  });
+
+  group('built again when it can be (task #176)', () {
+    test('after Clear, what the pipeline uses is built again; nothing else', () async {
+      final runs = <String>[];
+      final s = CoreMlCacheService.forTest(
+        directory: dir,
+        platformId: 'macos-arm64',
+        installed: (_) => true,
+        runPrepare: (t) async {
+          runs.add(t.key);
+          return {'prepared': true, 'coremlCache': {'state': 'built'}};
+        },
+      );
+      s.want(_both(face: false));
+      await pumpEventQueue();
+      s.want(_face(FaceRestoreModel.codeFormer));
+      await pumpEventQueue();
+      expect(runs, ['colorize-ddcolor@512', 'face-codeformer']);
+      await s.clear();
+      await pumpEventQueue();
+      expect(runs, ['colorize-ddcolor@512', 'face-codeformer', 'face-codeformer']);
+      expect(s.stateOf('face-codeformer'), CoreMlPrepareState.ready);
+      // The same pipeline again builds nothing more.
+      s.want(_face(FaceRestoreModel.codeFormer));
+      await pumpEventQueue();
+      expect(runs, hasLength(3));
+    });
+
+    test('after the add-on is removed, it is built when it is installed again', () async {
+      final runs = <String>[];
+      var installed = true;
+      final changes = ChangeNotifier();
+      final cache = Directory(p.join(dir.path, 'cache'));
+      final s = CoreMlCacheService.forTest(
+        directory: cache,
+        platformId: 'macos-arm64',
+        installed: (_) => installed,
+        addonChanges: changes,
+        runPrepare: (t) async {
+          runs.add(t.key);
+          return {'prepared': true, 'coremlCache': {'state': 'built'}};
+        },
+      );
+      s.want(_face(FaceRestoreModel.codeFormer));
+      await pumpEventQueue();
+      expect(runs, hasLength(1));
+      installed = false;
+      await s.clearForAddon(Directory(p.join(dir.path, 'addons')), 'face-codeformer');
+      await pumpEventQueue();
+      expect(runs, hasLength(1), reason: 'not while the add-on is missing');
+      expect(s.stateOf('face-codeformer'), isNull);
+      installed = true;
+      changes.notifyListeners();
+      await pumpEventQueue();
+      expect(runs, hasLength(2));
+      expect(s.stateOf('face-codeformer'), CoreMlPrepareState.ready);
+    });
+
+    test('Try again builds a failed or not-kept model again', () async {
+      final answers = [
+        {'prepared': false, 'error': 'boom'},
+        {'prepared': true, 'coremlCache': {'state': 'no-space', 'error': 'only 1 GB free'}},
+        {'prepared': true, 'coremlCache': {'state': 'built'}},
+      ];
+      final s = CoreMlCacheService.forTest(
+        directory: dir,
+        platformId: 'macos-arm64',
+        installed: (_) => true,
+        runPrepare: (_) async => answers.removeAt(0),
+      );
+      s.want(_face(FaceRestoreModel.codeFormer));
+      await pumpEventQueue();
+      expect(s.stateOf('face-codeformer'), CoreMlPrepareState.failed);
+      // A failure is not retried on its own.
+      s.want(_face(FaceRestoreModel.codeFormer));
+      await pumpEventQueue();
+      expect(answers, hasLength(2));
+      await s.retry(const CoreMlTarget('face-codeformer'));
+      expect(s.stateOf('face-codeformer'), CoreMlPrepareState.notCached);
+      await s.retry(const CoreMlTarget('face-codeformer'));
+      expect(s.stateOf('face-codeformer'), CoreMlPrepareState.ready);
+      expect(s.errorOf('face-codeformer'), isNull);
+      expect(s.lacksSpace, isFalse);
+    });
+  });
+
+  test('the free space the panels name is the worker\'s', () {
+    final root = Directory.current.path.endsWith('app') ? Directory.current.parent.path : Directory.current.path;
+    final py = File(p.join(root, 'worker', 'templates', 'ai_runtime.py')).readAsStringSync();
+    final m = RegExp(r'^COREML_CACHE_MIN_FREE_BYTES = (\d+) \* 1024 \*\* 3$', multiLine: true).firstMatch(py);
+    expect(m, isNotNull, reason: 'ai_runtime.COREML_CACHE_MIN_FREE_BYTES is no longer N * 1024 ** 3');
+    expect(int.parse(m!.group(1)!), coreMlCacheMinFreeGb);
+    expect(coreMlNotKeptText('CodeFormer', 'no-space', 'only 2.4 GB free on the disk'),
+        contains('needs $coreMlCacheMinFreeGb GB free'));
   });
 }

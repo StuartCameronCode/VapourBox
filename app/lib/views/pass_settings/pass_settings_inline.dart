@@ -840,12 +840,21 @@ class _FaceRestoreNoticeState extends State<FaceRestoreNotice> {
       CoreMlPrepareState.preparing =>
         'Preparing $name for the graphics card (about a minute, once)…',
       CoreMlPrepareState.ready => '$name is prepared for the graphics card.',
+      CoreMlPrepareState.notCached => coreMlNotKeptText(
+          name, _cache.cacheStateOf(widget.model.addonId), _cache.errorOf(widget.model.addonId)),
       CoreMlPrepareState.failed =>
         '$name could not be prepared in advance; each job will prepare it '
             '(${_cache.errorOf(widget.model.addonId)}).',
       null => null,
     };
   }
+
+  /// Whether the model's background build can be tried again: it failed,
+  /// or its compiled model was not kept (task #176).
+  bool get _canRetry => switch (_cache.stateOf(widget.model.addonId)) {
+        CoreMlPrepareState.failed || CoreMlPrepareState.notCached => true,
+        _ => false,
+      };
 
   @override
   void initState() {
@@ -884,6 +893,14 @@ class _FaceRestoreNoticeState extends State<FaceRestoreNotice> {
                     ),
                     if (installed && cacheLine != null)
                       Text(cacheLine, style: Theme.of(context).textTheme.bodySmall),
+                    if (installed && _canRetry)
+                      TextButton.icon(
+                        key: const ValueKey('coreml-cache-retry'),
+                        onPressed: () => _cache.retry(CoreMlTarget(widget.model.addonId)),
+                        icon: const Icon(Icons.refresh, size: 16),
+                        label: const Text('Try again'),
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                      ),
                     AddonTerms(info: info),
                   ],
                 ),
