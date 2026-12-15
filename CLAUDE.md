@@ -2527,6 +2527,15 @@ sound, in a second window while it is written. Rules:
   killed at 40 s; 6.5 s without it), and a real 5 s clip took 311 s instead
   of 96 (docs/reports/task-179-timed-preview-progress). test_276 and the
   `preview_clip` tests in `pipeline_executor.rs`.
+- **A preview clip ends at its window's length (`-t`), never `-shortest`
+  (task #180).** `encode_end_args` is the one decision. `-shortest`'s sync
+  queue held the processed frames while ffmpeg's scheduler held the sound
+  input back, so the file stopped growing part-way (about 150 of 250 frames
+  behind, 5.5–7 s) and the player waited there. It froze in 19 of 19 runs
+  with a non-interleaved AVI on an SMB share and in 0 of 14 with `-t`, the
+  sound still read from the share. Neither `-thread_queue_size` nor
+  `-max_interleave_delta` changed it. A queue encode's trim keeps
+  `-shortest` (docs/reports/task-180-timed-preview-shortest-stall).
 - **Its own `WorkerManager`, never the queue's.** `TimedPreviewController`
   encodes one clip at a time; a new one cancels the running encode and
   drops that clip. **The last `maxClips` (5) clips are kept** and listed

@@ -2732,6 +2732,14 @@ pub fn source_audio_input_seek(job: &VideoJob, priming: Option<&EncoderPriming>)
 ///   (`subtitle_input`, [`SubtitleMapping::own_input`], issue #266): that
 ///   input ends with its last cue, and `-shortest` ended the whole output
 ///   there, so a trim lost everything after the last subtitle (task #157).
+/// - **A timed preview** (`preview_clip`, task #180): `-shortest`'s sync
+///   queue held the picture while ffmpeg's scheduler held the sound input
+///   back (its demuxer parked in `sch_demux_send`, x264 idle), so the clip
+///   stopped growing part-way and wrote ~150 frames at once when the picture
+///   ended. Seen with a non-interleaved AVI on an SMB share, in every run on
+///   a window not read before; with `-t` in none, the sound still read from
+///   the share (docs/reports/task-180-timed-preview-shortest-stall). The
+///   player can only play what the file holds, so it waited at that point.
 ///
 /// Without a frame count the window is unknown and it stays `-shortest`.
 /// Untrimmed: none.
@@ -2740,7 +2748,7 @@ pub fn encode_end_args(job: &VideoJob, priming: Option<&EncoderPriming>, subtitl
     if !is_trimmed {
         return Vec::new();
     }
-    let window = (priming.is_some() || subtitle_input)
+    let window = (priming.is_some() || subtitle_input || job.preview_clip)
         .then(|| audio_restoration::OutputWindow::for_job(job).duration)
         .flatten();
     match window {
@@ -3641,6 +3649,29 @@ mod tests {
         // Without a frame count the window is unknown: -shortest as before.
         job.total_frames = None;
         assert_eq!(encode_end_args(&job, None, true), vec!["-shortest"]);
+    }
+
+    /// Task #180: a timed preview stops at its window's length, never with
+    /// `-shortest`, whose sync queue stalled the clip part-way on a network
+    /// AVI; a trim that is not a preview keeps `-shortest`.
+    #[test]
+    fn a_preview_clip_stops_at_the_window_not_the_shortest_stream() {
+        let mut job = preview_clip_job();
+        job.input_frame_rate = Some(25.0);
+        job.total_frames = Some(125);
+        assert!(encode_end_args(&job, None, false).is_empty(), "untrimmed: no end option");
+        job.start_frame = Some(12000);
+        job.end_frame = Some(12124);
+        assert_eq!(encode_end_args(&job, None, false), vec!["-t", "5.000000"]);
+        let args = build_ffmpeg_args_for_test(&job);
+        assert!(has_arg_pair(&args, "-t", "5.000000"), "{args:?}");
+        assert!(!args.iter().any(|a| a == "-shortest"), "{args:?}");
+        job.preview_clip = false;
+        assert_eq!(encode_end_args(&job, None, false), vec!["-shortest"], "not a preview: unchanged");
+        // Without a frame count the window is unknown: -shortest as before.
+        job.preview_clip = true;
+        job.total_frames = None;
+        assert_eq!(encode_end_args(&job, None, false), vec!["-shortest"]);
     }
 
     /// Task #157: the encoder's `Command` holds the `Stdio` it was given, here
