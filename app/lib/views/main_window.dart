@@ -5,12 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import '../models/encoding_settings.dart';
 import '../models/processing_preset.dart';
 import '../models/progress_info.dart';
 import '../models/queue_item.dart';
-import '../models/track_selection.dart';
-import '../services/audio_compatibility_service.dart';
 import '../services/overwrite_behavior_service.dart';
 import '../services/preset_service.dart';
 import '../services/theme_service.dart';
@@ -22,7 +19,6 @@ import 'keyboard_shortcuts_dialog.dart';
 import 'video_file_picker.dart';
 import '../viewmodels/main_viewmodel.dart';
 import '../services/disc_detector.dart';
-import 'audio_compatibility_dialog.dart';
 import 'coreml_cache_limit_notice.dart';
 import 'drop_zone.dart';
 import 'dvd_title_picker.dart';
@@ -1297,121 +1293,8 @@ class MainWindow extends StatelessWidget {
       viewModel.updateEncodingSettings(settings.copyWith(audioCodec: fallback));
     }
 
-    // Check audio compatibility when something may be copied: Passthrough,
-    // or a track set to Copy under Convert (Track selection, task #185,
-    // which needs the source model to know).
-    final audioMode = viewModel.encodingSettings.audioMode;
-    if (audioMode == AudioMode.none ||
-        (audioMode != AudioMode.passthrough && viewModel.selectedItem?.sourceModel == null)) {
-      viewModel.startProcessing();
-      return;
-    }
-
-    // Check audio compatibility: from the source model, every track the
-    // run copies (Track selection, task #185); else by probing the first.
-    final model = viewModel.selectedItem?.sourceModel;
-    final settings = viewModel.encodingSettings;
-    final AudioCompatibilityResult compatibility;
-    int? uncopyable;
-    if (model != null) {
-      final streams = uncopyableAudioStreams(model, viewModel.trackSelection, settings,
-          restoredStream: viewModel.restoredAudioStream);
-      if (streams.isEmpty) {
-        viewModel.startProcessing();
-        return;
-      }
-      final first = model.audioStreams[streams.first];
-      compatibility = AudioCompatibilityService.resultFor(
-        audioInfo: AudioInfo(
-          codec: first.codec,
-          sampleRate: first.sampleRate,
-          channels: first.channels,
-          bitrate: first.bitRate,
-        ),
-        outputContainer: settings.container,
-        audioMode: AudioMode.passthrough,
-        videoCodec: settings.codec,
-      );
-      final copied = [
-        for (var k = 0; k < model.audioStreams.length; k++)
-          if (viewModel.trackSelection.keepsAudio(k) && k != viewModel.restoredAudioStream) k,
-      ];
-      if (copied.length > streams.length) uncopyable = streams.length;
-    } else {
-      final service = AudioCompatibilityService();
-      compatibility = await service.checkCompatibility(
-        inputPath: viewModel.decodePath!,
-        outputContainer: settings.container,
-        audioMode: settings.audioMode,
-        videoCodec: settings.codec,
-      );
-    }
-
-    // If compatible or no audio, proceed directly
-    if (compatibility.isCompatible) {
-      viewModel.startProcessing();
-      return;
-    }
-
-    // Show dialog for user to choose
-    if (!context.mounted) return;
-
-    final result = await AudioCompatibilityDialog.show(
-      context: context,
-      compatibility: compatibility,
-      uncopyableTracks: uncopyable,
-    );
-
-    if (result == null || result.choice == AudioCompatibilityChoice.cancel) {
-      // User cancelled
-      return;
-    }
-
-    switch (result.choice) {
-      case AudioCompatibilityChoice.reencode:
-        // Update settings to re-encode audio
-        viewModel.updateEncodingSettings(
-          viewModel.encodingSettings.copyWith(
-            audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.values.firstWhere(
-              (c) => c.value == compatibility.suggestedCodec,
-              orElse: () => AudioCodec.aac,
-            ),
-          ),
-        );
-        // A track set to Copy keeps its own mode under Convert (task #185):
-        // re-encode those too.
-        if (model != null) {
-          viewModel.convertAudioTracks(uncopyableAudioStreams(
-              model, viewModel.trackSelection, viewModel.encodingSettings,
-              restoredStream: viewModel.restoredAudioStream));
-        }
-        break;
-
-      case AudioCompatibilityChoice.convertTracks:
-        if (model != null) {
-          viewModel.convertAudioTracks(uncopyableAudioStreams(
-              model, viewModel.trackSelection, viewModel.encodingSettings,
-              restoredStream: viewModel.restoredAudioStream));
-        }
-        break;
-
-      case AudioCompatibilityChoice.changeContainer:
-        // Update settings to use compatible container
-        if (result.newContainer != null) {
-          viewModel.updateEncodingSettings(
-            viewModel.encodingSettings.copyWith(
-              container: result.newContainer,
-            ),
-          );
-        }
-        break;
-
-      case AudioCompatibilityChoice.cancel:
-        return;
-    }
-
-    // Start processing with updated settings
+    // A track the container can't take a copy of is converted by the
+    // worker (Copy when possible, task #185): nothing to ask.
     viewModel.startProcessing();
   }
 

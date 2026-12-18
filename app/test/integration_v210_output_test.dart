@@ -69,7 +69,7 @@ Map<String, dynamic> _job({
       container: container,
       chromaSubsampling: chroma,
       audioMode: audioMode,
-      audioCodec: audioCodec,
+      audioCodecAuto: false, audioCodec: audioCodec,
     ),
     detectedFieldOrder: fieldOrder,
     inputWidth: width,

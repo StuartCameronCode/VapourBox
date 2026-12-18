@@ -13,13 +13,16 @@ import 'encoding_settings.dart';
 import 'source_model.dart';
 import 'video_job.dart';
 
-/// Which tracks the output keeps, and each audio track's own mode where it
-/// differs from Output → Audio. Indices are type-relative (`a:N`, `s:N`).
+/// Which tracks the output keeps, each audio track's own choice of Copy or
+/// Convert, and this video's burn-in choice. Indices are type-relative
+/// (`a:N`, `s:N`).
 class TrackSelection {
   const TrackSelection({
     this.droppedAudio = const {},
     this.droppedSubtitles = const {},
     this.audioModes = const {},
+    this.dropGenerated = false,
+    this.burnInTrack,
   });
 
   /// Every track kept, every audio track in the job's mode.
@@ -28,12 +31,21 @@ class TrackSelection {
   final Set<int> droppedAudio;
   final Set<int> droppedSubtitles;
 
-  /// Audio stream -> its own mode ([AudioMode.passthrough] or
-  /// [AudioMode.convert]); absent means Output → Audio's.
+  /// Audio stream -> its own choice ([AudioMode.passthrough]: copy, or
+  /// [AudioMode.convert]); absent means Output → Audio's. Kept as chosen
+  /// when Output → Audio changes (the wire carries only real differences).
   final Map<int, AudioMode> audioModes;
 
+  /// The generated subtitles are left out (they may still be burnt in).
+  final bool dropGenerated;
+
+  /// This video's burn-in, where it differs from Output → Subtitles':
+  /// `generated`, `s:N` or `none`.
+  final String? burnInTrack;
+
   /// Whether this changes nothing.
-  bool get isEmpty => droppedAudio.isEmpty && droppedSubtitles.isEmpty && audioModes.isEmpty;
+  bool get isEmpty =>
+      droppedAudio.isEmpty && droppedSubtitles.isEmpty && audioModes.isEmpty && !dropGenerated && burnInTrack == null;
 
   bool keepsAudio(int k) => !droppedAudio.contains(k);
   bool keepsSubtitle(int k) => !droppedSubtitles.contains(k);
@@ -43,52 +55,50 @@ class TrackSelection {
   AudioMode audioModeOf(int k, AudioMode global) =>
       global == AudioMode.none ? AudioMode.none : (audioModes[k] ?? global);
 
-  TrackSelection withAudioKept(int k, bool kept) => TrackSelection(
-        droppedAudio: kept ? ({...droppedAudio}..remove(k)) : {...droppedAudio, k},
-        droppedSubtitles: droppedSubtitles,
-        audioModes: audioModes,
+  TrackSelection _with({
+    Set<int>? droppedAudio,
+    Set<int>? droppedSubtitles,
+    Map<int, AudioMode>? audioModes,
+    bool? dropGenerated,
+    String? burnInTrack,
+    bool clearBurnIn = false,
+  }) =>
+      TrackSelection(
+        droppedAudio: droppedAudio ?? this.droppedAudio,
+        droppedSubtitles: droppedSubtitles ?? this.droppedSubtitles,
+        audioModes: audioModes ?? this.audioModes,
+        dropGenerated: dropGenerated ?? this.dropGenerated,
+        burnInTrack: clearBurnIn ? null : (burnInTrack ?? this.burnInTrack),
       );
 
-  TrackSelection withSubtitleKept(int k, bool kept) => TrackSelection(
-        droppedAudio: droppedAudio,
-        droppedSubtitles: kept ? ({...droppedSubtitles}..remove(k)) : {...droppedSubtitles, k},
-        audioModes: audioModes,
-      );
+  TrackSelection withAudioKept(int k, bool kept) =>
+      _with(droppedAudio: kept ? ({...droppedAudio}..remove(k)) : {...droppedAudio, k});
 
-  /// Audio stream [k] set to [mode]; an override equal to [global] is not
-  /// kept, so the job carries only real differences.
-  TrackSelection withAudioMode(int k, AudioMode mode, AudioMode global) {
+  TrackSelection withSubtitleKept(int k, bool kept) =>
+      _with(droppedSubtitles: kept ? ({...droppedSubtitles}..remove(k)) : {...droppedSubtitles, k});
+
+  TrackSelection withGeneratedKept(bool kept) => _with(dropGenerated: !kept);
+
+  /// This video's burn-in ([burnInTrack]); null follows Output → Subtitles.
+  TrackSelection withBurnIn(String? track) => _with(burnInTrack: track, clearBurnIn: track == null);
+
+  /// Audio stream [k] set to [mode] (copy or convert); null goes back to
+  /// Output → Audio's.
+  TrackSelection withAudioMode(int k, AudioMode? mode) {
     final modes = {...audioModes};
-    if (mode == global || mode == AudioMode.none) {
+    if (mode == null || mode == AudioMode.none) {
       modes.remove(k);
     } else {
       modes[k] = mode;
     }
-    return TrackSelection(droppedAudio: droppedAudio, droppedSubtitles: droppedSubtitles, audioModes: modes);
+    return _with(audioModes: modes);
   }
 
-  TrackSelection withAllAudioKept(bool kept, int count) => TrackSelection(
-        droppedAudio: kept ? const {} : {for (var k = 0; k < count; k++) k},
-        droppedSubtitles: droppedSubtitles,
-        audioModes: audioModes,
-      );
+  TrackSelection withAllAudioKept(bool kept, int count) =>
+      _with(droppedAudio: kept ? const {} : {for (var k = 0; k < count; k++) k});
 
-  TrackSelection withAllSubtitlesKept(bool kept, int count) => TrackSelection(
-        droppedAudio: droppedAudio,
-        droppedSubtitles: kept ? const {} : {for (var k = 0; k < count; k++) k},
-        audioModes: audioModes,
-      );
-
-  /// The selection after Output → Audio became [global]: an override that
-  /// now equals it goes (it would change nothing).
-  TrackSelection normalizedFor(AudioMode global) => TrackSelection(
-        droppedAudio: droppedAudio,
-        droppedSubtitles: droppedSubtitles,
-        audioModes: {
-          for (final e in audioModes.entries)
-            if (e.value != global && e.value != AudioMode.none) e.key: e.value,
-        },
-      );
+  TrackSelection withAllSubtitlesKept(bool kept, int count) =>
+      _with(droppedSubtitles: kept ? const {} : {for (var k = 0; k < count; k++) k});
 
   /// The job's `droppedAudioStreams`: null (left out of the JSON) when empty.
   List<int>? get droppedAudioWire => droppedAudio.isEmpty ? null : (droppedAudio.toList()..sort());
@@ -98,12 +108,12 @@ class TrackSelection {
       droppedSubtitles.isEmpty ? null : (droppedSubtitles.toList()..sort());
 
   /// The job's `audioStreamModes` against [global]: null when nothing differs.
-  /// A left-out stream's mode is sent too: the worker discards it, unless the
-  /// stream is the one Audio Restoration restores, which is always kept.
+  /// A left-out stream's mode is sent too: the worker discards it.
   List<AudioStreamModeDto>? audioModesWire(AudioMode global) {
     final list = [
-      for (final e in normalizedFor(global).audioModes.entries)
-        AudioStreamModeDto(stream: e.key, mode: e.value),
+      for (final e in audioModes.entries)
+        if (e.value != global && e.value != AudioMode.none && global != AudioMode.none)
+          AudioStreamModeDto(stream: e.key, mode: e.value),
     ]..sort((a, b) => a.stream.compareTo(b.stream));
     return list.isEmpty ? null : list;
   }
@@ -113,6 +123,8 @@ class TrackSelection {
       other is TrackSelection &&
       _setEq(droppedAudio, other.droppedAudio) &&
       _setEq(droppedSubtitles, other.droppedSubtitles) &&
+      dropGenerated == other.dropGenerated &&
+      burnInTrack == other.burnInTrack &&
       audioModes.length == other.audioModes.length &&
       audioModes.entries.every((e) => other.audioModes[e.key] == e.value);
 
@@ -121,6 +133,8 @@ class TrackSelection {
         Object.hashAllUnordered(droppedAudio),
         Object.hashAllUnordered(droppedSubtitles),
         Object.hashAllUnordered(audioModes.entries.map((e) => Object.hash(e.key, e.value))),
+        dropGenerated,
+        burnInTrack,
       );
 
   static bool _setEq(Set<int> a, Set<int> b) => a.length == b.length && a.containsAll(b);
@@ -271,52 +285,175 @@ String _khz(int rate) {
   return k == k.roundToDouble() ? k.round().toString() : k.toStringAsFixed(1);
 }
 
-/// What the encode writes for audio track [k], for its detail line:
-/// "copied", "AAC 192 kb/s", "restored, FLAC".
-String audioOutcome(int k, TrackSelection selection, EncodingSettings settings, {int? restoredStream}) {
-  final mode = selection.audioModeOf(k, settings.audioMode);
-  final convert = '${settings.audioCodec.shortName}'
-      '${settings.audioCodec.isLossless ? '' : ' ${settings.audioQuality.bitrate} kb/s'}';
-  if (k == restoredStream) {
-    if (mode == AudioMode.convert) return 'restored, $convert';
-    final codec = (settings.codec.isProRes || settings.codec.isUncompressed) ? 'pcm_s24le' : settings.container.restoredPassthrough;
-    return 'restored, ${codecDisplayName(codec)}';
-  }
-  return mode == AudioMode.convert ? convert : 'copied';
+/// What happens to one audio track, as Track selection shows it.
+enum AudioTrackKind {
+  /// Copied as it is.
+  copy,
+
+  /// Converted (its own choice or Output → Audio's).
+  convert,
+
+  /// Would be copied, but the container can't hold it: converted.
+  cantCopy,
+
+  /// Audio Restoration renders it: re-encoded.
+  restored,
+
+  /// Track selection leaves it out.
+  leftOut,
+
+  /// Output → Audio is No audio.
+  none,
 }
 
-/// The streams a run would copy that the container can't hold (DTS into
-/// MP4): kept, copied (their own mode or Output → Audio's) and not the
-/// restored one. What the pre-run check offers to convert.
-List<int> uncopyableAudioStreams(
+/// One audio track's result: worked out from Output → Audio, the track's
+/// own choice and Audio Restoration, never stored (task #185). Twin of the
+/// worker's `VideoJob::apply_track_selection`.
+class AudioTrackResult {
+  const AudioTrackResult(this.kind, this.label, {this.reason, this.canCopy = false, this.canConvert = false, this.changed = false});
+
+  final AudioTrackKind kind;
+
+  /// "Copy", "Convert → AAC 192 kb/s", "Restored → FLAC", "Left out".
+  final String label;
+
+  /// Why it is what it is, when it is not the user's choice.
+  final String? reason;
+
+  /// Whether a Copy override would hold (the container can hold it).
+  final bool canCopy;
+
+  /// Whether a Convert override makes sense (it is copied now).
+  final bool canConvert;
+
+  /// The track's own choice differs from Output → Audio's.
+  final bool changed;
+}
+
+/// Whether the output's container can take a copy of audio track [a].
+bool canCopyAudio(SourceAudioStream a, ContainerFormat container) =>
+    a.codec != null && container.copies(a.codec!);
+
+/// Audio track [k]'s result ([AudioTrackResult]).
+AudioTrackResult audioTrackResult(
   SourceModel model,
+  int k,
   TrackSelection selection,
   EncodingSettings settings, {
   int? restoredStream,
 }) {
-  if (settings.audioMode == AudioMode.none) return const [];
-  final streams = model.audioStreams;
-  return [
-    for (var k = 0; k < streams.length; k++)
-      if (k != restoredStream &&
-          selection.keepsAudio(k) &&
-          selection.audioModeOf(k, settings.audioMode) == AudioMode.passthrough &&
-          streams[k].codec != null &&
-          !settings.container.copies(streams[k].codec!))
-        k,
-  ];
+  if (settings.audioMode == AudioMode.none) {
+    return const AudioTrackResult(AudioTrackKind.none, 'No audio', reason: 'Output \u2192 Audio is No audio.');
+  }
+  if (k == restoredStream) {
+    return AudioTrackResult(AudioTrackKind.restored, 'Restored \u2192 ${settings.convertedCodecName(restored: true)}',
+        reason: 'Audio Restoration re-encodes it.');
+  }
+  if (!selection.keepsAudio(k)) return const AudioTrackResult(AudioTrackKind.leftOut, 'Left out');
+  final a = model.audioStreams[k];
+  final copyable = canCopyAudio(a, settings.container);
+  final own = selection.audioModes[k];
+  final changed = own != null && own != settings.audioMode;
+  final convert = 'Convert \u2192 ${settings.convertedCodecName()}';
+  if (selection.audioModeOf(k, settings.audioMode) == AudioMode.convert) {
+    return AudioTrackResult(AudioTrackKind.convert, convert, canCopy: copyable, changed: changed);
+  }
+  if (!copyable) {
+    return AudioTrackResult(AudioTrackKind.cantCopy, convert,
+        reason: '${settings.container.shortName} can\u2019t hold ${codecDisplayName(a.codec)}, so it is converted.',
+        changed: changed);
+  }
+  return AudioTrackResult(AudioTrackKind.copy, 'Copy', canConvert: true, changed: changed);
 }
 
-/// Why subtitle track [s] can't go into the output's container, or null:
-/// AVI holds none, MP4/MOV only text (as mov_text). The encode already
-/// leaves such a track out; the row says so.
-String? subtitleUnavailableReason(SourceSubtitleStream s, ContainerFormat container) {
-  return switch (container.subtitleForm) {
-    'none' => '${container.shortName} can\u2019t hold subtitle tracks.',
-    'movText' when !isTextSubtitle(s.codec) =>
-      'Image subtitles can\u2019t go into ${container.shortName} (text only), so this track is left out.',
-    _ => null,
+/// Whether any kept track can be copied: Output → Audio's Copy when
+/// possible does nothing otherwise. True with no video to judge by.
+bool anyAudioCopyable(SourceModel? model, TrackSelection selection, EncodingSettings settings, {int? restoredStream}) {
+  if (model == null || model.audioStreams.isEmpty) return true;
+  return [
+    for (var k = 0; k < model.audioStreams.length; k++)
+      if (k != restoredStream && selection.keepsAudio(k) && canCopyAudio(model.audioStreams[k], settings.container)) k,
+  ].isNotEmpty;
+}
+
+/// Where subtitle track [k] goes: "In the video", ".srt file", "In the video
+/// + .srt", "Left out", "Not written", or why an image track is left out.
+/// Twin of the worker's `subtitle_delivery::plan`.
+String subtitleTrackFate(SourceSubtitleStream s, int k, TrackSelection selection, EncodingSettings settings) {
+  if (!selection.keepsSubtitle(k)) return 'Left out';
+  final delivery = settings.subtitleDelivery;
+  if (delivery == SubtitleDelivery.none) return 'Not written';
+  final form = settings.container.subtitleForm;
+  final text = isTextSubtitle(s.codec);
+  final inVideo = switch (delivery) {
+    SubtitleDelivery.inVideo || SubtitleDelivery.both => form == 'copy' || (form == 'movText' && text),
+    SubtitleDelivery.srtFiles => !text && form == 'copy',
+    SubtitleDelivery.none => false,
   };
+  final srt = text && (delivery.writesSrtFiles || (delivery == SubtitleDelivery.inVideo && form == 'none'));
+  if (inVideo && srt) return 'In the video + .srt';
+  if (inVideo) return 'In the video';
+  if (srt) return '.srt file';
+  return 'Left out: an image track can\u2019t be an .srt file${form == 'copy' ? '' : ' or go into ${settings.container.shortName}'}';
+}
+
+/// Where the generated subtitles go (with Subtitle generation on).
+String generatedSubtitleFate(TrackSelection selection, EncodingSettings settings) {
+  if (selection.dropGenerated) return 'Left out';
+  final delivery = settings.subtitleDelivery;
+  final form = settings.container.subtitleForm;
+  final track = delivery.putsInVideo && form != 'none';
+  final srt = delivery.writesSrtFiles || (delivery == SubtitleDelivery.inVideo && form == 'none');
+  if (track && srt) return 'In the video + .srt';
+  if (track) return 'In the video';
+  if (srt) return '.srt file';
+  return 'Not written';
+}
+
+/// ISO 639-2 B and T spellings of one language.
+const _bT = {
+  'alb': 'sqi', 'arm': 'hye', 'baq': 'eus', 'bur': 'mya', 'chi': 'zho', 'cze': 'ces', 'dut': 'nld',
+  'fre': 'fra', 'geo': 'kat', 'ger': 'deu', 'gre': 'ell', 'ice': 'isl', 'mac': 'mkd', 'mao': 'mri',
+  'may': 'msa', 'per': 'fas', 'rum': 'ron', 'slo': 'slk', 'tib': 'bod', 'wel': 'cym',
+};
+
+/// Whether two language tags name one language. Twin of the worker's
+/// `subtitle_delivery::same_language`.
+bool sameLanguage(String? a, String? b) {
+  if (a == null || b == null) return false;
+  final x = a.trim().toLowerCase(), y = b.trim().toLowerCase();
+  return x == y || _bT[x] == y || _bT[y] == x;
+}
+
+/// What is burnt into this video's picture: `generated`, `s:N`, a file
+/// (`file`), or null. Twin of the worker's burn choice in
+/// `subtitle_delivery::plan`.
+String? burntInTrack(SourceModel? model, TrackSelection selection, EncodingSettings settings, {required bool generating}) {
+  final subs = model?.subtitleStreams ?? const <SourceSubtitleStream>[];
+  bool text(int k) => k < subs.length && isTextSubtitle(subs[k].codec);
+  final own = selection.burnInTrack;
+  if (own != null) {
+    if (own == 'none') return null;
+    if (own == 'generated') return generating ? own : null;
+    final k = int.tryParse(own.replaceFirst('s:', ''));
+    return k != null && text(k) ? own : null;
+  }
+  switch (settings.burnIn) {
+    case BurnInChoice.off:
+      return null;
+    case BurnInChoice.generated:
+      return generating ? 'generated' : null;
+    case BurnInChoice.file:
+      return (settings.burnInFile ?? '').trim().isEmpty ? null : 'file';
+    case BurnInChoice.sourceLanguage:
+      final matching = [
+        for (var k = 0; k < subs.length; k++)
+          if (text(k) && sameLanguage(subs[k].language, settings.burnInLanguage)) k,
+      ];
+      if (matching.isEmpty) return null;
+      final forced = matching.where((k) => subs[k].forced);
+      return 's:${forced.isNotEmpty ? forced.first : matching.first}';
+  }
 }
 
 /// The row summary: "All tracks kept", or "Audio 2 of 3 (1 converted) ·
@@ -331,7 +468,9 @@ String describeTrackSelection(SourceModel? model, TrackSelection selection, Enco
   final keptSubs = [for (var k = 0; k < subs; k++) if (selection.keepsSubtitle(k)) k];
   final converted = settings.audioMode == AudioMode.none
       ? 0
-      : keptAudio.where((k) => selection.audioModeOf(k, settings.audioMode) == AudioMode.convert).length;
+      : keptAudio
+          .where((k) => audioTrackResult(model, k, selection, settings, restoredStream: restoredStream).kind != AudioTrackKind.copy)
+          .length;
   final mixed = converted > 0 && converted < keptAudio.length;
   if (keptAudio.length == audio && keptSubs.length == subs && !mixed) return 'All tracks kept';
   final parts = <String>[

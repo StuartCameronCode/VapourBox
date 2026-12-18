@@ -2417,7 +2417,7 @@ void main() {
           codec: VideoCodec.h264,
           container: ContainerFormat.mp4,
           audioMode: AudioMode.convert, // Re-encode audio
-          audioCodec: AudioCodec.aac,
+          audioCodecAuto: false, audioCodec: AudioCodec.aac,
           audioQuality: AudioQuality.medium, // 128 kbps — lower to make the difference obvious
         ),
       );
@@ -2677,7 +2677,7 @@ void main() {
           codec: VideoCodec.h264,
           container: ContainerFormat.mp4,
           audioMode: AudioMode.convert, // User chose to re-encode
-          audioCodec: AudioCodec.aac,
+          audioCodecAuto: false, audioCodec: AudioCodec.aac,
           audioQuality: AudioQuality.medium, // 128 kbps
         ),
       );

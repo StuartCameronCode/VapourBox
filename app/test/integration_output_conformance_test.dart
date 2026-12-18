@@ -230,7 +230,7 @@ VideoJob _job(MatrixCase c, _Source s) {
               ? 'ultrafast'
               : 'medium',
       audioMode: c.audioMode,
-      audioCodec: c.convertCodec,
+      audioCodecAuto: false, audioCodec: c.convertCodec,
       audioQuality: AudioQuality.high,
     ),
     inputWidth: s.info.width,

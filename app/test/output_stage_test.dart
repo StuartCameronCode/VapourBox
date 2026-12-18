@@ -59,14 +59,23 @@ void main() {
 
     test('audio', () {
       const s = EncodingSettings();
-      expect(OutputPart.audio.summary(s.copyWith(audioMode: AudioMode.passthrough)), 'Passthrough');
+      expect(OutputPart.audio.summary(s.copyWith(audioMode: AudioMode.passthrough)),
+          'Copy when possible · else Automatic (FLAC)');
       expect(
           OutputPart.audio.summary(s.copyWith(
-              audioMode: AudioMode.convert, audioCodec: AudioCodec.aac, audioQuality: AudioQuality.high)),
-          'Convert · AAC ${AudioQuality.high.bitrate} kb/s');
-      expect(OutputPart.audio.summary(s.copyWith(audioMode: AudioMode.convert, audioCodec: AudioCodec.flac)),
-          'Convert · FLAC');
-      expect(OutputPart.audio.summary(s.copyWith(audioMode: AudioMode.none)), 'None · silent');
+              audioMode: AudioMode.convert,
+              audioCodecAuto: false, audioCodec: AudioCodec.aac, audioQuality: AudioQuality.high)),
+          'Convert all · AAC ${AudioQuality.high.bitrate} kb/s');
+      expect(
+          OutputPart.audio
+              .summary(s.copyWith(audioMode: AudioMode.convert, audioCodecAuto: false, audioCodec: AudioCodec.flac)),
+          'Convert all · FLAC');
+      expect(OutputPart.audio.summary(s.copyWith(audioMode: AudioMode.none)), 'No audio');
+      expect(OutputPart.subtitles.summary(s), 'In the video');
+      expect(
+          OutputPart.subtitles.summary(s.copyWith(
+              subtitleDelivery: SubtitleDelivery.srtFiles, burnIn: BurnInChoice.sourceLanguage, burnInLanguage: 'eng')),
+          '.srt files · burn in eng');
     });
 
     test('colour format and advanced', () {

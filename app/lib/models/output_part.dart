@@ -18,8 +18,12 @@ enum OutputPart {
   /// Codec, encoder speed, quality, ProRes options.
   videoCodec('Video codec'),
 
-  /// Audio mode, codec and quality.
+  /// How audio tracks are written: copied when possible, all converted,
+  /// or none; the codec for converted tracks.
   audio('Audio'),
+
+  /// Where subtitle tracks go, and what is burnt in (task #185).
+  subtitles('Subtitles'),
 
   /// Chroma subsampling and its warnings.
   colourFormat('Colour format'),
@@ -54,12 +58,11 @@ enum OutputPart {
           ].join(' · '),
         OutputPart.videoCodec => _videoSummary(s),
         OutputPart.audio => switch (s.audioMode) {
-            AudioMode.passthrough => 'Passthrough',
-            AudioMode.convert => s.audioCodec.isLossless
-                ? 'Convert · ${s.audioCodec.shortName}'
-                : 'Convert · ${s.audioCodec.shortName} ${s.audioQuality.bitrate} kb/s',
-            AudioMode.none => 'None · silent',
+            AudioMode.passthrough => 'Copy when possible · else ${_codecSummary(s)}',
+            AudioMode.convert => 'Convert all · ${_codecSummary(s)}',
+            AudioMode.none => 'No audio',
           },
+        OutputPart.subtitles => s.subtitleSummary,
         OutputPart.colourFormat => s.chromaSubsampling.label,
         OutputPart.advanced => _advancedSummary(s),
       };
@@ -79,6 +82,9 @@ enum OutputPart {
     }
     return parts.join(' · ');
   }
+
+  static String _codecSummary(EncodingSettings s) =>
+      s.audioCodecAuto ? 'Automatic (${s.convertedCodecName()})' : s.convertedCodecName();
 
   static String _advancedSummary(EncodingSettings s) {
     final set = [

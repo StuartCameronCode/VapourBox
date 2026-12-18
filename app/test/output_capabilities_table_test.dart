@@ -61,7 +61,7 @@ void main() {
         for (final to in ContainerFormat.values) {
           for (final a in AudioCodec.values) {
             final s = EncodingSettings(
-                    codec: c, container: from, audioMode: AudioMode.convert, audioCodec: a)
+                    codec: c, container: from, audioMode: AudioMode.convert, audioCodecAuto: false, audioCodec: a)
                 .withContainer(to);
             expect(s.codec.supportsContainer(to), isTrue, reason: '${c.name} ${from.name}->${to.name}');
             expect(s.audioCodec.supportsContainer(to), isTrue);

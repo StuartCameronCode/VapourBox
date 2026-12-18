@@ -161,6 +161,11 @@ VideoJob _job(
   List<AudioStreamModeDto>? modes,
   bool restore = false,
   SubtitleSettingsDto? subtitles,
+  SubtitleDelivery delivery = SubtitleDelivery.inVideo,
+  BurnInChoice burnIn = BurnInChoice.off,
+  String? burnInLanguage,
+  String? burnInTrack,
+  VideoCodec? video,
 }) =>
     VideoJob(
       id: const Uuid().v4(),
@@ -178,11 +183,16 @@ VideoJob _job(
       encodingSettings: EncodingSettings(
         // The sync cases time the picture, which H.264 in AVI stores in
         // decode order: FFV1 there and in MKV, as the conformance matrix.
-        codec: source != null && !container.isIsoMedia ? VideoCodec.ffv1 : VideoCodec.h264,
+        codec: video ?? (source != null && !container.isIsoMedia ? VideoCodec.ffv1 : VideoCodec.h264),
         container: container,
         audioMode: mode,
         audioCodec: codec,
+        audioCodecAuto: false,
+        subtitleDelivery: delivery,
+        burnIn: burnIn,
+        burnInLanguage: burnInLanguage,
       ),
+      burnInTrack: burnInTrack,
       inputWidth: 160,
       inputHeight: 120,
       inputPixelFormat: 'yuv420p',
@@ -375,7 +385,68 @@ void main() {
       });
     }
 
-    test('avi: a transcript to embed changes nothing (AVI holds no subtitles)', () async {
+    test('mkv: .srt files take the text tracks out of the video, every cue kept', () async {
+      final out = await _run(_job('subs_srt_files', ContainerFormat.mkv, delivery: SubtitleDelivery.srtFiles),
+          'track_selection_subs_srt_files');
+      expect(await _streams(out, 's'), isEmpty);
+      final stem = p.withoutExtension(out);
+      expect(await _cues('$stem.eng.srt', 0), _sourceCues[0]);
+      expect(await _cues('$stem.fre.srt', 0), _sourceCues[1]);
+    });
+
+    test('mp4: both, trimmed: the .srt file is timed as the video', () async {
+      final out = await _run(
+          _job('subs_srt_trim', ContainerFormat.mp4,
+              start: 25, end: 74, delivery: SubtitleDelivery.both, droppedSubtitles: [1]),
+          'track_selection_subs_srt_trim');
+      final inVideo = await _cues(out, 0);
+      final file = await _cues('${p.withoutExtension(out)}.eng.srt', 0);
+      expect(file.map((c) => c.text), ['How are you']);
+      expect(file.single.start, closeTo(500, 40));
+      expect(file.single.end, closeTo(1300, 40));
+      expect(inVideo.map((c) => c.text), ['How are you']);
+      expect(File('${p.withoutExtension(out)}.fre.srt').existsSync(), isFalse, reason: 'left out');
+    });
+
+    test('mkv: burning in a language draws its track into the picture', () async {
+      final plain = await _run(
+          _job('subs_burn_plain', ContainerFormat.mkv, delivery: SubtitleDelivery.none, video: VideoCodec.ffv1),
+          'track_selection_subs_burn_plain');
+      final burnt = await _run(
+          _job('subs_burn_fre', ContainerFormat.mkv,
+              delivery: SubtitleDelivery.none,
+              burnIn: BurnInChoice.sourceLanguage,
+              burnInLanguage: 'fra',
+              video: VideoCodec.ffv1),
+          'track_selection_subs_burn_fre');
+      expect(await _streams(burnt, 's'), isEmpty);
+      // Frame 15 (0.6 s) is inside "Bonjour" (0.3–0.9 s); frame 30 (1.2 s)
+      // is between cues.
+      // Over the bottom third of the 160x120 picture, where a cue is drawn.
+      Future<double> bottom(String a, String b, int n) async {
+        const rowBytes = 160 * 3;
+        final x = await WorkerHarness.frameRgb24(a, n), y = await WorkerHarness.frameRgb24(b, n);
+        return WorkerHarness.meanAbsDiff(x.sublist(80 * rowBytes), y.sublist(80 * rowBytes));
+      }
+
+      final during = await bottom(plain, burnt, 15);
+      final between = await bottom(plain, burnt, 30);
+      // FFV1: lossless, so only a drawn cue changes a frame.
+      expect(during, greaterThan(1), reason: 'the cue is drawn');
+      expect(between, 0, reason: 'nothing between cues');
+      // A video's own choice wins: none burnt.
+      final none = await _run(
+          _job('subs_burn_none', ContainerFormat.mkv,
+              delivery: SubtitleDelivery.none,
+              burnIn: BurnInChoice.sourceLanguage,
+              burnInLanguage: 'fra',
+              burnInTrack: 'none',
+              video: VideoCodec.ffv1),
+          'track_selection_subs_burn_none');
+      expect(await bottom(plain, none, 15), 0);
+    });
+
+    test('avi: a transcript is written as an .srt file (AVI holds no subtitles)', () async {
       final transcript = File('$_outDir/transcript_avi.srt')..writeAsStringSync(_srt(_transcriptCues));
       final out = await _run(
           _job('subs_generated_avi', ContainerFormat.avi,
@@ -385,6 +456,7 @@ void main() {
           env: {'VAPOURBOX_TEST_TRANSCRIPT': transcript.path});
       expect(await _streams(out, 's'), isEmpty);
       expect((await _streams(out, 'a')).length, 2);
+      expect(await _cues('${p.withoutExtension(out)}.srt', 0), _transcriptCues);
     });
   });
 
@@ -441,12 +513,8 @@ void main() {
             restore: true,
             modes: [const AudioStreamModeDto(stream: 1, mode: AudioMode.convert)]);
         final out = await _run(job, 'track_selection_${container.value}_restore');
-        final restored = container == ContainerFormat.mkv
-            ? 'flac'
-            : container == ContainerFormat.avi
-                ? 'pcm_s24le'
-                : 'aac';
-        await check('${container.value}/restore', out, [(restored, 0), (converted, 1)], 2);
+        // The restored track takes the codec for converted tracks (task #185).
+        await check('${container.value}/restore', out, [(converted, 0), (converted, 1)], 2);
       });
 
       test('${container.value}/a:0 left out', () async {

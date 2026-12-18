@@ -29,6 +29,11 @@ EncodingSettings _changed() => const EncodingSettings(
       videoBitrateKbps: 12000,
       audioMode: AudioMode.convert,
       audioCodec: AudioCodec.flac,
+      audioCodecAuto: false,
+      subtitleDelivery: SubtitleDelivery.both,
+      burnIn: BurnInChoice.sourceLanguage,
+      burnInLanguage: 'eng',
+      burnInFile: '/x.srt',
       audioQuality: AudioQuality.veryHigh,
       chromaSubsampling: ChromaSubsampling.yuv422p10,
       proresVendorApl0: true,
@@ -71,6 +76,8 @@ void main() {
       // round trip would prove nothing about it.
       final defaults = const EncodingSettings().toJson();
       settings.toJson().forEach((key, value) {
+        // Always 2: it says which app wrote the settings (task #185).
+        if (key == 'trackSettingsVersion') return;
         expect(value, isNot(defaults[key]), reason: '$key is at its default');
       });
 

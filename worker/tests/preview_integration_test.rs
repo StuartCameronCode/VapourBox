@@ -99,6 +99,9 @@ fn test_preview_10bit_422_matches_source_frame() {
         dropped_audio_streams: vec![],
         dropped_subtitle_streams: vec![],
         audio_stream_modes: vec![],
+        burn_in_track: None,
+        drop_generated_subtitles: false,
+        subtitle_plan: Default::default(),
     };
 
     let cfg_path = out_dir.join("preview_pal_job.json");

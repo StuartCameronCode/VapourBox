@@ -17,6 +17,7 @@ enum PanelSection {
   outputFile('File & container', OutputPart.file),
   outputVideoCodec('Video codec', OutputPart.videoCodec),
   outputAudio('Audio', OutputPart.audio),
+  outputSubtitles('Subtitles', OutputPart.subtitles),
   outputColourFormat('Colour format', OutputPart.colourFormat),
   outputAdvanced('Advanced', OutputPart.advanced);
 

@@ -189,6 +189,22 @@ pub struct VideoJob {
     /// really mix the two, so every uniform job keeps its arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audio_stream_modes: Vec<AudioStreamMode>,
+
+    /// This video's burnt-in subtitles, where they differ from Output →
+    /// Subtitles' choice (Track selection, task #185): `generated`, `s:N`
+    /// (source subtitle stream N) or `none`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burn_in_track: Option<String>,
+
+    /// Track selection leaves the generated subtitles out of the output (as a
+    /// track and as a file); they may still be burnt in (task #185).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drop_generated_subtitles: bool,
+
+    /// What happens to each subtitle track, decided once by
+    /// [`Self::apply_subtitle_delivery`]. Never on the wire.
+    #[serde(skip)]
+    pub subtitle_plan: crate::subtitle_delivery::SubtitlePlan,
 }
 
 /// One audio stream's own mode (Track selection, task #185).
@@ -289,17 +305,26 @@ impl VideoJob {
     ///   job's arguments are exactly as before.
     pub fn apply_track_selection(&mut self) -> Vec<String> {
         let mut notes = Vec::new();
-        if self.dropped_audio_streams.is_empty()
-            && self.dropped_subtitle_streams.is_empty()
-            && self.audio_stream_modes.is_empty()
-        {
-            return notes;
-        }
+        // An older app's Passthrough encoded a restored track with the
+        // per-container codec (Automatic's), and any converted stream with
+        // the chosen codec (task #185).
+        let restored_auto = self.encoding_settings.audio_codec_auto
+            || (self.encoding_settings.track_settings_version.is_none()
+                && self.encoding_settings.audio_mode == AudioMode::Passthrough);
         let Some(source) = self.source.as_ref() else {
-            notes.push("Track selection needs the source's track list, which this job has none of: every track is kept.".into());
+            if !(self.dropped_audio_streams.is_empty()
+                && self.dropped_subtitle_streams.is_empty()
+                && self.audio_stream_modes.is_empty())
+            {
+                notes.push("Track selection needs the source's track list, which this job has none of: every track is kept.".into());
+            }
             self.dropped_audio_streams.clear();
             self.dropped_subtitle_streams.clear();
             self.audio_stream_modes.clear();
+            // Every stream has one mode: Automatic is one codec for all.
+            if self.encoding_settings.audio_codec_auto && self.encoding_settings.audio_mode == AudioMode::Convert {
+                self.encoding_settings.audio_codec = self.auto_convert_codec();
+            }
             return notes;
         };
         let audio_n = source.audio_streams.len() as u32;
@@ -335,6 +360,37 @@ impl VideoJob {
             return notes;
         }
         let dropped = self.dropped_audio_streams.clone();
+        let container = self.encoding_settings.container;
+        let video = self.encoding_settings.codec;
+        let auto = self.encoding_settings.audio_codec_auto;
+        let converted = if auto { self.auto_convert_codec() } else { self.encoding_settings.audio_codec };
+        // Copy when possible (task #185): a stream the container can't take
+        // a copy of is converted, never refused.
+        let codecs: Vec<Option<String>> = source.audio_streams.iter().map(|a| a.codec.clone()).collect();
+        for k in (0..audio_n).filter(|k| !dropped.contains(k) && Some(*k) != restored) {
+            let Some(codec) = codecs[k as usize].as_deref() else { continue };
+            if self.audio_mode_of(k) == AudioMode::Passthrough
+                && crate::models::audio_copy_problem(codec, container, Some(video)).is_some()
+            {
+                self.set_stream_mode(k, AudioMode::Convert);
+                notes.push(format!(
+                    "Audio track {} ({}) can't be copied into {}: it is converted to {}.",
+                    k + 1,
+                    codec.to_uppercase(),
+                    container.extension().to_uppercase(),
+                    converted.short_name()
+                ));
+            }
+        }
+        // The restored track is new sound: the codec for converted tracks,
+        // or under Automatic the per-container one (`restored_passthrough_codec`,
+        // the restored path of a copied stream).
+        if let Some(r) = restored {
+            self.set_stream_mode(r, if restored_auto { AudioMode::Passthrough } else { AudioMode::Convert });
+        }
+        if auto {
+            self.encoding_settings.audio_codec = converted;
+        }
         self.audio_stream_modes.retain(|m| {
             m.stream < audio_n && m.mode != AudioMode::None && m.mode != global && !dropped.contains(&m.stream)
         });
@@ -348,6 +404,60 @@ impl VideoJob {
                 self.audio_stream_modes.clear();
             }
         }
+        notes
+    }
+
+    /// Stream `k`'s own mode, replacing any it had.
+    fn set_stream_mode(&mut self, k: u32, mode: AudioMode) {
+        self.audio_stream_modes.retain(|m| m.stream != k);
+        self.audio_stream_modes.push(AudioStreamMode { stream: k, mode });
+    }
+
+    /// Automatic's codec for a converted source track (task #185): lossless
+    /// where the container holds it (FLAC in MKV, 16-bit PCM in AVI and
+    /// beside an editing intermediate), AAC in MP4/MOV. A restored track
+    /// under Automatic is `restored_passthrough_codec` instead (24-bit).
+    pub fn auto_convert_codec(&self) -> AudioCodec {
+        let s = &self.encoding_settings;
+        if s.codec.is_editing_intermediate() {
+            return AudioCodec::Pcm;
+        }
+        match crate::audio_restoration::restored_passthrough_codec(s.container, s.codec) {
+            crate::audio_restoration::RestoredTrackCodec::Flac => AudioCodec::Flac,
+            crate::audio_restoration::RestoredTrackCodec::Pcm24 => AudioCodec::Pcm,
+            crate::audio_restoration::RestoredTrackCodec::Aac => AudioCodec::Aac,
+        }
+    }
+
+    /// Output → Subtitles (task #185), decided once after Track selection:
+    /// an older app's subtitle settings read as Output → Subtitles, the
+    /// plan stored on the job ([`crate::subtitle_delivery::plan`]), and the
+    /// source tracks that go elsewhere left out of the video's mapping.
+    /// Returns notes for the job log.
+    pub fn apply_subtitle_delivery(&mut self) -> Vec<String> {
+        if self.encoding_settings.track_settings_version.is_none() {
+            let output = self.subtitle_settings.as_ref().filter(|s| s.enabled).map(|s| s.output);
+            let (delivery, burn_generated, mut drop_generated) = crate::subtitle_delivery::legacy_delivery(output);
+            let s = &mut self.encoding_settings;
+            s.subtitle_delivery = delivery;
+            // A file to burn in skipped transcription altogether.
+            if let Some(path) = self.burn_in_subtitle_path.clone().filter(|p| !p.trim().is_empty()) {
+                s.burn_in = BurnInChoice::File;
+                s.burn_in_file = Some(path);
+                drop_generated = true;
+            } else {
+                s.burn_in = if burn_generated { BurnInChoice::Generated } else { BurnInChoice::Off };
+            }
+            self.drop_generated_subtitles = drop_generated;
+        }
+        let (plan, not_in_video, notes) = crate::subtitle_delivery::plan(self);
+        if let Some(crate::subtitle_delivery::BurnSource::File(path)) = &plan.burn {
+            self.burn_in_subtitle_path = Some(path.clone());
+        }
+        self.dropped_subtitle_streams.extend(not_in_video);
+        self.dropped_subtitle_streams.sort_unstable();
+        self.dropped_subtitle_streams.dedup();
+        self.subtitle_plan = plan;
         notes
     }
 
@@ -377,6 +487,13 @@ impl VideoJob {
             s.audio_codec = AudioCodec::Aac;
             s.audio_quality = AudioQuality::High;
         }
+        s.audio_codec_auto = false;
+        // Subtitles stay as tracks in the clip; nothing is written beside it
+        // or burnt in.
+        s.track_settings_version = Some(2);
+        s.subtitle_delivery = SubtitleDelivery::InVideo;
+        s.burn_in = BurnInChoice::Off;
+        self.burn_in_track = None;
         // Every stream is converted to AAC; which ones are kept still holds.
         self.audio_stream_modes.clear();
         self.subtitle_settings = None;
@@ -1142,6 +1259,53 @@ fn default_whisper_model() -> String {
     "medium".to_string()
 }
 
+/// Where the output's subtitle tracks go (Output → Subtitles, task #185):
+/// every kept source track and the generated one alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum SubtitleDelivery {
+    /// Tracks in the video (an .srt file in a container that holds none).
+    #[default]
+    InVideo,
+    /// An .srt file beside the video for each text track.
+    SrtFiles,
+    Both,
+    None,
+}
+
+impl SubtitleDelivery {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn in_video(self) -> bool {
+        matches!(self, Self::InVideo | Self::Both)
+    }
+    pub fn srt_files(self) -> bool {
+        matches!(self, Self::SrtFiles | Self::Both)
+    }
+}
+
+/// Which subtitles are drawn into the picture (task #185).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum BurnInChoice {
+    #[default]
+    Off,
+    /// What Subtitle generation transcribes.
+    Generated,
+    /// The source's text track in `burn_in_language`: its forced track
+    /// first, else its first.
+    SourceLanguage,
+    /// `burn_in_file`.
+    File,
+}
+
+impl BurnInChoice {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Subtitle output mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -1248,6 +1412,37 @@ pub struct EncodingSettings {
     /// Audio codec for re-encoding (when audio_mode == Convert)
     #[serde(default)]
     pub audio_codec: AudioCodec,
+
+    /// The codec for converted tracks is Automatic (task #185): a restored
+    /// track gets `restored_passthrough_codec` (lossless where the container
+    /// allows), any other converted track `auto_convert_codec`. Resolved by
+    /// [`VideoJob::apply_track_selection`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub audio_codec_auto: bool,
+
+    /// 2 from task #185: Passthrough means "copy when possible", the restored
+    /// track uses the codec for converted tracks, and subtitles are delivered
+    /// by `subtitle_delivery` / `burn_in`. Absent: an older app's settings,
+    /// which [`VideoJob::apply_track_selection`] and
+    /// [`VideoJob::apply_subtitle_delivery`] read as they always meant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_settings_version: Option<u32>,
+
+    /// Where every kept subtitle track goes (task #185).
+    #[serde(default, skip_serializing_if = "SubtitleDelivery::is_default")]
+    pub subtitle_delivery: SubtitleDelivery,
+
+    /// Which subtitles are drawn into the picture (task #185).
+    #[serde(default, skip_serializing_if = "BurnInChoice::is_default")]
+    pub burn_in: BurnInChoice,
+
+    /// [`BurnInChoice::SourceLanguage`]'s language, as the source tags it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burn_in_language: Option<String>,
+
+    /// [`BurnInChoice::File`]'s subtitle file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burn_in_file: Option<String>,
 
     /// Audio quality preset (when audio_mode == Convert and codec is lossy)
     #[serde(default)]
@@ -1660,6 +1855,12 @@ impl Default for EncodingSettings {
             quality: default_quality(),
             audio_mode: AudioMode::default(),
             audio_codec: AudioCodec::default(),
+            audio_codec_auto: false,
+            track_settings_version: None,
+            subtitle_delivery: SubtitleDelivery::default(),
+            burn_in: BurnInChoice::default(),
+            burn_in_language: None,
+            burn_in_file: None,
             audio_quality: AudioQuality::default(),
             chroma_subsampling: ChromaSubsampling::default(),
             custom_ffmpeg_args: String::new(),

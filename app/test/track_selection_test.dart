@@ -84,13 +84,67 @@ void main() {
       expect(languageName('xyz'), 'xyz');
     });
 
-    test('a subtitle the container cannot hold says why', () {
+    test('each subtitle row says where its track goes', () {
       final m = _film();
-      expect(subtitleUnavailableReason(m.subtitleStreams[0], ContainerFormat.mkv), isNull);
-      expect(subtitleUnavailableReason(m.subtitleStreams[1], ContainerFormat.mkv), isNull);
-      expect(subtitleUnavailableReason(m.subtitleStreams[0], ContainerFormat.mp4), isNull);
-      expect(subtitleUnavailableReason(m.subtitleStreams[1], ContainerFormat.mp4), contains('Image subtitles'));
-      expect(subtitleUnavailableReason(m.subtitleStreams[0], ContainerFormat.avi), contains('AVI'));
+      String fate(int k, ContainerFormat c, [SubtitleDelivery d = SubtitleDelivery.inVideo]) => subtitleTrackFate(
+          m.subtitleStreams[k], k, TrackSelection.all, EncodingSettings(container: c, subtitleDelivery: d));
+      expect(fate(0, ContainerFormat.mkv), 'In the video');
+      expect(fate(1, ContainerFormat.mkv), 'In the video');
+      expect(fate(1, ContainerFormat.mp4), contains('image track'));
+      expect(fate(0, ContainerFormat.avi), '.srt file');
+      expect(fate(0, ContainerFormat.mkv, SubtitleDelivery.both), 'In the video + .srt');
+      expect(fate(1, ContainerFormat.mkv, SubtitleDelivery.srtFiles), 'In the video',
+          reason: 'an image track stays in a container that holds it');
+    });
+
+    test('the subtitle rows agree with the worker (subtitle_delivery_cases.json)', () {
+      final cases = jsonDecode(File('../Tests/TestResources/subtitle_delivery_cases.json').readAsStringSync())
+          as Map<String, dynamic>;
+      final tracks = [
+        for (final t in cases['tracks'] as List)
+          SourceSubtitleStream.fromJson({'index': 0, ...t as Map<String, dynamic>}),
+      ];
+      final model = SourceModel.fromJson({
+        'schema': SourceModel.schema,
+        'identity': {'path': '/film.mkv', 'sizeBytes': 1, 'modifiedMs': 2},
+        'formatName': 'matroska,webm',
+        'video': {'frameRate': 25.0, 'frameCount': 100, 'width': 160, 'height': 120},
+        'subtitleStreams': [
+          for (var k = 0; k < tracks.length; k++)
+            {'index': k + 1, ...(cases['tracks'] as List)[k] as Map<String, dynamic>},
+        ],
+      })!;
+      String where(String fate) => switch (fate) {
+            'In the video + .srt' => 'both',
+            'In the video' => 'video',
+            '.srt file' => 'srt',
+            _ => 'none',
+          };
+      for (final row in (cases['delivery'] as List).cast<Map<String, dynamic>>()) {
+        final settings = EncodingSettings(
+          container: ContainerFormat.values.firstWhere((c) => c.value == row['container']),
+          subtitleDelivery: SubtitleDelivery.values.firstWhere((d) => d.name == row['delivery']),
+        );
+        var sel = TrackSelection.all.withGeneratedKept(!(row['dropGenerated'] as bool));
+        for (final k in (row['dropped'] as List).cast<int>()) {
+          sel = sel.withSubtitleKept(k, false);
+        }
+        final label = '${row['container']} ${row['delivery']} dropped ${row['dropped']}';
+        for (var k = 0; k < tracks.length; k++) {
+          expect(where(subtitleTrackFate(tracks[k], k, sel, settings)), (row['tracks'] as List)[k],
+              reason: '$label, track $k');
+        }
+        expect(where(generatedSubtitleFate(sel, settings)), row['generated'], reason: '$label, generated');
+      }
+      for (final row in (cases['burn'] as List).cast<Map<String, dynamic>>()) {
+        final settings = EncodingSettings(
+          burnIn: BurnInChoice.values.firstWhere((b) => b.name == row['burnIn']),
+          burnInLanguage: row['language'] as String?,
+          burnInFile: row['file'] as String?,
+        );
+        final sel = TrackSelection.all.withBurnIn(row['own'] as String?);
+        expect(burntInTrack(model, sel, settings, generating: true), row['burnt'], reason: '$row');
+      }
     });
 
     test('the row summary', () {
@@ -100,7 +154,7 @@ void main() {
       expect(describeTrackSelection(m, TrackSelection.all, s), 'All tracks kept');
       final sel = TrackSelection.all.withAudioKept(1, false).withSubtitleKept(1, false);
       expect(describeTrackSelection(m, sel, s), 'Audio 1 of 2 · Subtitles 1 of 2');
-      final mixed = TrackSelection.all.withAudioMode(1, AudioMode.convert, AudioMode.passthrough);
+      final mixed = TrackSelection.all.withAudioMode(1, AudioMode.convert);
       expect(describeTrackSelection(m, mixed, s), 'Audio 2 of 2 (1 converted) · Subtitles 2 of 2');
       final silent = TrackSelection.all.withAllAudioKept(false, 2);
       expect(describeTrackSelection(m, silent, s), endsWith('· silent'));
@@ -110,22 +164,21 @@ void main() {
   });
 
   group('the selection', () {
-    test('an override equal to Output → Audio is not kept', () {
-      final sel = TrackSelection.all
-          .withAudioMode(0, AudioMode.passthrough, AudioMode.passthrough)
-          .withAudioMode(1, AudioMode.convert, AudioMode.passthrough);
-      expect(sel.audioModes, {1: AudioMode.convert});
-      expect(sel.normalizedFor(AudioMode.convert).audioModes, isEmpty);
+    test('a track\u2019s own choice is kept as chosen; the job carries only what differs', () {
+      final sel = TrackSelection.all.withAudioMode(0, AudioMode.passthrough).withAudioMode(1, AudioMode.convert);
+      // Absolute: changing Output → Audio does not undo a track's choice.
+      expect(sel.audioModes, {0: AudioMode.passthrough, 1: AudioMode.convert});
+      expect(sel.audioModesWire(AudioMode.passthrough)!.single.stream, 1);
+      expect(sel.audioModesWire(AudioMode.convert)!.single.stream, 0);
       expect(sel.audioModeOf(1, AudioMode.passthrough), AudioMode.convert);
       expect(sel.audioModeOf(1, AudioMode.none), AudioMode.none);
+      expect(sel.withAudioMode(1, null).audioModes, {0: AudioMode.passthrough});
     });
 
     test('a left-out track keeps its mode on the wire (it may be the restored one)', () {
       // Untick track 0, then Audio Restoration restores it with Convert:
       // the worker keeps the restored stream, so its mode must reach it.
-      final sel = TrackSelection.all
-          .withAudioMode(0, AudioMode.convert, AudioMode.passthrough)
-          .withAudioKept(0, false);
+      final sel = TrackSelection.all.withAudioMode(0, AudioMode.convert).withAudioKept(0, false);
       expect(sel.droppedAudioWire, [0]);
       expect(sel.audioModesWire(AudioMode.passthrough)!.single.stream, 0);
     });
@@ -151,10 +204,10 @@ void main() {
           .withAudioKept(2, false)
           .withAudioKept(0, false)
           .withSubtitleKept(1, false)
-          .withAudioMode(1, AudioMode.convert, AudioMode.passthrough)
+          .withAudioMode(1, AudioMode.convert)
           // A dropped stream's mode is sent too; the worker discards it
           // unless the stream is the restored one.
-          .withAudioMode(2, AudioMode.convert, AudioMode.passthrough);
+          .withAudioMode(2, AudioMode.convert);
       final job = VideoJob(
         inputPath: '/a.mkv',
         outputPath: '/b.mkv',
@@ -173,21 +226,55 @@ void main() {
       ]);
     });
 
-    test('the tracks a run would copy that the container refuses', () {
+    test('each audio row says what happens to its track', () {
       final m = _film(frenchAudioCodec: 'truehd');
       final mp4 = EncodingSettings(container: ContainerFormat.mp4, audioMode: AudioMode.passthrough);
-      expect(uncopyableAudioStreams(m, TrackSelection.all, mp4), [1]);
-      expect(uncopyableAudioStreams(m, TrackSelection.all.withAudioKept(1, false), mp4), isEmpty);
-      expect(
-          uncopyableAudioStreams(
-              m, TrackSelection.all.withAudioMode(1, AudioMode.convert, AudioMode.passthrough), mp4),
-          isEmpty);
-      expect(uncopyableAudioStreams(m, TrackSelection.all, mp4, restoredStream: 1), isEmpty,
-          reason: 'the restored track is encoded, not copied');
-      expect(
-          uncopyableAudioStreams(
-              m, TrackSelection.all, EncodingSettings(container: ContainerFormat.mkv, audioMode: AudioMode.passthrough)),
-          isEmpty);
+      AudioTrackResult r(int k, EncodingSettings s, [TrackSelection sel = TrackSelection.all, int? restored]) =>
+          audioTrackResult(m, k, sel, s, restoredStream: restored);
+      expect(r(0, mp4).kind, AudioTrackKind.copy);
+      expect(r(0, mp4).canConvert, isTrue);
+      // Copy when possible: what the container can't hold is converted.
+      expect(r(1, mp4).kind, AudioTrackKind.cantCopy);
+      expect(r(1, mp4).label, startsWith('Convert \u2192 AAC'));
+      expect(r(1, mp4).canCopy, isFalse);
+      expect(r(1, mp4.copyWith(container: ContainerFormat.mkv)).kind, AudioTrackKind.copy);
+      // The restored track takes the codec for converted tracks.
+      expect(r(1, mp4, TrackSelection.all, 1).kind, AudioTrackKind.restored);
+      expect(r(1, mp4.copyWith(container: ContainerFormat.mkv), TrackSelection.all, 1).label, 'Restored \u2192 FLAC');
+      // A track's own choice, marked as a change only where it differs.
+      final convert0 = TrackSelection.all.withAudioMode(0, AudioMode.convert);
+      expect(r(0, mp4, convert0).kind, AudioTrackKind.convert);
+      expect(r(0, mp4, convert0).changed, isTrue);
+      expect(r(0, mp4.copyWith(audioMode: AudioMode.convert), convert0).changed, isFalse);
+      expect(r(0, mp4, TrackSelection.all.withAudioKept(0, false)).kind, AudioTrackKind.leftOut);
+      expect(r(0, mp4.copyWith(audioMode: AudioMode.none)).kind, AudioTrackKind.none);
+    });
+
+    test('Copy when possible is offered only when something can be copied', () {
+      final m = _film(frenchAudioCodec: 'truehd');
+      final mp4 = EncodingSettings(container: ContainerFormat.mp4);
+      expect(anyAudioCopyable(m, TrackSelection.all, mp4), isTrue);
+      expect(anyAudioCopyable(m, TrackSelection.all.withAudioKept(0, false), mp4), isFalse);
+      expect(anyAudioCopyable(m, TrackSelection.all.withAudioKept(1, false), mp4, restoredStream: 0), isFalse,
+          reason: 'the restored track is re-encoded');
+      expect(anyAudioCopyable(null, TrackSelection.all, mp4), isTrue);
+    });
+
+    test('Automatic picks a lossless codec where the container holds one', () {
+      expect(const EncodingSettings(container: ContainerFormat.mkv).convertedCodecName(), 'FLAC');
+      expect(const EncodingSettings(container: ContainerFormat.mp4).convertedCodecName(), startsWith('AAC'));
+      expect(const EncodingSettings(container: ContainerFormat.avi).convertedCodecName(), startsWith('PCM'));
+      expect(const EncodingSettings(codec: VideoCodec.proresHQ, container: ContainerFormat.mov).convertedCodecName(),
+          startsWith('PCM'));
+    });
+
+    test('settings from before task #185 keep what they did', () {
+      final old = EncodingSettings.fromJson({'audioMode': 'passthrough', 'audioCodec': 'opus'});
+      expect(old.audioCodecAuto, isTrue, reason: 'Passthrough\u2019s restored track used the per-container codec');
+      final convert = EncodingSettings.fromJson({'audioMode': 'convert', 'audioCodec': 'opus'});
+      expect(convert.audioCodecAuto, isFalse);
+      expect(convert.audioCodec, AudioCodec.opus);
+      expect(const EncodingSettings().trackSettingsVersion, 2);
     });
 
     test('the text subtitle list is the worker\'s (is_text_subtitle)', () {
@@ -244,21 +331,29 @@ void main() {
       expect(vm.trackSelection.keepsAudio(1), isTrue);
     });
 
-    test('a track\'s mode equal to the new Output → Audio is dropped', () {
+    test('a track\'s mode survives a change of Output → Audio; the job sends only a difference', () {
+      final item =
       add('/e1.mkv');
       vm.updateEncodingSettings(vm.encodingSettings.copyWith(audioMode: AudioMode.passthrough));
       vm.setAudioTrackMode(1, AudioMode.convert);
       expect(vm.trackSelection.audioModes, {1: AudioMode.convert});
       vm.updateEncodingSettings(vm.encodingSettings.copyWith(audioMode: AudioMode.convert));
+      expect(vm.trackSelection.audioModes, {1: AudioMode.convert});
+      expect(vm.encodeJobFor(item, outputPath: '/o.mkv').audioStreamModes, isNull);
+      vm.setAudioTrackMode(1, null);
       expect(vm.trackSelection.audioModes, isEmpty);
     });
 
-    test('converting a track picks a codec the container holds', () {
+    test('Automatic converts to a codec the container holds', () {
       add('/e1.mkv');
       vm.updateEncodingSettings(vm.encodingSettings.copyWith(
-          container: ContainerFormat.avi, audioMode: AudioMode.passthrough, audioCodec: AudioCodec.opus));
+          container: ContainerFormat.avi, audioMode: AudioMode.passthrough,
+          audioCodec: AudioCodec.opus, audioCodecAuto: true));
       vm.setAudioTrackMode(1, AudioMode.convert);
-      expect(vm.encodingSettings.audioCodec.supportsContainer(ContainerFormat.avi), isTrue);
+      expect(vm.encodingSettings.audioCodecAuto, isTrue);
+      // Naming a codec chooses it (Automatic off) unless Automatic is named too.
+      expect(vm.encodingSettings.copyWith(audioCodec: AudioCodec.mp3).audioCodecAuto, isFalse);
+      expect(vm.encodingSettings.convertedCodecName(), startsWith('PCM'));
     });
 
     test('apply to the other videos with the same tracks', () {

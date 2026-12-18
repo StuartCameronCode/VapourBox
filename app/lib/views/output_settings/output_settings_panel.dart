@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../models/encoding_settings.dart';
 import '../../models/output_part.dart';
+import '../../models/track_selection.dart';
 import '../../models/video_job.dart';
 import '../../services/advanced_mode_service.dart';
 import '../../services/dependency_manager.dart';
@@ -429,118 +430,17 @@ class _OutputSettingsPanelState extends State<OutputSettingsPanel> {
             ],
             ],
             if (widget.part == OutputPart.audio) ...[
-            // Audio
             _buildSection(
               context,
-              title: 'Audio',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Audio Mode Selector
-                  SegmentedButton<AudioMode>(
-                    segments: AudioMode.values.map((mode) {
-                      return ButtonSegment(
-                        value: mode,
-                        label: Text(mode.displayName),
-                      );
-                    }).toList(),
-                    selected: {settings.audioMode},
-                    onSelectionChanged: (value) {
-                      viewModel.updateEncodingSettings(
-                        settings.copyWith(audioMode: value.first),
-                      );
-                    },
-                  ),
-                  // Task #162: a sound that starts after its picture, which
-                  // this output will play early (advisory only).
-                  if (viewModel.lateSoundWarningText case final warning?) ...[
-                    const SizedBox(height: 12),
-                    WarningBanner(message: warning),
-                  ],
-
-                  // Show codec and quality options when Convert is selected
-                  if (settings.audioMode == AudioMode.convert) ...[
-                    const SizedBox(height: 16),
-
-                    // Audio Codec Dropdown
-                    DropdownButtonFormField<AudioCodec>(
-                      isExpanded: true,
-                      value: settings.audioCodec,
-                      decoration: InputDecoration(
-                        labelText: 'Codec',
-                        border: const OutlineInputBorder(),
-                        errorText: settings.audioContainerProblem,
-                        errorMaxLines: 3,
-                      ),
-                      items: audioCodecChoices(settings).map((codec) {
-                        return DropdownMenuItem(
-                          value: codec,
-                          child: Text(codec.displayName),
-                        );
-                      }).toList(),
-                      onChanged: (value) {
-                        if (value != null) {
-                          viewModel.updateEncodingSettings(
-                            settings.copyWith(audioCodec: value),
-                          );
-                        }
-                      },
-                    ),
-
-                    // Quality preset (only for lossy codecs)
-                    if (!settings.audioCodec.isLossless) ...[
-                      const SizedBox(height: 16),
-                      DropdownButtonFormField<AudioQuality>(
-                        isExpanded: true,
-                        value: settings.audioQuality,
-                        decoration: const InputDecoration(
-                          labelText: 'Quality',
-                          border: OutlineInputBorder(),
-                        ),
-                        items: AudioQuality.values.map((quality) {
-                          return DropdownMenuItem(
-                            value: quality,
-                            child: Text(quality.displayName),
-                          );
-                        }).toList(),
-                        onChanged: (value) {
-                          if (value != null) {
-                            viewModel.updateEncodingSettings(
-                              settings.copyWith(audioQuality: value),
-                            );
-                          }
-                        },
-                      ),
-                    ],
-
-                    // Lossless indicator
-                    if (settings.audioCodec.isLossless) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.3),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.info_outline,
-                              size: 20,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                            const SizedBox(width: 12),
-                            Text(
-                              'Lossless codec - no quality loss',
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ],
-                ],
-              ),
+              title: 'Audio tracks',
+              child: _buildAudio(context, viewModel, settings),
+            ),
+            ],
+            if (widget.part == OutputPart.subtitles) ...[
+            _buildSection(
+              context,
+              title: 'Subtitle tracks',
+              child: _buildSubtitles(context, viewModel, settings),
             ),
             ],
             if (widget.part == OutputPart.colourFormat) ...[
@@ -701,6 +601,205 @@ class _OutputSettingsPanelState extends State<OutputSettingsPanel> {
 
   /// The frame cache override: off by default, because VapourSynth sizes its
   /// own cache from the machine's memory.
+  /// Output → Audio (task #185): how every kept audio track is written.
+  /// Copy when possible copies what the container holds and converts the
+  /// rest; the codec for converted tracks is also the restored track's.
+  Widget _buildAudio(BuildContext context, MainViewModel viewModel, EncodingSettings settings) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final model = viewModel.selectedItem?.sourceModel;
+    final copyable = anyAudioCopyable(model, viewModel.trackSelection, settings,
+        restoredStream: viewModel.restoredAudioStream);
+    final restoring = viewModel.restoredAudioStream != null;
+    final auto = settings.audioCodecAuto;
+    final lossy = auto ? settings.convertedCodecName().contains('kb/s') : !settings.audioCodec.isLossless;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SegmentedButton<AudioMode>(
+          showSelectedIcon: false,
+          segments: [
+            for (final mode in AudioMode.values)
+              ButtonSegment(
+                value: mode,
+                label: Text(mode.displayName),
+                enabled: mode != AudioMode.passthrough || copyable || settings.audioMode == mode,
+                tooltip: mode == AudioMode.passthrough && !copyable
+                    ? 'Nothing this video keeps can be copied: Audio Restoration re-encodes it, '
+                        'or ${settings.container.shortName} can\u2019t hold it.'
+                    : null,
+              ),
+          ],
+          selected: {settings.audioMode},
+          onSelectionChanged: (value) =>
+              viewModel.updateEncodingSettings(settings.copyWith(audioMode: value.first)),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          switch (settings.audioMode) {
+            AudioMode.passthrough => copyable
+                ? 'Each track ${settings.container.shortName} can hold is copied as it is; any other is converted.'
+                : 'Nothing this video keeps can be copied, so every track is converted.',
+            AudioMode.convert => 'Every track is converted. A track can still be copied in Track selection.',
+            AudioMode.none => 'The output has no sound.',
+          },
+          style: muted,
+        ),
+        if (viewModel.lateSoundWarningText case final warning?) ...[
+          const SizedBox(height: 12),
+          WarningBanner(message: warning),
+        ],
+        if (settings.audioMode != AudioMode.none) ...[
+          const SizedBox(height: 16),
+          DropdownButtonFormField<AudioCodec?>(
+            key: const ValueKey('converted-codec'),
+            isExpanded: true,
+            value: auto ? null : settings.audioCodec,
+            decoration: InputDecoration(
+              labelText: restoring ? 'Codec for converted and restored tracks' : 'Codec for converted tracks',
+              border: const OutlineInputBorder(),
+              errorText: auto ? null : settings.audioCodec.containerProblem(settings.container),
+              errorMaxLines: 3,
+            ),
+            items: [
+              DropdownMenuItem<AudioCodec?>(
+                value: null,
+                child: Text('Automatic (${settings.convertedCodecName(restored: restoring)})'),
+              ),
+              for (final codec in audioCodecChoices(settings))
+                DropdownMenuItem<AudioCodec?>(value: codec, child: Text(codec.displayName)),
+            ],
+            onChanged: (value) => viewModel.updateEncodingSettings(value == null
+                ? settings.copyWith(audioCodecAuto: true)
+                : settings.copyWith(audioCodecAuto: false, audioCodec: value)),
+          ),
+          if (auto) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Lossless where the container holds it: FLAC in MKV, PCM in AVI and beside '
+              'ProRes or v210; AAC in MP4 and MOV.',
+              style: muted,
+            ),
+          ],
+          if (lossy) ...[
+            const SizedBox(height: 16),
+            DropdownButtonFormField<AudioQuality>(
+              isExpanded: true,
+              value: settings.audioQuality,
+              decoration: const InputDecoration(labelText: 'Quality', border: OutlineInputBorder()),
+              items: [
+                for (final quality in AudioQuality.values)
+                  DropdownMenuItem(value: quality, child: Text(quality.displayName)),
+              ],
+              onChanged: (value) {
+                if (value != null) viewModel.updateEncodingSettings(settings.copyWith(audioQuality: value));
+              },
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  /// Output → Subtitles (task #185): where every kept subtitle track goes,
+  /// source and generated alike, and what is burnt into the picture.
+  Widget _buildSubtitles(BuildContext context, MainViewModel viewModel, EncodingSettings settings) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final noTracks = settings.container.subtitleForm == 'none';
+    final generating = viewModel.processingPipeline.subtitles.enabled;
+    final languages = <String>{
+      for (final sub in viewModel.selectedItem?.sourceModel?.subtitleStreams ?? const [])
+        if (isTextSubtitle(sub.codec) && sub.language != null && sub.language != 'und') sub.language!,
+      ...const ['eng', 'fre', 'ger', 'spa', 'ita', 'jpn'],
+      if (settings.burnInLanguage != null) settings.burnInLanguage!,
+    }.toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SegmentedButton<SubtitleDelivery>(
+          showSelectedIcon: false,
+          segments: [
+            for (final d in SubtitleDelivery.values) ButtonSegment(value: d, label: Text(d.displayName)),
+          ],
+          selected: {settings.subtitleDelivery},
+          onSelectionChanged: (v) => viewModel.updateEncodingSettings(settings.copyWith(subtitleDelivery: v.first)),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Every kept subtitle track: the source\u2019s (Track selection) and the generated one '
+          '(Subtitle generation). .srt files are named after the output and the track\u2019s '
+          'language (Film.eng.srt); image tracks (PGS, DVD) can\u2019t become .srt files.'
+          '${noTracks ? ' ${settings.container.shortName} holds no subtitle tracks: "In the video" writes .srt files.' : ''}'
+          '${settings.container.subtitleForm == 'movText' ? ' ${settings.container.shortName} holds text tracks only.' : ''}',
+          style: muted,
+        ),
+        const SizedBox(height: 16),
+        DropdownButtonFormField<BurnInChoice>(
+          key: const ValueKey('burn-in'),
+          isExpanded: true,
+          value: settings.burnIn,
+          decoration: const InputDecoration(labelText: 'Burn into the picture', border: OutlineInputBorder()),
+          items: [
+            for (final b in BurnInChoice.values)
+              DropdownMenuItem(
+                value: b,
+                child: Text(b == BurnInChoice.generated && !generating
+                    ? '${b.displayName} (Subtitle generation is off)'
+                    : b.displayName),
+              ),
+          ],
+          onChanged: (v) {
+            if (v != null) viewModel.updateEncodingSettings(settings.copyWith(burnIn: v));
+          },
+        ),
+        if (settings.burnIn == BurnInChoice.sourceLanguage) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            key: const ValueKey('burn-in-language'),
+            isExpanded: true,
+            value: settings.burnInLanguage,
+            hint: const Text('Choose a language'),
+            decoration: const InputDecoration(labelText: 'Language', border: OutlineInputBorder()),
+            items: [
+              for (final l in languages) DropdownMenuItem(value: l, child: Text('${languageName(l)} ($l)')),
+            ],
+            onChanged: (v) => viewModel.updateEncodingSettings(settings.copyWith(burnInLanguage: v)),
+          ),
+          const SizedBox(height: 6),
+          Text('Each video\u2019s forced track in that language, else its first text track in it.', style: muted),
+        ],
+        if (settings.burnIn == BurnInChoice.file) ...[
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Text(settings.burnInFile ?? 'No file chosen',
+                    overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium),
+              ),
+              TextButton(
+                onPressed: () async {
+                  final picked = await FilePicker.platform.pickFiles(
+                    type: FileType.custom,
+                    allowedExtensions: const ['srt', 'ass', 'ssa', 'vtt'],
+                  );
+                  final path = picked?.files.single.path;
+                  if (path != null) viewModel.updateEncodingSettings(settings.copyWith(burnInFile: path));
+                },
+                child: const Text('Choose\u2026'),
+              ),
+            ],
+          ),
+        ],
+        if (settings.burnIn != BurnInChoice.off) ...[
+          const SizedBox(height: 6),
+          Text('Burnt-in subtitles are drawn into the picture and can\u2019t be switched off. '
+              'Track selection can burn in another track for one video.', style: muted),
+        ],
+      ],
+    );
+  }
+
   Widget _buildMaxCacheSize(
       BuildContext context, MainViewModel viewModel, EncodingSettings settings) {
     final hint = Theme.of(context).textTheme.bodySmall?.copyWith(

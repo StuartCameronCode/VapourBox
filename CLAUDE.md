@@ -174,6 +174,7 @@ VapourBox/
 | `worker/src/hum_tracking.rs` | Tracking hum removal: cathar's adaptive de-hum, decided over the whole track (`HumAnalyser`) and cancelled in blocks (`cancel_blocks`) (see "Audio Restoration") |
 | `worker/templates/audio_uvr_denoise.py` | Audio Restoration's soundtrack noise removal (step 9a): UVR-DeNoise-Lite over raw f32 at 44.1 kHz, the whole input's scale, 60 s pieces mapped one at a time, the dry/wet limit (see "Audio Restoration") |
 | `worker/src/audio_restoration.rs` | Audio restoration: probes, the one `AudioPlan` (every `-af` filter, in order), the render before the encode, and the encoder's audio map/codec args, including the NUT sound copy, the AVI copy cut (`SoundCut`, trimmed or a primed head: `sound_cut_applies`) the encoder priming for Convert into AVI (`EncoderPriming`) and Convert's gap fill (`encode_audio_filter`, task #160), and a late sound padded into AVI (`late_sound_actions`, `late_sound_notes`, task #162), all per output stream (`output_audio`: its source stream and Copy / Convert, Track selection, task #185) (see "Audio Restoration", "Source Frame Size", "Track selection") |
+| `worker/src/subtitle_delivery.rs` | Output → Subtitles (task #185): `plan` (each source subtitle track in the video and / or an .srt file, what is burnt in, the generated track's fate), the pre-#185 mapping (`legacy_delivery`), `.srt` extraction timed as the encode (see "Track selection") |
 | `Tests/TestResources/output_capabilities.json` | What each container holds and how it times it: video codec verdicts, Convert and copied audio codecs, the container traits; compiled into the worker (`worker/src/models/output_capabilities.rs`) and generated into the app (`app/lib/models/output_capabilities_table.dart`) (see "Output capabilities: one table") |
 | `worker/src/avi_header.rs` | An AVI output's AAC block size raised to its largest packet after the encode (task #41; see "Source Frame Size") |
 | `worker/templates/pipeline_template.vpy` | The one VapourSynth script template, for the encode and the preview (see "One script template") |
@@ -208,7 +209,7 @@ VapourBox/
 | `app/lib/views/pass_settings/crop_detect_panel.dart` | Crop & Resize's Detect borders panel: findings, Apply crop / Crop the bars too / Repair the band instead |
 | `app/lib/services/addon_service.dart` | Every optional third-party download (Whisper, AnimeJaNai): catalogue, install with requirements, remove with dependants (see "Add-ons") |
 | `app/lib/services/manifest_addon.dart` | `AddonManifest` + `ManifestAddonInstaller`: the generic installer for `app/assets/addons/*.json`, and adoption of a file another add-on no longer lists (task #176) (docs/ADDONS.md) |
-| `app/lib/models/track_selection.dart` | Track selection (task #185): `TrackSelection` (per video, on `QueueItem`), `TrackSignature` (matching videos), the rows' descriptions, `uncopyableAudioStreams` (see "Track selection") |
+| `app/lib/models/track_selection.dart` | Track selection (task #185): `TrackSelection` (per video, on `QueueItem`), `TrackSignature` (matching videos), each row's result (`audioTrackResult`, `subtitleTrackFate`, `burntInTrack`) (see "Track selection") |
 | `app/lib/models/panel_row.dart` | The pass list's rows: `PassRow` (a pass) or `SectionRow` (`PanelSection`, a section with no switch), in `PassListPanel.stages` |
 | `app/lib/views/pass_settings/track_selection_panel.dart` | The Track selection section's panel: audio and subtitle rows, Copy / Convert, Apply to matching videos |
 | `app/lib/models/output_part.dart` | The Output stage's rows (`OutputPart`): titles, one-line summaries, NEW badges (see "The Output stage") |
@@ -3718,8 +3719,9 @@ Rules, from docs/reports/2026-11-audio-restoration:
 
 **What a preset saves is in the pass list; what belongs to the computer is
 in Settings.** Everything `EncodingSettings` holds is the pass list's last
-stage, **Output** (five `SectionRow`s, `PanelSection.output*`, each with an
-`OutputPart`): File & container, Video codec, Audio, Colour format and
+stage, **Output** (six `SectionRow`s, `PanelSection.output*`, each with an
+`OutputPart`): File & container, Video codec, Audio, Subtitles (task #185),
+Colour format and
 Advanced (custom FFmpeg arguments, custom VapourSynth, the VapourSynth
 cache; advanced mode only). No row has a switch. Each shows
 `OutputPart.summary` and expands in place to `OutputSettingsPanel(part:)`
@@ -3741,8 +3743,60 @@ The first row of "Audio & Subtitles" is a section, not a pass
 switch, never in the pipeline or a preset). It lists the selected video's
 audio and subtitle tracks from the source model (`audioStreams` gained
 `language`, `title`, `profile` and the dispositions; `subtitleStreams` is
-new), each kept or left out, and each audio track copied or converted.
-Rules:
+new), each kept or left out, with what happens to it. **Track selection
+says which tracks; Output says how they are written; passes make or change
+tracks** (task #185's second design, `.agentbob` artefact
+`tracks-and-output-design.md`). Rules:
+
+- **Output → Audio is Copy when possible / Convert all / No audio** (wire
+  `passthrough` / `convert` / `none`, unchanged). Copy when possible copies
+  each kept track the container can hold and converts any other
+  (`apply_track_selection` turns each such stream to Convert, with a log
+  note); the app greys it when nothing kept can be copied
+  (`anyAudioCopyable`). **One codec for converted tracks, restored ones
+  too**, or **Automatic** (`audioCodecAuto`, the default; worker
+  `VideoJob::auto_convert_codec`: PCM beside an editing intermediate, else
+  the per-container restored codec, FLAC / 16-bit PCM / AAC); under
+  Automatic a restored track keeps `restored_passthrough_codec` (24-bit PCM
+  in AVI). **Naming a codec chooses it**: `copyWith(audioCodec:)` turns
+  Automatic off unless `audioCodecAuto` is passed too, but the constructor
+  defaults to Automatic, so `EncodingSettings(audioCodec: …)` needs
+  `audioCodecAuto: false`.
+- **Settings say which app wrote them: `trackSettingsVersion` (2).** A job
+  or saved settings without it is read as before: Passthrough's restored
+  track on the per-container codec, Convert's on `audioCodec`
+  (`EncodingSettings.fromJson`: `audioCodecAuto = audioMode != convert`);
+  the subtitles as `subtitle_delivery::legacy_delivery` (none / embed → in
+  the video, srt_file / both → both, burn_in → burn the generated track
+  and leave it out, burn_in_and_srt → both + burn; an old
+  `burnInSubtitlePath` → burn that file, no transcription). A preset is
+  migrated by `ProcessingPreset.legacySubtitleDelivery`, which cannot leave
+  the generated track out, so an old burn-in preset also keeps it.
+- **A track's own Copy / Convert is absolute** (`TrackSelection.audioModes`):
+  changing Output → Audio never rewrites it. The row marks it "changed for
+  this video" only where it differs, with Reset; the job carries only
+  overrides that differ (`audioModesWire`).
+- **Output → Subtitles** (`OutputPart.subtitles`; `subtitleDelivery`:
+  in the video / .srt files / both / none; `burnIn`: off / generated /
+  source language / file, with `burnInLanguage`, `burnInFile`) applies to
+  every kept subtitle track, the source's and the generated one alike.
+  `subtitle_delivery::plan` (called by `VideoJob::apply_subtitle_delivery`
+  in `run_worker`, stored on `job.subtitle_plan`) is the one decision: which
+  source tracks are in the video (copy form any; mov_text text only; AVI
+  none), which become .srt files (text tracks only; `<stem>.<lang>[.forced].srt`,
+  `<stem>.track<N>.srt` untagged, `.N` when taken; the generated track keeps
+  `<stem>.srt`), what is burnt in, and the generated track's fate
+  (`GeneratedFate`: track, .srt, burn; nothing transcribed when none).
+  "In the video" in AVI writes .srt files. Extraction is
+  `subtitle_delivery::extract_args`, timed as the encode (the input seek,
+  `SEEKED_SUBTITLE_BSF`, `-t`). Burning a source track extracts it to a
+  scratch .srt and burns that. The burn language takes a forced text track
+  first, matching B and T spellings (`same_language`); per video,
+  `VideoJob.burnInTrack` (`generated`, `s:N`, `none`) wins.
+- **Subtitle generation only makes a track**: method, model, language. Its
+  `output` and `burnInPath` are hidden and kept only for old presets; the
+  generated track is a Track selection row (it can be left out: still burnt
+  in if asked, `dropGeneratedSubtitles`).
 
 - **Per video, three lists on the job.** `QueueItem.trackSelection` (like
   `pitchFactorsPath`, never a preset) reaches the worker as
@@ -3771,16 +3825,14 @@ Rules:
   "Passthrough" and "Convert" in the rules above mean a copied or converted
   stream.
 - **Checks follow the streams.** The Convert container check runs when any
-  stream converts (`VideoJob::audio_container_problem`); the copy check
-  covers only kept, copied, non-restored streams. The app's pre-run check
-  (`uncopyableAudioStreams`) offers **Convert only the tracks that can't be
-  copied** beside Re-encode all and Change container; converting a track
-  switches Output → Audio's codec to the container's fallback when it can't
-  hold it. A track's mode equal to a new Output → Audio mode is dropped.
-- **Subtitles**: kept streams are mapped one by one from their own input
-  (`subtitle_mapping(..., dropped)`); none kept adds no input. MP4/MOV take
-  text only (an image track's row says it is left out), AVI none (the list is
-  disabled). The subtitle **mux** (generated subtitles into the encoded file)
+  stream converts (`VideoJob::audio_container_problem`). A track the
+  container can't hold is converted under Copy when possible, so there is
+  no pre-run copy question any more; a track set to Copy that can't be
+  copied is refused by the worker's copy check, and its row offers no
+  Copy.
+- **Subtitles in the video**: kept streams are mapped one by one from their
+  own input (`subtitle_mapping(..., dropped)`, `dropped` including the tracks
+  the plan keeps out of the video); none kept adds no input. The subtitle **mux** (generated subtitles into the encoded file)
   now keeps every stream the encode wrote (`mux_stream_args`: `-map 0:v
   -map 0:a? -map 0:s? -map 1:0`); it used to keep only the first audio and
   subtitle. **A generated track is added after the kept ones in every
@@ -3803,16 +3855,22 @@ Rules:
 - **`VAPOURBOX_TEST_TRANSCRIPT=<srt>`** stands in for Whisper in
   `transcribe` (tests only): the whole job, encode and mux, runs without the
   add-on.
-- The panel only describes (`track_selection.dart`); `textSubtitleCodecs`
-  is pinned to the worker's `is_text_subtitle` (docs/TWINS.md).
+- The panel only describes (`track_selection.dart`: `audioTrackResult`,
+  `subtitleTrackFate`, `generatedSubtitleFate`, `burntInTrack`), pinned to
+  the worker by `Tests/TestResources/subtitle_delivery_cases.json` (written
+  by `subtitle_delivery_cases_match_the_shared_table`) and
+  `output_capabilities.json`; `textSubtitleCodecs` is pinned to the
+  worker's `is_text_subtitle` (docs/TWINS.md).
   `track_selection_test.dart` (push gate), the Rust `track_selection_*` /
   `mixed_modes_*` tests and `late_sound_cases.json`'s selection cases;
   `integration_track_selection_test.dart` (heavy) encodes a two-track
   source in every container × {copy + convert, convert + copy} × trims, a
   restored + converted pair and a left-out stream, and checks each stream's
   codec, tone, tags and every click on its flash; its subtitles group
-  compares every kept cue's words and times (untrimmed and trimmed) and
-  adds a stand-in transcript in each container.
+  compares every kept cue's words and times (untrimmed and trimmed), adds a
+  stand-in transcript in each container (an .srt file in AVI), writes .srt
+  files (untrimmed and trimmed, timed as the video) and burns a source
+  track in by language (FFV1, so only the cue's frames change).
 
 ### BM3D and KNLMeans Noise Reduction
 

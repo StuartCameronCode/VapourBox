@@ -97,6 +97,13 @@ class VideoJob {
   final List<int>? droppedSubtitleStreams;
   final List<AudioStreamModeDto>? audioStreamModes;
 
+  /// This video's burn-in where it differs from Output → Subtitles':
+  /// `generated`, `s:N` or `none` (task #185).
+  final String? burnInTrack;
+
+  /// Track selection leaves the generated subtitles out (task #185).
+  final bool? dropGeneratedSubtitles;
+
   VideoJob({
     String? id,
     required this.inputPath,
@@ -128,6 +135,8 @@ class VideoJob {
     this.droppedAudioStreams,
     this.droppedSubtitleStreams,
     this.audioStreamModes,
+    this.burnInTrack,
+    this.dropGeneratedSubtitles,
   })  : id = id ?? const Uuid().v4(),
         qtgmcParameters = qtgmcParameters ?? QTGMCParameters(),
         encodingSettings = encodingSettings ?? EncodingSettings();
@@ -143,7 +152,13 @@ class VideoJob {
     // Track selection's keys only when set (task #185).
     ..removeWhere((k, v) => v == null && _trackSelectionKeys.contains(k));
 
-  static const _trackSelectionKeys = {'droppedAudioStreams', 'droppedSubtitleStreams', 'audioStreamModes'};
+  static const _trackSelectionKeys = {
+    'droppedAudioStreams',
+    'droppedSubtitleStreams',
+    'audioStreamModes',
+    'burnInTrack',
+    'dropGeneratedSubtitles',
+  };
 
   VideoJob copyWith({
     String? id,
@@ -176,6 +191,8 @@ class VideoJob {
     List<int>? droppedAudioStreams,
     List<int>? droppedSubtitleStreams,
     List<AudioStreamModeDto>? audioStreamModes,
+    String? burnInTrack,
+    bool? dropGeneratedSubtitles,
   }) {
     return VideoJob(
       id: id ?? this.id,
@@ -208,6 +225,8 @@ class VideoJob {
       droppedAudioStreams: droppedAudioStreams ?? this.droppedAudioStreams,
       droppedSubtitleStreams: droppedSubtitleStreams ?? this.droppedSubtitleStreams,
       audioStreamModes: audioStreamModes ?? this.audioStreamModes,
+      burnInTrack: burnInTrack ?? this.burnInTrack,
+      dropGeneratedSubtitles: dropGeneratedSubtitles ?? this.dropGeneratedSubtitles,
     );
   }
 }

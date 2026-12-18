@@ -3,8 +3,8 @@
   "id": "subtitles",
   "version": "1.0.0",
   "name": "Subtitle generation",
-  "description": "Write new subtitles from speech by speech recognition. The source's own subtitle tracks are set in Track selection",
-  "longDescription": "Transcribes the spoken audio with a speech-recognition model (the Method chooses which: Whisper today) and writes new subtitles from it: a .srt file beside the video, a track in the video, or text drawn into the picture.\n\nIt never changes the subtitle tracks the source already has: Track selection, at the top of Audio & Subtitles, keeps or leaves those out. An embedded transcript is added after the tracks kept there.\n\nUse it to caption footage that has no subtitles of its own — home video, interviews, lectures. Larger models are more accurate but considerably slower, and accuracy falls away with heavy background noise or overlapping speakers. This pass never alters the picture unless you burn the subtitles in.",
+  "description": "Make a subtitle track from the speech by speech recognition. Where it goes is set in Output → Subtitles",
+  "longDescription": "Transcribes the spoken audio with a speech-recognition model (the Method chooses which: Whisper today) and makes a subtitle track from it.\n\nIt only makes a subtitle track, listed in Track selection beside the source's own. Where subtitles go (in the video, .srt files beside it, burnt into the picture) is set for every track in Output → Subtitles.\n\nUse it to caption footage that has no subtitles of its own — home video, interviews, lectures. Larger models are more accurate but considerably slower, and accuracy falls away with heavy background noise or overlapping speakers. This pass never alters the picture unless you burn the subtitles in.",
   "category": "enhancement",
   "icon": "subtitles",
   "order": 100,
@@ -64,6 +64,7 @@
         "burn_in_and_srt"
       ],
       "ui": {
+        "hidden": true,
         "label": "Output",
         "description": "Where the generated subtitles go. Added as a track, they come after the source's own subtitle tracks (MKV, MP4 or MOV; AVI takes no subtitles). The source's tracks are not affected: Track selection keeps or leaves them out.",
         "widget": "dropdown",
@@ -101,6 +102,7 @@
       "type": "string",
       "default": "",
       "ui": {
+        "hidden": true,
         "label": "Subtitle file to burn in",
         "description": "Path to a subtitle file you already have. Leave this empty to burn in the transcript — transcription runs before the encode, so its subtitles can be drawn into the picture. Setting a file here skips transcription entirely and burns in this file instead.",
         "widget": "filepicker",
@@ -124,8 +126,6 @@
         "title": "Generated subtitles",
         "parameters": [
           "model",
-          "output",
-          "burnInPath",
           "language"
         ],
         "expanded": true

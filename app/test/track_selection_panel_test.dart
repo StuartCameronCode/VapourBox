@@ -90,26 +90,58 @@ void main() {
     expect(find.textContaining('no sound'), findsOneWidget);
   });
 
-  testWidgets('a copy the container refuses offers to convert that track', (tester) async {
+  testWidgets('a track the container can\u2019t hold is converted, and the row says why', (tester) async {
     add('/e1.mkv');
-    vm.updateEncodingSettings(
-        vm.encodingSettings.copyWith(container: ContainerFormat.mp4, audioMode: AudioMode.passthrough));
+    vm.updateEncodingSettings(vm.encodingSettings
+        .copyWith(container: ContainerFormat.mp4, audioMode: AudioMode.passthrough, audioCodecAuto: true));
     await pump(tester);
-    expect(find.text('Convert this track'), findsOneWidget);
-    expect(find.textContaining('Image subtitles'), findsOneWidget);
-    await tester.tap(find.text('Convert this track'));
-    await tester.pump();
-    expect(vm.trackSelection.audioModes, {1: AudioMode.convert});
-    expect(find.text('Convert this track'), findsNothing);
+    final row = tester.widget<Text>(find.byKey(const ValueKey('audio-result-1')));
+    expect(row.data, startsWith('Convert \u2192 AAC'));
+    expect(find.textContaining('can\u2019t hold TrueHD'), findsOneWidget);
+    // No Copy to offer: it would not hold.
+    expect(find.byKey(const ValueKey('audio-copy-1')), findsNothing);
+    expect(find.textContaining('an image track'), findsOneWidget);
   });
 
-  testWidgets('AVI disables the subtitle list', (tester) async {
+  testWidgets('a track converted for this video can be reset', (tester) async {
+    add('/e1.mkv');
+    vm.updateEncodingSettings(
+        vm.encodingSettings.copyWith(container: ContainerFormat.mkv, audioMode: AudioMode.passthrough));
+    await pump(tester);
+    await tester.tap(find.byKey(const ValueKey('audio-convert-0')));
+    await tester.pump();
+    expect(find.textContaining('changed for this video'), findsOneWidget);
+    // Output → Audio becoming Convert all keeps the choice, now no change.
+    vm.updateEncodingSettings(vm.encodingSettings.copyWith(audioMode: AudioMode.convert));
+    await tester.pump();
+    expect(vm.trackSelection.audioModes, {0: AudioMode.convert});
+    expect(find.textContaining('changed for this video'), findsNothing);
+    vm.updateEncodingSettings(vm.encodingSettings.copyWith(audioMode: AudioMode.passthrough));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('audio-reset-0')));
+    await tester.pump();
+    expect(vm.trackSelection.audioModes, isEmpty);
+  });
+
+  testWidgets('AVI writes text subtitles as .srt files', (tester) async {
     add('/e1.mkv');
     vm.updateEncodingSettings(vm.encodingSettings.copyWith(container: ContainerFormat.avi));
     await pump(tester);
-    expect(find.textContaining('can\u2019t hold subtitle tracks'), findsWidgets);
-    final boxes = tester.widgetList<Checkbox>(find.byType(Checkbox)).toList();
-    expect(boxes.sublist(2).every((c) => c.onChanged == null), isTrue);
+    expect(find.text('.srt file'), findsOneWidget);
+    expect(find.textContaining('an image track'), findsOneWidget);
+  });
+
+  testWidgets('burning in a track for this video', (tester) async {
+    add('/e1.mkv');
+    await pump(tester);
+    expect(find.text('Burnt in'), findsNothing);
+    await tester.tap(find.text('Burn in').first);
+    await tester.pump();
+    expect(vm.trackSelection.burnInTrack, 's:0');
+    expect(find.text('Burnt in'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('burn-in-reset')));
+    await tester.pump();
+    expect(vm.trackSelection.burnInTrack, isNull);
   });
 
   testWidgets('the restored track is locked', (tester) async {

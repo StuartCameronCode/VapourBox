@@ -25,7 +25,6 @@ import '../models/track_selection.dart';
 import '../models/processing_pipeline.dart';
 import '../models/frame_rate_parameters.dart';
 import '../models/unblend_parameters.dart';
-import '../models/subtitle_parameters.dart';
 import '../models/video_job.dart';
 import '../models/processing_preset.dart';
 import '../services/coreml_cache_service.dart';
@@ -2182,13 +2181,6 @@ class MainViewModel extends ChangeNotifier {
             '${_audioSettingsSummary(settings)}',
       ));
     }
-    // A track's own mode that now equals Output → Audio's is no longer an
-    // override (task #185).
-    if (previous.audioMode != settings.audioMode) {
-      for (final q in _queue) {
-        q.trackSelection = q.trackSelection.normalizedFor(settings.audioMode);
-      }
-    }
     // Regenerate output path with new settings
     _regenerateOutputPath();
     notifyListeners();
@@ -2399,14 +2391,20 @@ class MainViewModel extends ChangeNotifier {
       .withAllSubtitlesKept(kept, selectedItem?.sourceModel?.subtitleStreams.length ?? 0));
 
   /// Copies or converts audio track [k] ([AudioMode.passthrough] or
-  /// [AudioMode.convert]); the same mode as Output → Audio keeps no override.
-  void setAudioTrackMode(int k, AudioMode mode) {
-    if (mode == AudioMode.convert) {
-      convertAudioTracks([k]);
-    } else {
-      _setTrackSelection(trackSelection.withAudioMode(k, mode, _encodingSettings.audioMode));
-    }
-  }
+  /// [AudioMode.convert]); null goes back to Output → Audio's choice.
+  void setAudioTrackMode(int k, AudioMode? mode) =>
+      _setTrackSelection(trackSelection.withAudioMode(k, mode));
+
+  /// Keeps or leaves out the generated subtitles (Subtitle generation).
+  void setGeneratedSubtitlesKept(bool kept) => _setTrackSelection(trackSelection.withGeneratedKept(kept));
+
+  /// This video's burn-in: `generated`, `s:N`, `none`, or null to follow
+  /// Output → Subtitles.
+  void setBurnInTrack(String? track) => _setTrackSelection(trackSelection.withBurnIn(track));
+
+  /// What is burnt into the selected video's picture ([burntInTrack]).
+  String? get selectedBurntInTrack => burntInTrack(selectedItem?.sourceModel, trackSelection, _encodingSettings,
+      generating: _processingPipeline.subtitles.enabled);
 
   /// The Track selection row's summary ("All tracks kept", "Audio 1 of 2
   /// · Subtitles 0 of 3").
@@ -2451,23 +2449,6 @@ class MainViewModel extends ChangeNotifier {
       notifyListeners();
     }
     return matches.length;
-  }
-
-  /// Converts the selected video's audio tracks [streams] (the pre-run
-  /// check's "Convert only the tracks that can't be copied"), with a Convert
-  /// codec the container holds: Output → Audio's, or its fallback for the
-  /// container when it can't (the worker would refuse the job otherwise).
-  void convertAudioTracks(List<int> streams) {
-    var next = trackSelection;
-    for (final k in streams) {
-      next = next.withAudioMode(k, AudioMode.convert, _encodingSettings.audioMode);
-    }
-    final settings = _encodingSettings;
-    if (!settings.audioCodec.supportsContainer(settings.container)) {
-      updateEncodingSettings(
-          settings.copyWith(audioCodec: settings.audioCodec.fallbackFor(settings.container)));
-    }
-    _setTrackSelection(next);
   }
 
   /// Sets the advanced mode.
@@ -2667,12 +2648,8 @@ class MainViewModel extends ChangeNotifier {
       inputColorPrimaries: item.videoInfo?.colorPrimaries,
       inputColorTransfer: item.videoInfo?.colorTransfer,
       inputColorRange: item.videoInfo?.colorRange,
-      // Burn-in is per job by design: a path held in settings would apply one
-      // file's subtitles to every video in a batch.
-      burnInSubtitlePath: previewClip ||
-              _processingPipeline.subtitles.burnInPath.trim().isEmpty
-          ? null
-          : _processingPipeline.subtitles.burnInPath.trim(),
+      // Burn-in and where subtitles go are Output → Subtitles' (the
+      // worker decides from them, task #185); a video's own choice below.
       // Per video, never per preset: a factor log belongs to one film.
       pitchFactorsPath: item.pitchFactorsPath,
       // Track selection (task #185): per video too. The worker normalises it
@@ -2680,6 +2657,8 @@ class MainViewModel extends ChangeNotifier {
       droppedAudioStreams: item.trackSelection.droppedAudioWire,
       droppedSubtitleStreams: item.trackSelection.droppedSubtitlesWire,
       audioStreamModes: item.trackSelection.audioModesWire(_encodingSettings.audioMode),
+      burnInTrack: item.trackSelection.burnInTrack,
+      dropGeneratedSubtitles: item.trackSelection.dropGenerated ? true : null,
       // Per machine, never per preset (issue #314).
       stallTimeoutSecs: _stallTimeoutSecs(),
       previewClip: previewClip,
@@ -2765,9 +2744,8 @@ class MainViewModel extends ChangeNotifier {
     // Subtitle-only mode: no video processing passes enabled, only subtitles
     // Audio restoration needs the full job (it renders the output's
     // soundtrack), so it rules out subtitle-only mode.
-    final isSubtitleOnly = _processingPipeline.isSubtitleOnly;
-    _lastJobSubtitleOnly = isSubtitleOnly &&
-        _processingPipeline.subtitles.output == SubtitleOutput.srtFile;
+    final isSubtitleOnly = _subtitleOnly;
+    _lastJobSubtitleOnly = isSubtitleOnly && !_encodingSettings.subtitleDelivery.putsInVideo;
 
     // Ensure output path matches current settings (guards against stale extensions)
     item.outputPath = _generateOutputPath(item.inputPath);
@@ -3177,6 +3155,11 @@ class MainViewModel extends ChangeNotifier {
   String _getOutputExtension() => '.${_encodingSettings.container.extension}';
 
   /// Generates the output path based on encoding settings and input path.
+  /// Whether a job only transcribes and writes no picture: only Subtitle
+  /// generation on, and nothing burnt in (task #185).
+  bool get _subtitleOnly =>
+      _processingPipeline.isSubtitleOnly && _encodingSettings.burnIn == BurnInChoice.off;
+
   String _generateOutputPath(String inputPath) {
     final inputFile = File(inputPath);
     final inputBaseName = path.basenameWithoutExtension(inputPath);
@@ -3188,8 +3171,7 @@ class MainViewModel extends ChangeNotifier {
     final outputFilename = _encodingSettings.generateOutputFilename(inputBaseName);
 
     // Subtitle-only with SRT output: use .srt extension
-    final isSubtitleOnly = _processingPipeline.isSubtitleOnly;
-    if (isSubtitleOnly && _processingPipeline.subtitles.output == SubtitleOutput.srtFile) {
+    if (_subtitleOnly && !_encodingSettings.subtitleDelivery.putsInVideo) {
       return path.join(outputDir, '$outputFilename.srt');
     }
 

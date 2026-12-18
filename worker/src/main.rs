@@ -64,6 +64,7 @@ mod native_res;
 mod noise_halo;
 mod script_generator;
 mod subtitle_generator;
+mod subtitle_delivery;
 mod platform;
 
 use models::VideoJob;
@@ -1326,6 +1327,9 @@ fn run_worker(
 
     // Subtitle-only mode: skip video processing, generate subtitles from input
     if job.subtitle_only {
+        for note in job.apply_subtitle_delivery() {
+            reporter.send_log(models::LogLevel::Info, &note);
+        }
         return run_subtitle_only(&job, reporter, cancelled);
     }
 
@@ -1360,6 +1364,10 @@ fn run_worker(
     // Track selection (task #185) needs the source's streams: which are
     // kept, and whether each is copied or converted.
     for note in job.apply_track_selection() {
+        reporter.send_log(models::LogLevel::Info, &note);
+    }
+    // Output → Subtitles (task #185): where each subtitle track goes.
+    for note in job.apply_subtitle_delivery() {
         reporter.send_log(models::LogLevel::Info, &note);
     }
     // A Convert codec the container can't hold (a preset saved before the app
@@ -1524,7 +1532,7 @@ fn run_worker(
     // and frame-rate conversion change the video timeline only.
     let mut whisper_srt: Option<subtitle_generator::Transcript> = None;
     if let Some(ref sub_settings) = job.subtitle_settings {
-        if sub_settings.enabled && job.burn_in_subtitle_path.is_none() {
+        if sub_settings.enabled && job.subtitle_plan.generated.transcribes() {
             // A delayed AVI near its start cannot seek its sound (rule 9):
             // the window then skips after decoding.
             // A sound that starts after the picture is padded to its place
@@ -1564,7 +1572,7 @@ fn run_worker(
                 Ok(Some(transcript)) => {
                     // Burn-in reads this during the encode; the mux pass below
                     // reads it afterwards.
-                    if sub_settings.output.burns_in() {
+                    if job.subtitle_plan.generated.burn {
                         job.burn_in_subtitle_path = Some(transcript.srt.to_string_lossy().to_string());
                     }
                     whisper_srt = Some(transcript);
@@ -1575,6 +1583,43 @@ fn run_worker(
                     &format!("Subtitle generation failed: {e}"),
                 ),
             }
+        }
+    }
+
+    // Source subtitle tracks written as .srt files, and the one burnt in,
+    // timed as the encode times its subtitles (task #185). A failure is a
+    // warning: the video is still made.
+    let mut burn_scratch: Option<std::path::PathBuf> = None;
+    if !job.subtitle_plan.srt_files.is_empty() || matches!(job.subtitle_plan.burn, Some(subtitle_delivery::BurnSource::Stream(_))) {
+        match dependency_locator::DependencyLocator::new() {
+            Ok(d) => {
+                for srt in job.subtitle_plan.srt_files.clone() {
+                    match subtitle_delivery::extract(&d, &job, srt.stream, &srt.path) {
+                        Ok(()) => reporter.send_log(
+                            models::LogLevel::Info,
+                            &format!("Subtitle track {} saved to: {}", srt.stream + 1, srt.path.display()),
+                        ),
+                        Err(e) => reporter.send_log(
+                            models::LogLevel::Warning,
+                            &format!("Could not write subtitle track {} as an .srt file: {e:#}", srt.stream + 1),
+                        ),
+                    }
+                }
+                if let Some(subtitle_delivery::BurnSource::Stream(k)) = job.subtitle_plan.burn {
+                    let path = std::env::temp_dir().join(format!("vapourbox-burn-{}-{}.srt", job.id, std::process::id()));
+                    match subtitle_delivery::extract(&d, &job, k, &path) {
+                        Ok(()) => {
+                            job.burn_in_subtitle_path = Some(path.to_string_lossy().to_string());
+                            burn_scratch = Some(path);
+                        }
+                        Err(e) => reporter.send_log(
+                            models::LogLevel::Warning,
+                            &format!("Could not read subtitle track {} to burn it in: {e:#}", k + 1),
+                        ),
+                    }
+                }
+            }
+            Err(e) => reporter.send_log(models::LogLevel::Warning, &format!("Subtitle tracks not written: {e:#}")),
         }
     }
 
@@ -1658,8 +1703,8 @@ fn run_worker(
                 // asks for on top of what already happened during it.
                 Some(transcript) => {
                     let srt = transcript.srt;
-                    let mode = sub_settings.output;
-                    if mode.muxes() {
+                    let fate = job.subtitle_plan.generated;
+                    if fate.track {
                         reporter.send_log(
                             models::LogLevel::Info,
                             "Adding subtitle track to the output...",
@@ -1680,7 +1725,7 @@ fn run_worker(
                             );
                         }
                     }
-                    if mode.keeps_srt_file() {
+                    if fate.srt {
                         reporter.send_log(
                             models::LogLevel::Info,
                             &format!("Subtitles saved to: {}", srt.display()),
@@ -1691,9 +1736,11 @@ fn run_worker(
                 }
                 // Nothing was transcribed — a user-supplied burn-in file, or the
                 // source had no audio. Fall back to the original path.
-                None if job.burn_in_subtitle_path.is_none() => {
+                None if job.subtitle_plan.generated.track || job.subtitle_plan.generated.srt => {
+                    let mut settings = sub_settings.clone();
+                    settings.output = job.subtitle_plan.generated.as_output();
                     let _ = run_subtitle_generation(
-                        &job.output_path, sub_settings, reporter, &cancelled, false, None,
+                        &job.output_path, &settings, reporter, &cancelled, false, None,
                     );
                 }
                 None => {}
@@ -1701,6 +1748,9 @@ fn run_worker(
         }
     }
 
+    if let Some(path) = burn_scratch {
+        let _ = std::fs::remove_file(path);
+    }
     Ok(job.output_path.clone())
 }
 
@@ -1718,8 +1768,27 @@ fn run_subtitle_only(
 
     reporter.send_log(models::LogLevel::Info, "Subtitle-only mode — skipping video processing");
 
+    // The source's text tracks as .srt files (task #185).
+    if let Ok(d) = dependency_locator::DependencyLocator::new() {
+        for srt in &job.subtitle_plan.srt_files {
+            match subtitle_delivery::extract(&d, job, srt.stream, &srt.path) {
+                Ok(()) => reporter.send_log(
+                    models::LogLevel::Info,
+                    &format!("Subtitle track {} saved to: {}", srt.stream + 1, srt.path.display()),
+                ),
+                Err(e) => reporter.send_log(
+                    models::LogLevel::Warning,
+                    &format!("Could not write subtitle track {} as an .srt file: {e:#}", srt.stream + 1),
+                ),
+            }
+        }
+    }
+    // No picture is written, so the generated subtitles go to a track and
+    // / or a file as Output → Subtitles says (task #185).
+    let mut settings = sub_settings.clone();
+    settings.output = job.subtitle_plan.generated.as_output();
     run_subtitle_generation(
-        &job.input_path, sub_settings, reporter, &cancelled, true,
+        &job.input_path, &settings, reporter, &cancelled, true,
         Some(&job.output_path),
     )?;
 

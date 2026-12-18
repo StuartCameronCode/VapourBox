@@ -115,6 +115,7 @@ class PassListPanel extends StatelessWidget {
         SectionRow(PanelSection.outputFile),
         SectionRow(PanelSection.outputVideoCodec),
         SectionRow(PanelSection.outputAudio),
+        SectionRow(PanelSection.outputSubtitles),
         SectionRow(PanelSection.outputColourFormat),
         SectionRow(PanelSection.outputAdvanced),
       ],
@@ -126,6 +127,7 @@ class PassListPanel extends StatelessWidget {
         OutputPart.file => Icons.save_outlined,
         OutputPart.videoCodec => Icons.movie_outlined,
         OutputPart.audio => Icons.volume_up_outlined,
+        OutputPart.subtitles => Icons.subtitles_outlined,
         OutputPart.colourFormat => Icons.palette_outlined,
         OutputPart.advanced => Icons.terminal,
       };

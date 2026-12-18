@@ -1553,7 +1553,7 @@ impl PipelineExecutor {
     /// dvd_subtitle, dvb_subtitle, xsub) cannot and are excluded. Uses an
     /// allowlist so unknown codecs are excluded (skipped) rather than risking a
     /// hard encode failure.
-    fn is_text_subtitle(codec_name: &str) -> bool {
+    pub fn is_text_subtitle(codec_name: &str) -> bool {
         matches!(
             codec_name,
             "subrip"
@@ -3805,6 +3805,84 @@ mod tests {
         assert_eq!(blind.encoding_settings.audio_mode, AudioMode::Passthrough);
     }
 
+    fn restoring(job: &mut VideoJob, stream: u32) {
+        let mut pipeline = crate::models::ProcessingPipeline::default();
+        pipeline.audio.enabled = true;
+        pipeline.audio.stream_index = stream;
+        pipeline.audio.declip = true;
+        job.processing_pipeline = Some(pipeline);
+    }
+
+    /// Copy when possible (task #185): a stream the container can't take a
+    /// copy of is converted with the codec for converted tracks, never
+    /// refused; the others are still copied.
+    #[test]
+    fn copy_when_possible_converts_what_the_container_cannot_hold() {
+        let mut job = tracks_job(ContainerFormat::Mp4, AudioMode::Passthrough, &["aac", "truehd"], 0);
+        job.encoding_settings.track_settings_version = Some(2);
+        let notes = job.apply_track_selection();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("TRUEHD") && notes[0].contains("MP4"), "{notes:?}");
+        assert_eq!(job.audio_mode_of(0), AudioMode::Passthrough);
+        assert_eq!(job.audio_mode_of(1), AudioMode::Convert);
+        let a = build_ffmpeg_args_for_test(&job).join(" ");
+        assert!(a.contains("-c:a:0 copy -c:a:1 aac"), "{a}");
+        // Every stream uncopyable: one mode, as a Convert job.
+        let mut all = tracks_job(ContainerFormat::Mp4, AudioMode::Passthrough, &["truehd"], 0);
+        all.apply_track_selection();
+        assert_eq!(all.encoding_settings.audio_mode, AudioMode::Convert);
+        assert!(all.audio_stream_modes.is_empty());
+    }
+
+    /// Automatic: lossless where the container holds it, AAC in MP4/MOV.
+    #[test]
+    fn automatic_codec_is_resolved_per_container() {
+        for (container, video, want) in [
+            (ContainerFormat::Mkv, VideoCodec::FFV1, AudioCodec::Flac),
+            (ContainerFormat::Mp4, VideoCodec::H264, AudioCodec::Aac),
+            (ContainerFormat::Mov, VideoCodec::H264, AudioCodec::Aac),
+            (ContainerFormat::Avi, VideoCodec::FFV1, AudioCodec::Pcm),
+            (ContainerFormat::Mov, VideoCodec::ProResHQ, AudioCodec::Pcm),
+        ] {
+            let mut job = tracks_job(container, AudioMode::Convert, &["aac"], 0);
+            job.encoding_settings.codec = video;
+            job.encoding_settings.track_settings_version = Some(2);
+            job.encoding_settings.audio_codec_auto = true;
+            job.apply_track_selection();
+            assert_eq!(job.encoding_settings.audio_codec, want, "{container:?} {video:?}");
+        }
+    }
+
+    /// From task #185 the restored track is encoded with the codec for
+    /// converted tracks; under Automatic it keeps the per-container one
+    /// (FLAC in MKV), so an older Passthrough job is unchanged.
+    #[test]
+    fn a_restored_track_follows_the_codec_for_converted_tracks() {
+        let t = audio_restoration::RestoredTrack { path: "r.wav".into(), stream: 0, source_streams: 2 };
+        let mut auto = tracks_job(ContainerFormat::Mkv, AudioMode::Passthrough, &["aac", "ac3"], 0);
+        restoring(&mut auto, 0);
+        auto.encoding_settings.track_settings_version = Some(2);
+        auto.encoding_settings.audio_codec_auto = true;
+        auto.apply_track_selection();
+        assert_eq!(audio_restoration::encode_codec_args(&auto, Some(&t), None).join(" "), "-c:a copy -c:a:0 flac");
+
+        let mut chosen = tracks_job(ContainerFormat::Mkv, AudioMode::Passthrough, &["aac", "ac3"], 0);
+        restoring(&mut chosen, 0);
+        chosen.encoding_settings.track_settings_version = Some(2);
+        chosen.apply_track_selection();
+        let kbps = chosen.encoding_settings.audio_quality.bitrate();
+        assert_eq!(
+            audio_restoration::encode_codec_args(&chosen, Some(&t), None).join(" "),
+            format!("-c:a:0 aac -b:a:0 {kbps}k -c:a:1 copy"),
+        );
+
+        // An older app's Passthrough: the per-container codec, as before.
+        let mut legacy = tracks_job(ContainerFormat::Mkv, AudioMode::Passthrough, &["aac", "ac3"], 0);
+        restoring(&mut legacy, 0);
+        legacy.apply_track_selection();
+        assert_eq!(audio_restoration::encode_codec_args(&legacy, Some(&t), None).join(" "), "-c:a copy -c:a:0 flac");
+    }
+
     /// The restored stream is never left out: the rendered track replaces it.
     #[test]
     fn track_selection_keeps_the_restored_stream() {
@@ -4779,6 +4857,9 @@ mod tests {
             dropped_audio_streams: vec![],
             dropped_subtitle_streams: vec![],
             audio_stream_modes: vec![],
+            burn_in_track: None,
+            drop_generated_subtitles: false,
+            subtitle_plan: Default::default(),
         }
     }
 

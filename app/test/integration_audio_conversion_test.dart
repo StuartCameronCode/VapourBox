@@ -448,7 +448,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mp4,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.aac,
+            audioCodecAuto: false, audioCodec: AudioCodec.aac,
             audioQuality: AudioQuality.low,
           ),
         );
@@ -485,7 +485,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mp4,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.aac,
+            audioCodecAuto: false, audioCodec: AudioCodec.aac,
             audioQuality: AudioQuality.high,
           ),
         );
@@ -517,7 +517,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mp4,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.aac,
+            audioCodecAuto: false, audioCodec: AudioCodec.aac,
             audioQuality: AudioQuality.veryHigh,
           ),
         );
@@ -554,7 +554,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mkv,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.mp3,
+            audioCodecAuto: false, audioCodec: AudioCodec.mp3,
             audioQuality: AudioQuality.medium,
           ),
         );
@@ -586,7 +586,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mkv,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.mp3,
+            audioCodecAuto: false, audioCodec: AudioCodec.mp3,
             audioQuality: AudioQuality.high,
           ),
         );
@@ -615,7 +615,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mkv,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.ac3,
+            audioCodecAuto: false, audioCodec: AudioCodec.ac3,
             audioQuality: AudioQuality.high,
           ),
         );
@@ -644,7 +644,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mkv,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.opus,
+            audioCodecAuto: false, audioCodec: AudioCodec.opus,
             audioQuality: AudioQuality.medium,
           ),
         );
@@ -673,7 +673,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mkv,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.flac,
+            audioCodecAuto: false, audioCodec: AudioCodec.flac,
             // audioQuality is ignored for lossless codecs
             audioQuality: AudioQuality.low,
           ),
@@ -716,7 +716,7 @@ void main() {
             codec: VideoCodec.ffv1,
             container: ContainerFormat.avi,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.pcm,
+            audioCodecAuto: false, audioCodec: AudioCodec.pcm,
             // audioQuality is ignored for lossless codecs
           ),
         );
@@ -754,7 +754,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mp4,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.aac,
+            audioCodecAuto: false, audioCodec: AudioCodec.aac,
             audioQuality: AudioQuality.low,
           ),
         );
@@ -769,7 +769,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mp4,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.aac,
+            audioCodecAuto: false, audioCodec: AudioCodec.aac,
             audioQuality: AudioQuality.veryHigh,
           ),
         );
@@ -804,7 +804,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mkv,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.flac,
+            audioCodecAuto: false, audioCodec: AudioCodec.flac,
           ),
         );
 
@@ -820,7 +820,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mkv,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.aac,
+            audioCodecAuto: false, audioCodec: AudioCodec.aac,
             audioQuality: AudioQuality.low,
           ),
         );
@@ -854,7 +854,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mp4,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.aac,
+            audioCodecAuto: false, audioCodec: AudioCodec.aac,
             audioQuality: AudioQuality.medium,
           ),
         );
@@ -874,7 +874,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mkv,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.flac,
+            audioCodecAuto: false, audioCodec: AudioCodec.flac,
           ),
         );
 
@@ -893,7 +893,7 @@ void main() {
             codec: VideoCodec.ffv1,
             container: ContainerFormat.avi,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.pcm,
+            audioCodecAuto: false, audioCodec: AudioCodec.pcm,
           ),
         );
 
@@ -912,7 +912,7 @@ void main() {
             codec: VideoCodec.h264,
             container: ContainerFormat.mkv,
             audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.opus,
+            audioCodecAuto: false, audioCodec: AudioCodec.opus,
             audioQuality: AudioQuality.medium,
           ),
         );

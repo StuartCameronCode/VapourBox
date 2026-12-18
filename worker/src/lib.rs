@@ -39,4 +39,5 @@ pub mod noise_halo;
 pub mod schema_script_generator;
 pub mod script_generator;
 pub mod subtitle_generator;
+pub mod subtitle_delivery;
 pub mod platform;

@@ -82,7 +82,7 @@ class SubtitleParameters {
   /// Get a summary string for display.
   String get summary {
     if (!enabled) return 'Off';
-    return 'Whisper (${model.displayName.split(' ').first}) · ${output.displayName}';
+    return 'Whisper (${model.displayName.split(' ').first})';
   }
 
   factory SubtitleParameters.fromJson(Map<String, dynamic> json) =>
