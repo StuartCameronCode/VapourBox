@@ -363,7 +363,7 @@ use crate::gpu_plugin::GpuPlugin;
 use crate::hdr_metadata::HdrMetadata;
 use crate::dependency_locator::DependencyLocator;
 use crate::encode_progress;
-use crate::models::{parse_ratio, AspectDeclaration, DeinterlaceMethod, EncoderFamily, FieldOrderSignal, LogLevel, ProcessingPipeline, ProgressInfo, SubtitleForm, SubtitleOutput, VideoCodec, VideoJob};
+use crate::models::{parse_ratio, AspectDeclaration, DeinterlaceMethod, EncoderFamily, FieldOrderSignal, LogLevel, ProcessingPipeline, ProgressInfo, SubtitleForm, VideoCodec, VideoJob};
 use crate::pixel_format;
 use crate::source_decode;
 use crate::vspipe_exit;
@@ -1639,17 +1639,14 @@ impl PipelineExecutor {
         // exactly as input 1 (issue #266). A sparse subtitle stream sharing
         // the sound's input let the sound run ahead of the encoded picture
         // and be written up to ~40 s ahead of it (see `subtitle_mapping`).
-        let subtitle_embed_pending = job.subtitle_settings.as_ref()
-            .is_some_and(|s| s.enabled && !matches!(s.output, SubtitleOutput::SrtFile));
         let subtitle_form = settings.container.traits().subtitles;
-        let subtitle_codecs = if subtitle_mapping_probes(subtitle_form, subtitle_embed_pending) {
+        let subtitle_codecs = if subtitle_mapping_probes(subtitle_form) {
             self.probe_subtitle_codecs(&job.input_path)
         } else {
             None
         };
         let subtitles = subtitle_mapping(
             subtitle_form,
-            subtitle_embed_pending,
             subtitle_codecs.as_deref(),
             input_count(&args),
             &job.dropped_subtitle_streams,
@@ -1673,8 +1670,24 @@ impl PipelineExecutor {
         // when the audio maps named a stream's, which stops ffmpeg copying
         // any stream's tags itself (task #185).
         let subtitle_tags = subtitles.tags_for(&args);
+        let subtitles_mapped = !subtitles.args.is_empty();
         args.extend(subtitles.args);
         args.extend(subtitle_tags);
+        args.extend(seeked_subtitle_args(subtitles_mapped, !source_seek.is_empty()));
+        // Each stream's language as the container stores it (MOV respells).
+        let (language_args, unstored) = language_tag_args(
+            job,
+            audio_restoration::audio_stream_count(job, self.restored_audio.as_ref())
+                .map(|n| audio_restoration::output_audio(job, self.restored_audio.as_ref(), n))
+                .unwrap_or_default()
+                .iter()
+                .map(|o| o.source),
+            &subtitles.kept,
+        );
+        args.extend(language_args);
+        for note in unstored {
+            self.reporter.send_log(LogLevel::Info, &note);
+        }
 
         // Video codec
         args.extend(["-c:v".to_string(), settings.codec.ffmpeg_codec().to_string()]);
@@ -2873,6 +2886,9 @@ pub struct SubtitleMapping {
     /// Empty when the streams come from input 1 (a failed probe), whose
     /// count is unknown.
     pub tags: Vec<String>,
+    /// The source subtitle stream (`s:K`) of each output subtitle stream, in
+    /// order; empty when they come from input 1 (a failed probe).
+    pub kept: Vec<u32>,
 }
 
 impl SubtitleMapping {
@@ -2894,10 +2910,13 @@ fn subtitle_tags(input: usize, kept: impl Iterator<Item = u32>) -> Vec<String> {
 }
 
 /// Whether [`subtitle_mapping`] needs the source's subtitle codecs probed.
-pub fn subtitle_mapping_probes(form: SubtitleForm, embed_pending: bool) -> bool {
+///
+/// A transcript embedded after the encode no longer stops MP4/MOV taking the
+/// source's subtitles (task #185): the mux copies every stream the encode
+/// wrote and adds the transcript after them, as in Matroska.
+pub fn subtitle_mapping_probes(form: SubtitleForm) -> bool {
     match form {
-        SubtitleForm::Copy => true,
-        SubtitleForm::MovText => !embed_pending,
+        SubtitleForm::Copy | SubtitleForm::MovText => true,
         SubtitleForm::None => false,
     }
 }
@@ -2928,13 +2947,12 @@ pub fn subtitle_mapping_probes(form: SubtitleForm, embed_pending: bool) -> bool 
 /// mapped on its own, and with none kept no input is added.
 pub fn subtitle_mapping(
     form: SubtitleForm,
-    embed_pending: bool,
     codecs: Option<&[String]>,
     input: usize,
     dropped: &[u32],
 ) -> SubtitleMapping {
-    let none = SubtitleMapping { own_input: false, args: Vec::new(), tags: Vec::new() };
-    if !subtitle_mapping_probes(form, embed_pending) {
+    let none = SubtitleMapping { own_input: false, args: Vec::new(), tags: Vec::new(), kept: Vec::new() };
+    if !subtitle_mapping_probes(form) {
         return none;
     }
     match (form, codecs) {
@@ -2942,6 +2960,7 @@ pub fn subtitle_mapping(
             own_input: false,
             args: vec!["-map".into(), "1:s?".into(), "-c:s".into(), "copy".into()],
             tags: Vec::new(),
+            kept: Vec::new(),
         },
         // A failed probe with streams left out: the negative maps leave
         // them out of input 1's subtitles, whatever their number.
@@ -2951,12 +2970,13 @@ pub fn subtitle_mapping(
                 args.extend(["-map".to_string(), format!("-1:s:{k}?")]);
             }
             args.extend(["-c:s".to_string(), "copy".to_string()]);
-            SubtitleMapping { own_input: false, args, tags: Vec::new() }
+            SubtitleMapping { own_input: false, args, tags: Vec::new(), kept: Vec::new() }
         }
         (SubtitleForm::Copy, Some(c)) if !c.is_empty() && dropped.is_empty() => SubtitleMapping {
             own_input: true,
             args: vec!["-map".into(), format!("{input}:s?"), "-c:s".into(), "copy".into()],
             tags: subtitle_tags(input, 0..c.len() as u32),
+            kept: (0..c.len() as u32).collect(),
         },
         (SubtitleForm::Copy, Some(c)) if !c.is_empty() => {
             let kept: Vec<u32> = (0..c.len() as u32).filter(|k| !dropped.contains(k)).collect();
@@ -2968,7 +2988,7 @@ pub fn subtitle_mapping(
                 args.extend(["-map".to_string(), format!("{input}:s:{k}")]);
             }
             args.extend(["-c:s".to_string(), "copy".to_string()]);
-            SubtitleMapping { own_input: true, args, tags: subtitle_tags(input, kept.into_iter()) }
+            SubtitleMapping { own_input: true, args, tags: subtitle_tags(input, kept.iter().copied()), kept }
         }
         (SubtitleForm::MovText, Some(c)) => {
             // mov_text only holds text subtitles. Image-based subs (PGS/VobSub
@@ -2987,14 +3007,73 @@ pub fn subtitle_mapping(
                 args.extend(["-map".to_string(), format!("{input}:s:{k}")]);
             }
             args.extend(["-c:s".to_string(), "mov_text".to_string()]);
-            SubtitleMapping { own_input: true, args, tags: subtitle_tags(input, kept.into_iter()) }
+            SubtitleMapping { own_input: true, args, tags: subtitle_tags(input, kept.iter().copied()), kept }
         }
         _ => none,
     }
 }
 
+/// `-metadata:s:<a|s>:J language=…` for each output audio stream (`audio`:
+/// its source stream, in output order) and subtitle stream (`subtitles`)
+/// whose source language the container spells differently
+/// ([`ContainerFormat::stored_language`]; MOV, task #185), and a note for
+/// each language it can't store. Nothing for a container that stores the
+/// code as given, so every other job's arguments are unchanged.
+pub fn language_tag_args(
+    job: &VideoJob,
+    audio: impl Iterator<Item = u32>,
+    subtitles: &[u32],
+) -> (Vec<String>, Vec<String>) {
+    let (mut args, mut notes) = (Vec::new(), Vec::new());
+    let Some(model) = job.source.as_ref() else { return (args, notes) };
+    let container = job.encoding_settings.container;
+    let audio_langs: Vec<Option<&str>> =
+        audio.map(|k| model.audio_streams.get(k as usize).and_then(|s| s.language.as_deref())).collect();
+    let sub_langs: Vec<Option<&str>> =
+        subtitles.iter().map(|k| model.subtitle_streams.get(*k as usize).and_then(|s| s.language.as_deref())).collect();
+    for (kind, langs) in [("a", audio_langs), ("s", sub_langs)] {
+        for (j, lang) in langs.into_iter().enumerate() {
+            let Some(lang) = lang.filter(|l| !l.is_empty() && *l != "und") else { continue };
+            match container.stored_language(lang) {
+                Some(stored) if stored == lang => {}
+                Some(stored) => args.extend([format!("-metadata:s:{kind}:{j}"), format!("language={stored}")]),
+                None => notes.push(format!(
+                    "{} {}: {} can't store the language '{lang}', so it goes out without one",
+                    if kind == "a" { "Audio track" } else { "Subtitle track" },
+                    j + 1,
+                    container.extension().to_uppercase(),
+                )),
+            }
+        }
+    }
+    (args, notes)
+}
+
 /// The subtitle input of [`subtitle_mapping`]: the source, with input 1's own
 /// seek (`source_seek`), so every cue keeps its time against the sound.
+/// The subtitle streams' cues set to the in-point of a seeked input (task
+/// #185): drop every cue that ends before it, and start one that spans it at
+/// 0, ending where it did.
+///
+/// ffmpeg's input `-ss` keeps a subtitle stream's packets from where the
+/// demuxer lands, before the in-point, at negative times. Matroska shifts the
+/// whole file by them (a cue that ended before the picture starts is still
+/// there); MP4/MOV's mov_text came out mistimed (a cue 0.5 s after a trim's
+/// in-point started at 0 and lasted twice as long). `noise` drops, `setts`
+/// clamps: both run on the output packets, after the seek's offset.
+pub const SEEKED_SUBTITLE_BSF: &str =
+    r"noise=drop='lte(pts+duration\,0)',setts=pts='max(PTS\,0)':dts='max(DTS\,0)':duration='DURATION+min(PTS\,0)'";
+
+/// `-bsf:s` [`SEEKED_SUBTITLE_BSF`] when subtitles are mapped from a seeked
+/// input; nothing otherwise, so an untrimmed job's arguments are unchanged.
+pub fn seeked_subtitle_args(mapped: bool, seeked: bool) -> Vec<String> {
+    if mapped && seeked {
+        vec!["-bsf:s".to_string(), SEEKED_SUBTITLE_BSF.to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
 pub fn subtitle_input_args(job: &VideoJob, source_seek: &[String]) -> Vec<String> {
     let mut args = source_seek.to_vec();
     args.extend(["-i".to_string(), job.input_path.clone()]);
@@ -3631,6 +3710,38 @@ mod tests {
         job
     }
 
+    /// MOV respells a language its own table names differently (`fre` →
+    /// `fra`), per output stream; Matroska and MP4 get nothing; a language
+    /// MOV can't store is said, and `und` is not.
+    #[test]
+    fn mov_respells_each_streams_language() {
+        let tagged = |container| {
+            let mut job = tracks_job(container, AudioMode::Passthrough, &["ac3", "mp2", "aac"], 3);
+            let m = job.source.as_mut().unwrap();
+            for (s, l) in m.audio_streams.iter_mut().zip(["eng", "fre", "hrv"]) {
+                s.language = Some(l.into());
+            }
+            for (s, l) in m.subtitle_streams.iter_mut().zip(["deu", "und", "fre"]) {
+                s.language = Some(l.into());
+            }
+            job
+        };
+        // Output audio: source 1 then 2 (0 left out); subtitles: 0 and 2.
+        let (args, notes) = language_tag_args(&tagged(ContainerFormat::Mov), [1, 2].into_iter(), &[0, 2]);
+        assert_eq!(
+            args,
+            ["-metadata:s:a:0", "language=fra", "-metadata:s:s:0", "language=ger", "-metadata:s:s:1", "language=fra"]
+        );
+        assert_eq!(notes, ["Audio track 2: MOV can't store the language 'hrv', so it goes out without one"]);
+        for c in [ContainerFormat::Mkv, ContainerFormat::Mp4] {
+            assert_eq!(language_tag_args(&tagged(c), [0, 1, 2].into_iter(), &[0, 1, 2]), (vec![], vec![]));
+        }
+        // No source model: nothing to respell.
+        let mut job = tagged(ContainerFormat::Mov);
+        job.source = None;
+        assert_eq!(language_tag_args(&job, [0].into_iter(), &[0]), (vec![], vec![]));
+    }
+
     fn override_mode(job: &mut VideoJob, stream: u32, mode: AudioMode) {
         job.audio_stream_modes.push(crate::models::AudioStreamMode { stream, mode });
     }
@@ -3816,13 +3927,13 @@ mod tests {
     #[test]
     fn dropped_subtitle_streams_are_not_mapped() {
         let c: Vec<String> = ["subrip", "hdmv_pgs_subtitle", "ass"].iter().map(|s| s.to_string()).collect();
-        let m = subtitle_mapping(SubtitleForm::Copy, false, Some(&c), 4, &[1]);
+        let m = subtitle_mapping(SubtitleForm::Copy, Some(&c), 4, &[1]);
         assert!(m.own_input);
         assert_eq!(m.args.join(" "), "-map 4:s:0 -map 4:s:2 -c:s copy");
-        assert_eq!(subtitle_mapping(SubtitleForm::Copy, false, Some(&c), 4, &[0, 1, 2]).args, Vec::<String>::new());
-        let mov = subtitle_mapping(SubtitleForm::MovText, false, Some(&c), 3, &[0]);
+        assert_eq!(subtitle_mapping(SubtitleForm::Copy, Some(&c), 4, &[0, 1, 2]).args, Vec::<String>::new());
+        let mov = subtitle_mapping(SubtitleForm::MovText, Some(&c), 3, &[0]);
         assert_eq!(mov.args.join(" "), "-map 3:s:2 -c:s mov_text");
-        let failed = subtitle_mapping(SubtitleForm::Copy, false, None, 3, &[1]);
+        let failed = subtitle_mapping(SubtitleForm::Copy, None, 3, &[1]);
         assert!(!failed.own_input);
         assert_eq!(failed.args.join(" "), "-map 1:s? -map -1:s:1? -c:s copy");
         // Each kept stream's tags, by its output index, for an encode that
@@ -3834,7 +3945,7 @@ mod tests {
         assert_eq!(m.tags_for(&named), m.tags);
         assert!(m.tags_for(&["-map".to_string(), "1:a?".to_string()]).is_empty(),
             "a job that names no stream's tags keeps its arguments");
-        let all = subtitle_mapping(SubtitleForm::Copy, false, Some(&c), 4, &[]);
+        let all = subtitle_mapping(SubtitleForm::Copy, Some(&c), 4, &[]);
         assert_eq!(all.tags.len(), 6);
     }
 
@@ -6184,15 +6295,13 @@ mod tests {
     #[test]
     fn matroska_subtitles_come_from_their_own_input() {
         let c = codecs(&["subrip", "hdmv_pgs_subtitle"]);
-        let m = subtitle_mapping(SubtitleForm::Copy, false, Some(&c), 4, &[]);
+        let m = subtitle_mapping(SubtitleForm::Copy, Some(&c), 4, &[]);
         assert!(m.own_input);
         assert_eq!(m.args, ["-map", "4:s?", "-c:s", "copy"]);
-        // A transcript to embed later doesn't change what Matroska copies.
-        assert_eq!(subtitle_mapping(SubtitleForm::Copy, true, Some(&c), 4, &[]), m);
         // The index is whatever the caller counted: it moves with the
         // restored track, the sound copy and the sound cut.
         for input in [3, 5, 6] {
-            assert_eq!(subtitle_mapping(SubtitleForm::Copy, false, Some(&c), input, &[]).args[1], format!("{input}:s?"));
+            assert_eq!(subtitle_mapping(SubtitleForm::Copy, Some(&c), input, &[]).args[1], format!("{input}:s?"));
         }
     }
 
@@ -6201,8 +6310,8 @@ mod tests {
     #[test]
     fn a_source_without_subtitles_adds_no_input() {
         for form in [SubtitleForm::Copy, SubtitleForm::MovText, SubtitleForm::None] {
-            let m = subtitle_mapping(form, false, Some(&[]), 3, &[]);
-            assert_eq!(m, SubtitleMapping { own_input: false, args: vec![], tags: vec![] }, "{form:?}");
+            let m = subtitle_mapping(form, Some(&[]), 3, &[]);
+            assert_eq!(m, SubtitleMapping { own_input: false, args: vec![], tags: vec![], kept: vec![] }, "{form:?}");
         }
     }
 
@@ -6210,26 +6319,26 @@ mod tests {
     /// not cost the user their subtitles) and maps none into MP4/MOV.
     #[test]
     fn a_failed_subtitle_probe_keeps_the_old_mapping() {
-        let mkv = subtitle_mapping(SubtitleForm::Copy, false, None, 3, &[]);
-        assert_eq!(mkv, SubtitleMapping { own_input: false, args: codecs(&["-map", "1:s?", "-c:s", "copy"]), tags: vec![] });
-        assert_eq!(subtitle_mapping(SubtitleForm::MovText, false, None, 3, &[]).args, Vec::<String>::new());
+        let mkv = subtitle_mapping(SubtitleForm::Copy, None, 3, &[]);
+        assert_eq!(mkv, SubtitleMapping { own_input: false, args: codecs(&["-map", "1:s?", "-c:s", "copy"]), tags: vec![], kept: vec![] });
+        assert_eq!(subtitle_mapping(SubtitleForm::MovText, None, 3, &[]).args, Vec::<String>::new());
     }
 
     /// MP4/MOV take text subtitles only, as mov_text, from their own input;
-    /// image subtitles alone map nothing and add no input; nothing is
-    /// mapped while a transcript waits to be embedded, and AVI takes none.
+    /// image subtitles alone map nothing and add no input; AVI takes none. A
+    /// transcript to embed later changes nothing (task #185: it used to map
+    /// none, so the transcript replaced the source's subtitles).
     #[test]
     fn mov_text_subtitles_come_from_their_own_input() {
         let c = codecs(&["hdmv_pgs_subtitle", "subrip", "ass"]);
-        let m = subtitle_mapping(SubtitleForm::MovText, false, Some(&c), 3, &[]);
+        let m = subtitle_mapping(SubtitleForm::MovText, Some(&c), 3, &[]);
         assert!(m.own_input);
         assert_eq!(m.args, ["-map", "3:s:1", "-map", "3:s:2", "-c:s", "mov_text"]);
         let images = codecs(&["dvd_subtitle"]);
-        assert!(!subtitle_mapping(SubtitleForm::MovText, false, Some(&images), 3, &[]).own_input);
-        assert!(!subtitle_mapping_probes(SubtitleForm::MovText, true));
-        assert!(subtitle_mapping(SubtitleForm::MovText, true, Some(&c), 3, &[]).args.is_empty());
-        assert!(!subtitle_mapping_probes(SubtitleForm::None, false));
-        assert!(subtitle_mapping(SubtitleForm::None, false, Some(&c), 3, &[]).args.is_empty());
+        assert!(!subtitle_mapping(SubtitleForm::MovText, Some(&images), 3, &[]).own_input);
+        assert!(subtitle_mapping_probes(SubtitleForm::MovText));
+        assert!(!subtitle_mapping_probes(SubtitleForm::None));
+        assert!(subtitle_mapping(SubtitleForm::None, Some(&c), 3, &[]).args.is_empty());
     }
 
     /// The subtitle input is seeked exactly as input 1, so every cue keeps
@@ -6258,6 +6367,18 @@ mod tests {
     /// input and before any output option, with input 1's own seek, and maps
     /// subtitles only through `subtitle_mapping`. And never
     /// `-max_interleave_delta 0`, which buffers the sound instead.
+    /// Task #185: a seeked subtitle input gets the cue fix; an untrimmed job,
+    /// or one with no subtitles, gets nothing.
+    #[test]
+    fn seeked_subtitles_are_set_to_the_in_point() {
+        assert_eq!(seeked_subtitle_args(true, true), ["-bsf:s", SEEKED_SUBTITLE_BSF]);
+        assert!(seeked_subtitle_args(true, false).is_empty());
+        assert!(seeked_subtitle_args(false, true).is_empty());
+        // One argument, its commas escaped for the filter list's parser.
+        assert_eq!(SEEKED_SUBTITLE_BSF.matches("\\,").count(), 4);
+        assert_eq!(SEEKED_SUBTITLE_BSF.matches(',').count(), 5);
+    }
+
     #[test]
     fn the_builder_wires_the_subtitle_input_last() {
         let src = include_str!("pipeline_executor.rs").replace("\r\n", "\n");

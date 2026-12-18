@@ -13,6 +13,14 @@
 // the streams can't be confused) and every click on its flash. It lives here
 // rather than in the matrix, whose oracle reads one audio stream.
 //
+// The subtitles group checks what a kept subtitle track holds: every cue's
+// words and times as the source has them (copied into MKV, converted to
+// mov_text in MP4/MOV), shifted by a trim; and that a generated transcript is
+// added after the kept tracks, tagged with its language, in every container
+// that takes subtitles. The transcript comes from the worker's
+// VAPOURBOX_TEST_TRANSCRIPT stand-in, so Whisper is not needed: the encode
+// and the mux are the job's own.
+//
 // The arguments themselves are tested in Rust (pipeline_executor's
 // track_selection_* and mixed_modes_* tests); this checks FFmpeg agrees.
 @Tags(['heavy'])
@@ -46,11 +54,55 @@ const _off = QTGMCParameters(enabled: false);
 /// The source's tracks: audio a:0 440 Hz, a:1 1000 Hz.
 const _tones = [440.0, 1000.0];
 
+typedef _Cue = ({int start, int end, String text});
+
+/// The source's subtitle tracks' cues (ms): s:0 English, s:1 French. Each
+/// track has a cue before and after 1 s, the trimmed case's in-point.
+const List<List<_Cue>> _sourceCues = [
+  [(start: 200, end: 800, text: 'Hello'), (start: 1500, end: 2300, text: 'How are you')],
+  [(start: 300, end: 900, text: 'Bonjour'), (start: 1700, end: 2600, text: 'Comment allez-vous')],
+];
+
+/// The stand-in transcript's cues.
+const List<_Cue> _transcriptCues = [
+  (start: 400, end: 1100, text: 'Guten Tag'),
+  (start: 1800, end: 2500, text: 'Wie geht es Ihnen'),
+];
+
+String _srt(List<_Cue> cues) {
+  String t(int ms) =>
+      '${(ms ~/ 3600000).toString().padLeft(2, '0')}:${(ms ~/ 60000 % 60).toString().padLeft(2, '0')}:'
+      '${(ms ~/ 1000 % 60).toString().padLeft(2, '0')},${(ms % 1000).toString().padLeft(3, '0')}';
+  return [
+    for (final (i, c) in cues.indexed) '${i + 1}\n${t(c.start)} --> ${t(c.end)}\n${c.text}\n',
+  ].join('\n');
+}
+
+/// Subtitle stream [k]'s cues, decoded to SRT by ffmpeg.
+Future<List<_Cue>> _cues(String path, int k) async {
+  final r = await runBounded(WorkerHarness.ffmpegPath, ['-v', 'error', '-i', path, '-map', '0:s:$k', '-f', 'srt', '-'],
+      label: 'decode s:$k', environment: WorkerHarness.ffmpegEnv);
+  expect(r.exitCode, 0, reason: '${r.stderr}');
+  int ms(String t) {
+    final m = RegExp(r'(\d+):(\d+):(\d+)[,.](\d+)').firstMatch(t)!;
+    return ((int.parse(m[1]!) * 60 + int.parse(m[2]!)) * 60 + int.parse(m[3]!)) * 1000 + int.parse(m[4]!);
+  }
+  final cues = <_Cue>[];
+  final blocks = (r.stdout as String).replaceAll('\r\n', '\n').trim().split(RegExp(r'\n\s*\n'));
+  for (final block in blocks.where((b) => b.trim().isNotEmpty)) {
+    final lines = block.split('\n');
+    final times = lines.indexWhere((l) => l.contains('-->'));
+    final [from, to] = lines[times].split('-->');
+    cues.add((start: ms(from), end: ms(to), text: lines.sublist(times + 1).join('\n').trim()));
+  }
+  return cues;
+}
+
 Future<void> _makeSource() async {
   final dir = Directory(_outDir)..createSync(recursive: true);
   final srt = [
-    for (final (i, text) in ['Hello', 'Bonjour'].indexed)
-      (File(p.join(dir.path, 'sub$i.srt'))..writeAsStringSync('1\n00:00:00,500 --> 00:00:02,000\n$text\n')).path,
+    for (final (i, cues) in _sourceCues.indexed)
+      (File(p.join(dir.path, 'sub$i.srt'))..writeAsStringSync(_srt(cues))).path,
   ];
   final r = await runBounded(WorkerHarness.ffmpegPath, [
     '-y', '-v', 'error',
@@ -108,6 +160,7 @@ VideoJob _job(
   List<int>? droppedSubtitles,
   List<AudioStreamModeDto>? modes,
   bool restore = false,
+  SubtitleSettingsDto? subtitles,
 }) =>
     VideoJob(
       id: const Uuid().v4(),
@@ -140,6 +193,7 @@ VideoJob _job(
       droppedAudioStreams: droppedAudio,
       droppedSubtitleStreams: droppedSubtitles,
       audioStreamModes: modes,
+      subtitleSettings: subtitles,
     );
 
 /// Each stream of [type] (`a`, `s`): codec, language and start time.
@@ -188,8 +242,9 @@ Future<double> _tone(String path, int k, {double from = 0.5, double length = 1})
   return crossings / 2 / (kept / 48000);
 }
 
-Future<String> _run(VideoJob job, String label) async {
-  final r = await WorkerHarness.runJob(job.toJson(), label: label, timeout: const Duration(minutes: 3));
+Future<String> _run(VideoJob job, String label, {Map<String, String> env = const {}}) async {
+  final r = await WorkerHarness.runJob(job.toJson(),
+      label: label, timeout: const Duration(minutes: 3), extraEnv: env);
   expect(r.success, isTrue, reason: r.error);
   return r.outputPath!;
 }
@@ -261,6 +316,76 @@ void main() {
     final subs = await _streams(out, 's');
     expect(subs.map((s) => (s.codec, s.language)), [('mov_text', 'fre')]);
     expect((await _streams(out, 'a')).map((s) => s.codec), ['ac3']);
+  });
+
+  group('subtitles', () {
+    /// The containers that hold subtitles, and the codec a kept track has.
+    const kinds = [
+      (ContainerFormat.mkv, 'subrip'),
+      (ContainerFormat.mp4, 'mov_text'),
+      (ContainerFormat.mov, 'mov_text'),
+    ];
+
+    for (final (container, codec) in kinds) {
+      test('${container.value}: kept tracks keep every cue\'s words and times', () async {
+        final out = await _run(_job('subs_${container.value}', container), 'track_selection_subs_${container.value}');
+        final subs = await _streams(out, 's');
+        // MOV stores French as `fra` (its own table's spelling).
+        final fre = container == ContainerFormat.mov ? 'fra' : 'fre';
+        expect(subs.map((s) => (s.codec, s.language)), [(codec, 'eng'), (codec, fre)]);
+        for (final k in [0, 1]) {
+          expect(await _cues(out, k), _sourceCues[k], reason: 's:$k');
+        }
+      });
+
+      test('${container.value}: a trim moves every cue by its in-point', () async {
+        // Frames 25..74: from 1 s. A cue after the in-point is 1 s earlier,
+        // to the frame; one before it (ended before 1 s) is gone.
+        final out = await _run(
+            _job('subs_trim_${container.value}', container, start: 25, end: 74, droppedSubtitles: [1]),
+            'track_selection_subs_trim_${container.value}');
+        // Measured from the picture's start: Matroska stores a copied
+        // sound's pre-roll before it, as a later video start.
+        final video = (await WorkerHarness.ffprobeJson([
+          '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=start_time', '-of', 'json', out,
+        ]))['streams'][0]['start_time'];
+        final origin = ((double.tryParse('$video') ?? 0) * 1000).round();
+        final cues = await _cues(out, 0);
+        expect(cues.map((c) => c.text), ['How are you']);
+        expect(cues.single.start - origin, closeTo(500, 40));
+        expect(cues.single.end - origin, closeTo(1300, 40));
+      });
+
+      test('${container.value}: a transcript is added after the kept tracks, tagged with its language', () async {
+        final transcript = File('$_outDir/transcript_${container.value}.srt')..writeAsStringSync(_srt(_transcriptCues));
+        final out = await _run(
+            _job('subs_generated_${container.value}', container,
+                droppedSubtitles: [0],
+                subtitles: const SubtitleSettingsDto(enabled: true, output: 'embed', language: 'de')),
+            'track_selection_subs_generated_${container.value}',
+            env: {'VAPOURBOX_TEST_TRANSCRIPT': transcript.path});
+        final subs = await _streams(out, 's');
+        final fre = container == ContainerFormat.mov ? 'fra' : 'fre';
+        expect(subs.map((s) => (s.codec, s.language)), [(codec, fre), (codec, 'ger')],
+            reason: 'the kept French track, then the German transcript');
+        expect(await _cues(out, 0), _sourceCues[1]);
+        expect(await _cues(out, 1), _transcriptCues);
+        // Every other stream survives the mux.
+        expect((await _streams(out, 'a')).length, 2);
+      });
+    }
+
+    test('avi: a transcript to embed changes nothing (AVI holds no subtitles)', () async {
+      final transcript = File('$_outDir/transcript_avi.srt')..writeAsStringSync(_srt(_transcriptCues));
+      final out = await _run(
+          _job('subs_generated_avi', ContainerFormat.avi,
+              codec: AudioCodec.mp3,
+              subtitles: const SubtitleSettingsDto(enabled: true, output: 'embed', language: 'de')),
+          'track_selection_subs_generated_avi',
+          env: {'VAPOURBOX_TEST_TRANSCRIPT': transcript.path});
+      expect(await _streams(out, 's'), isEmpty);
+      expect((await _streams(out, 'a')).length, 2);
+    });
   });
 
   group('sync', () {

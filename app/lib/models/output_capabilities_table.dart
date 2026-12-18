@@ -14,6 +14,7 @@ const outputContainerTraits = <String, Map<String, Object>>{
     "restoredPassthrough": "aac",
     "subtitles": "movText",
     "isoMedia": true,
+    "languageTags": "iso639",
   },
   "mov": {
     "storesStreamStart": true,
@@ -23,6 +24,7 @@ const outputContainerTraits = <String, Map<String, Object>>{
     "restoredPassthrough": "aac",
     "subtitles": "movText",
     "isoMedia": true,
+    "languageTags": "quicktime",
   },
   "mkv": {
     "storesStreamStart": true,
@@ -32,6 +34,7 @@ const outputContainerTraits = <String, Map<String, Object>>{
     "restoredPassthrough": "flac",
     "subtitles": "copy",
     "isoMedia": false,
+    "languageTags": "iso639",
   },
   "avi": {
     "storesStreamStart": false,
@@ -41,6 +44,7 @@ const outputContainerTraits = <String, Map<String, Object>>{
     "restoredPassthrough": "pcm_s24le",
     "subtitles": "none",
     "isoMedia": false,
+    "languageTags": "iso639",
   },
 };
 

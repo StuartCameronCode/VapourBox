@@ -8,6 +8,7 @@
     "restoredPassthrough": "the codec (ffmpeg name) of a restored track under Passthrough, unless the video is an editing intermediate (always pcm_s24le)",
     "subtitles": "'copy': SRT muxed as is; 'movText': converted to mov_text; 'none': the container takes no subtitle stream",
     "isoMedia": "an ISO base media file (MP4/MOV): -movflags +faststart and the hvc1 tag apply",
+    "languageTags": "how a stream's language is stored: 'iso639': the ISO 639-2 code as given; 'quicktime': MOV's Macintosh language codes, which FFmpeg names in its own spelling (fra, ger, sve) and drops any other, so a tag is respelled for it (task #185)",
     "verdict": "'offered': the app offers it; 'notOffered': FFmpeg writes it but the app keeps it off (the worker runs it with a warning: a hand-written job, or a test that needs it, e.g. HuffYUV's MOV fiel atom); 'refused': the worker refuses it with the row's message, because FFmpeg cannot write it or (ffmpegWrites: true) writes a file few players read. muxEncoder: the encoder the mux check uses in place of one a CI runner lacks (same codec id)"
   },
   "containers": [
@@ -19,7 +20,8 @@
       "audioPacketTiming": "timestamps",
       "restoredPassthrough": "aac",
       "subtitles": "movText",
-      "isoMedia": true
+      "isoMedia": true,
+      "languageTags": "iso639"
     },
     {
       "container": "mov",
@@ -29,7 +31,8 @@
       "audioPacketTiming": "timestamps",
       "restoredPassthrough": "aac",
       "subtitles": "movText",
-      "isoMedia": true
+      "isoMedia": true,
+      "languageTags": "quicktime"
     },
     {
       "container": "mkv",
@@ -39,7 +42,8 @@
       "audioPacketTiming": "timestamps",
       "restoredPassthrough": "flac",
       "subtitles": "copy",
-      "isoMedia": false
+      "isoMedia": false,
+      "languageTags": "iso639"
     },
     {
       "container": "avi",
@@ -49,7 +53,8 @@
       "audioPacketTiming": "blockAlign",
       "restoredPassthrough": "pcm_s24le",
       "subtitles": "none",
-      "isoMedia": false
+      "isoMedia": false,
+      "languageTags": "iso639"
     }
   ],
   "video": [

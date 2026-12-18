@@ -67,6 +67,7 @@ fn output_capabilities(crate_dir: &std::path::Path) {
             ("restoredPassthrough", false),
             ("subtitles", false),
             ("isoMedia", true),
+            ("languageTags", false),
         ] {
             let ok = if is_bool { row[key].is_boolean() } else { row[key].is_string() };
             if !ok {

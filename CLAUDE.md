@@ -3332,8 +3332,8 @@ table. Rules:
   per frame), `fieldFlag` (AVI none: `field_order_note`), `audioPacketTiming`
   (AVI `blockAlign`: `avi_header::checks_block_align`), `restoredPassthrough`
   (`restored_passthrough_codec`, after the editing intermediates' PCM
-  override), `subtitles` (copy / mov_text / none) and `isoMedia` (faststart,
-  `hvc1`). **No code outside the table module compares or matches on a
+  override), `subtitles` (copy / mov_text / none), `isoMedia` (faststart,
+  `hvc1`) and `languageTags` (MOV `quicktime`: `stored_language`, below). **No code outside the table module compares or matches on a
   container**: `no_container_is_compared_outside_the_table` (Rust) and its
   Dart twin fail on `== ContainerFormat::…` / `case ContainerFormat.…`. A new
   container fact is a new column, not a boolean.
@@ -3783,7 +3783,26 @@ Rules:
   disabled). The subtitle **mux** (generated subtitles into the encoded file)
   now keeps every stream the encode wrote (`mux_stream_args`: `-map 0:v
   -map 0:a? -map 0:s? -map 1:0`); it used to keep only the first audio and
-  subtitle.
+  subtitle. **A generated track is added after the kept ones in every
+  container**: MP4/MOV used to map no source subtitle while a transcript
+  waited to be embedded, so it replaced them. It is tagged with its language
+  (the one Whisper was given, else the one it reports detecting:
+  `detected_language`), as ISO 639-2 (`iso639_2`, `transcript_language_tag`).
+- **A seeked subtitle input gets `-bsf:s SEEKED_SUBTITLE_BSF`**
+  (`seeked_subtitle_args`): ffmpeg's input `-ss` keeps cues from before the
+  in-point at negative times, which mistimed MP4/MOV's mov_text (a cue 0.5 s
+  in started at 0 and lasted twice as long) and left Matroska a cue before
+  the picture. `noise` drops a cue that ends before the in-point, `setts`
+  starts one that spans it at 0. Untrimmed jobs get nothing.
+- **MOV respells languages** (`ContainerFormat::stored_language`,
+  `quicktime_language`, the table's `languageTags`): it stores Macintosh
+  language codes, which FFmpeg names its own way (`fra`, `ger`, `ces`,
+  `sve`) and drops any other spelling silently, so a French track (`fre`)
+  lost its language. `language_tag_args` sets each output stream's tag; a
+  language MOV has no code for (Croatian, Serbian, …) is said in the log.
+- **`VAPOURBOX_TEST_TRANSCRIPT=<srt>`** stands in for Whisper in
+  `transcribe` (tests only): the whole job, encode and mux, runs without the
+  add-on.
 - The panel only describes (`track_selection.dart`); `textSubtitleCodecs`
   is pinned to the worker's `is_text_subtitle` (docs/TWINS.md).
   `track_selection_test.dart` (push gate), the Rust `track_selection_*` /
@@ -3791,7 +3810,9 @@ Rules:
   `integration_track_selection_test.dart` (heavy) encodes a two-track
   source in every container × {copy + convert, convert + copy} × trims, a
   restored + converted pair and a left-out stream, and checks each stream's
-  codec, tone, tags and every click on its flash.
+  codec, tone, tags and every click on its flash; its subtitles group
+  compares every kept cue's words and times (untrimmed and trimmed) and
+  adds a stand-in transcript in each container.
 
 ### BM3D and KNLMeans Noise Reduction
 

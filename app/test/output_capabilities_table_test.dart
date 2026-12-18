@@ -33,7 +33,7 @@ void main() {
     for (final k in ContainerFormat.values) {
       expect(outputContainerTraits[k.value]?.keys, unorderedEquals([
         'storesStreamStart', 'videoTimeBase', 'fieldFlag', 'audioPacketTiming',
-        'restoredPassthrough', 'subtitles', 'isoMedia',
+        'restoredPassthrough', 'subtitles', 'isoMedia', 'languageTags',
       ]), reason: k.name);
       expect(outputAudioCopy[k.value], isNotNull, reason: k.name);
       for (final c in VideoCodec.values) {

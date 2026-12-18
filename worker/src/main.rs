@@ -1522,7 +1522,7 @@ fn run_worker(
     // trim point, so a transcript of the whole source would put every cue
     // early by exactly the trimmed-off head. Nothing else retimes audio: IVTC
     // and frame-rate conversion change the video timeline only.
-    let mut whisper_srt: Option<std::path::PathBuf> = None;
+    let mut whisper_srt: Option<subtitle_generator::Transcript> = None;
     if let Some(ref sub_settings) = job.subtitle_settings {
         if sub_settings.enabled && job.burn_in_subtitle_path.is_none() {
             // A delayed AVI near its start cannot seek its sound (rule 9):
@@ -1561,13 +1561,13 @@ fn run_worker(
                     || cancelled.load(Ordering::SeqCst),
                 )
             }) {
-                Ok(Some(path)) => {
+                Ok(Some(transcript)) => {
                     // Burn-in reads this during the encode; the mux pass below
                     // reads it afterwards.
                     if sub_settings.output.burns_in() {
-                        job.burn_in_subtitle_path = Some(path.to_string_lossy().to_string());
+                        job.burn_in_subtitle_path = Some(transcript.srt.to_string_lossy().to_string());
                     }
-                    whisper_srt = Some(path);
+                    whisper_srt = Some(transcript);
                 }
                 Ok(None) => {}
                 Err(e) => reporter.send_log(
@@ -1656,7 +1656,8 @@ fn run_worker(
             match whisper_srt {
                 // Transcribed before the encode. Apply whatever the output mode
                 // asks for on top of what already happened during it.
-                Some(srt) => {
+                Some(transcript) => {
+                    let srt = transcript.srt;
                     let mode = sub_settings.output;
                     if mode.muxes() {
                         reporter.send_log(
@@ -1668,6 +1669,7 @@ fn run_worker(
                                 SubtitleGenerator::new(reporter.clone(), d).mux(
                                     std::path::Path::new(&job.output_path),
                                     &srt,
+                                    transcript.language.as_deref(),
                                     || cancelled.load(Ordering::SeqCst),
                                 )
                             })

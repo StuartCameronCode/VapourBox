@@ -3,6 +3,7 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -10,9 +11,23 @@ use anyhow::{bail, Context, Result};
 
 use crate::comment_metadata::{self, CommentFile};
 use crate::dependency_locator::DependencyLocator;
-use crate::models::{LogLevel, ProgressInfo, SubtitleOutput, SubtitleSettings};
+use crate::models::{ContainerFormat, LogLevel, ProgressInfo, SubtitleOutput, SubtitleSettings};
 use crate::progress_reporter::ProgressReporter;
 use crate::source_decode::SoundSeek;
+
+/// What a transcription produced: the SRT and the language it is in, when
+/// known (the one Whisper was given, else the one it detected).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Transcript {
+    pub srt: PathBuf,
+    pub language: Option<String>,
+}
+
+/// A test's stand-in for Whisper: the path of an SRT that `transcribe` copies
+/// instead of running whisper-cli (no add-on needed), so a test can run the
+/// whole job, encode and mux, with a known transcript. Its language is the
+/// settings' (`auto` leaves it untagged). Never set it outside a test.
+pub const TEST_TRANSCRIPT_ENV: &str = "VAPOURBOX_TEST_TRANSCRIPT";
 
 /// Generates subtitles from video audio using whisper.cpp.
 pub struct SubtitleGenerator {
@@ -77,7 +92,7 @@ impl SubtitleGenerator {
         // 2. Run whisper-cli — SRT is written next to the target video
         self.reporter
             .send_log(LogLevel::Info, "Running Whisper speech recognition...");
-        let srt_path = self.run_whisper(
+        let transcript = self.run_whisper(
             &whisper_path,
             &model_path,
             &temp_wav,
@@ -89,7 +104,9 @@ impl SubtitleGenerator {
         // 3. Clean up temp WAV
         let _ = std::fs::remove_file(&temp_wav);
 
-        let srt_path = srt_path?;
+        let transcript = transcript?;
+        let language = transcript.language.as_deref();
+        let srt_path = transcript.srt.clone();
         if on_cancel() {
             let _ = std::fs::remove_file(&srt_path);
             return Ok(None);
@@ -135,12 +152,12 @@ impl SubtitleGenerator {
             SubtitleOutput::Embed => {
                 // In subtitle-only mode, remux input → output with subtitles.
                 // In post-encode mode, modify the output file in place.
-                self.embed_subtitles(video_path, &srt_path, target, &on_cancel)?;
+                self.embed_subtitles(video_path, &srt_path, language, target, &on_cancel)?;
                 let _ = std::fs::remove_file(&srt_path);
                 Ok(None)
             }
             SubtitleOutput::Both => {
-                self.embed_subtitles(video_path, &srt_path, target, &on_cancel)?;
+                self.embed_subtitles(video_path, &srt_path, language, target, &on_cancel)?;
                 self.reporter.send_log(
                     LogLevel::Info,
                     &format!("Subtitles saved to: {}", srt_path.display()),
@@ -162,12 +179,25 @@ impl SubtitleGenerator {
         window: Option<AudioWindow>,
         srt_path: &Path,
         on_cancel: F,
-    ) -> Result<Option<PathBuf>>
+    ) -> Result<Option<Transcript>>
     where
         F: Fn() -> bool,
     {
         if !Path::new(video_path).exists() {
             bail!("Video file not found: {}", video_path);
+        }
+        if let Some(stand_in) = std::env::var_os(TEST_TRANSCRIPT_ENV) {
+            std::fs::copy(&stand_in, srt_path).with_context(|| {
+                format!("{TEST_TRANSCRIPT_ENV}: could not copy {}", Path::new(&stand_in).display())
+            })?;
+            self.reporter.send_log(
+                LogLevel::Warning,
+                &format!("{TEST_TRANSCRIPT_ENV} is set: its transcript stands in for Whisper's"),
+            );
+            return Ok(Some(Transcript {
+                srt: srt_path.to_path_buf(),
+                language: given_language(settings),
+            }));
         }
         if !self.has_audio_track(video_path)? {
             self.reporter.send_log(
@@ -197,20 +227,22 @@ impl SubtitleGenerator {
             &on_cancel,
         );
         let _ = std::fs::remove_file(&temp_wav);
-        result?;
+        let transcript = result?;
 
         if !srt_path.exists() {
             bail!("whisper produced no subtitle file at {}", srt_path.display());
         }
-        Ok(Some(srt_path.to_path_buf()))
+        Ok(Some(transcript))
     }
 
-    /// Multiplex an existing SRT into a finished video as a subtitle track.
-    pub fn mux<F>(&self, video: &Path, srt_path: &Path, on_cancel: F) -> Result<()>
+    /// Multiplex an existing SRT into a finished video as a subtitle track,
+    /// after the subtitle tracks it has, tagged with `language` (any code
+    /// Whisper names) when known.
+    pub fn mux<F>(&self, video: &Path, srt_path: &Path, language: Option<&str>, on_cancel: F) -> Result<()>
     where
         F: Fn() -> bool,
     {
-        self.embed_subtitles(&video.to_string_lossy(), srt_path, video, &on_cancel)
+        self.embed_subtitles(&video.to_string_lossy(), srt_path, language, video, &on_cancel)
     }
 
     /// How many subtitle streams `video_path` has; `None` when ffprobe fails.
@@ -321,7 +353,7 @@ impl SubtitleGenerator {
         srt_path: &Path,
         settings: &SubtitleSettings,
         on_cancel: &F,
-    ) -> Result<PathBuf>
+    ) -> Result<Transcript>
     where
         F: Fn() -> bool,
     {
@@ -357,12 +389,18 @@ impl SubtitleGenerator {
             .spawn()
             .context("Failed to start whisper-cli")?;
 
-        // Parse stderr for progress updates
+        // Parse stderr for progress updates and the language Whisper detects
+        let detected: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let mut stderr_reader = None;
         if let Some(stderr) = child.stderr.take() {
             let reporter = self.reporter.clone();
-            thread::spawn(move || {
+            let detected = Arc::clone(&detected);
+            stderr_reader = Some(thread::spawn(move || {
                 let reader = BufReader::new(stderr);
                 for line in reader.lines().map_while(Result::ok) {
+                    if let Some(lang) = detected_language(&line) {
+                        *detected.lock().unwrap() = Some(lang);
+                    }
                     // whisper.cpp outputs "whisper_full_with_state: progress = XX%"
                     if line.contains("progress =") {
                         if let Some(pct_str) = line.split("progress =").nth(1) {
@@ -380,7 +418,7 @@ impl SubtitleGenerator {
                         }
                     }
                 }
-            });
+            }));
         }
 
         // Wait with cancellation polling
@@ -405,7 +443,15 @@ impl SubtitleGenerator {
             bail!("whisper-cli did not produce SRT output at {}", srt_path.display());
         }
 
-        Ok(srt_path)
+        // Whisper has exited, so its stderr ends: the reader finishes.
+        if let Some(reader) = stderr_reader {
+            let _ = reader.join();
+        }
+        let language = given_language(settings).or_else(|| detected.lock().unwrap().take());
+        if let Some(ref lang) = language {
+            self.reporter.send_log(LogLevel::Info, &format!("Transcript language: {lang}"));
+        }
+        Ok(Transcript { srt: srt_path, language })
     }
 
     /// Embed subtitles into video container via ffmpeg remux.
@@ -419,6 +465,7 @@ impl SubtitleGenerator {
         &self,
         source_video: &str,
         srt_path: &Path,
+        language: Option<&str>,
         target_video: &Path,
         on_cancel: &F,
     ) -> Result<()>
@@ -485,12 +532,14 @@ impl SubtitleGenerator {
         // Every stream the video has is kept (task #185): without maps ffmpeg
         // kept one audio and one subtitle stream.
         let existing = self.subtitle_stream_count(source_video);
+        let container = ContainerFormat::ALL.iter().copied().find(|c| c.extension() == extension);
+        let language = transcript_language_tag(language, container);
         let mut child = Command::new(&ffmpeg_path)
             .args(["-i", source_video, "-i", &srt_path.to_string_lossy()])
             .args(comment_file.input_args())
             .args(CommentFile::map_args(2))
             .args(["-map_metadata:g", "0"])
-            .args(mux_stream_args(existing, sub_codec))
+            .args(mux_stream_args(existing, sub_codec, language.as_deref()))
             .args(["-y", &output_str])
             .envs(&env)
             .stdout(Stdio::null())
@@ -546,17 +595,77 @@ impl SubtitleGenerator {
 /// is never re-encoded as text and no track is lost (task #185: without
 /// maps, ffmpeg kept one audio and one subtitle stream). When the count is
 /// unknown (a failed probe), every subtitle stream gets `sub_codec`, as
-/// before.
-pub fn mux_stream_args(existing: Option<u32>, sub_codec: &str) -> Vec<String> {
+/// before, and the new one is left untagged. `language` is the new track's
+/// tag as the container stores it ([`transcript_language_tag`]).
+pub fn mux_stream_args(existing: Option<u32>, sub_codec: &str, language: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = ["-map", "0:v", "-map", "0:a?", "-map", "0:s?", "-map", "1:0", "-c", "copy"]
         .iter()
         .map(|a| a.to_string())
         .collect();
     match existing {
-        Some(n) => args.extend([format!("-c:s:{n}"), sub_codec.to_string()]),
+        Some(n) => {
+            args.extend([format!("-c:s:{n}"), sub_codec.to_string()]);
+            if let Some(code) = language {
+                args.extend([format!("-metadata:s:s:{n}"), format!("language={code}")]);
+            }
+        }
         None => args.extend(["-c:s".to_string(), sub_codec.to_string()]),
     }
     args
+}
+
+/// The transcript track's `language` tag: Whisper's code (`en`) as ISO
+/// 639-2 (`eng`), in the spelling `container` stores (`fra` in MOV, task
+/// #185). `None` when the language has no code, or the container can't store
+/// it. An unknown container (an `.m4v` target) takes the ISO code.
+pub fn transcript_language_tag(language: Option<&str>, container: Option<ContainerFormat>) -> Option<String> {
+    let iso = language.and_then(iso639_2)?;
+    match container {
+        Some(c) => c.stored_language(iso),
+        None => Some(iso.to_string()),
+    }
+}
+
+/// The language the settings name for Whisper (`-l`), `None` for `auto`.
+fn given_language(settings: &SubtitleSettings) -> Option<String> {
+    settings.language.clone().filter(|l| !l.is_empty() && l != "auto")
+}
+
+/// The language whisper.cpp reports detecting: its stderr line
+/// `whisper_full_with_state: auto-detected language: en (p = 0.97)`.
+pub fn detected_language(line: &str) -> Option<String> {
+    let rest = line.split("auto-detected language:").nth(1)?;
+    let code = rest.split_whitespace().next()?;
+    (!code.is_empty() && code.chars().all(|c| c.is_ascii_lowercase())).then(|| code.to_string())
+}
+
+/// The ISO 639-2 (bibliographic) code for one of Whisper's language codes,
+/// which are ISO 639-1 apart from `jw` (Javanese) and `haw` / `yue`. `None`
+/// for a language without one (Cantonese), which leaves the track untagged.
+pub fn iso639_2(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "af" => "afr", "am" => "amh", "ar" => "ara", "as" => "asm", "az" => "aze",
+        "ba" => "bak", "be" => "bel", "bg" => "bul", "bn" => "ben", "bo" => "tib",
+        "br" => "bre", "bs" => "bos", "ca" => "cat", "cs" => "cze", "cy" => "wel",
+        "da" => "dan", "de" => "ger", "el" => "gre", "en" => "eng", "es" => "spa",
+        "et" => "est", "eu" => "baq", "fa" => "per", "fi" => "fin", "fo" => "fao",
+        "fr" => "fre", "gl" => "glg", "gu" => "guj", "ha" => "hau", "haw" => "haw",
+        "he" => "heb", "hi" => "hin", "hr" => "hrv", "ht" => "hat", "hu" => "hun",
+        "hy" => "arm", "id" => "ind", "is" => "ice", "it" => "ita", "ja" => "jpn",
+        "jw" | "jv" => "jav", "ka" => "geo", "kk" => "kaz", "km" => "khm", "kn" => "kan",
+        "ko" => "kor", "la" => "lat", "lb" => "ltz", "ln" => "lin", "lo" => "lao",
+        "lt" => "lit", "lv" => "lav", "mg" => "mlg", "mi" => "mao", "mk" => "mac",
+        "ml" => "mal", "mn" => "mon", "mr" => "mar", "ms" => "may", "mt" => "mlt",
+        "my" => "bur", "ne" => "nep", "nl" => "dut", "nn" => "nno", "no" => "nor",
+        "oc" => "oci", "pa" => "pan", "pl" => "pol", "ps" => "pus", "pt" => "por",
+        "ro" => "rum", "ru" => "rus", "sa" => "san", "sd" => "snd", "si" => "sin",
+        "sk" => "slo", "sl" => "slv", "sn" => "sna", "so" => "som", "sq" => "alb",
+        "sr" => "srp", "su" => "sun", "sv" => "swe", "sw" => "swa", "ta" => "tam",
+        "te" => "tel", "tg" => "tgk", "th" => "tha", "tk" => "tuk", "tl" => "tgl",
+        "tr" => "tur", "tt" => "tat", "uk" => "ukr", "ur" => "urd", "uz" => "uzb",
+        "vi" => "vie", "yi" => "yid", "yo" => "yor", "zh" => "chi",
+        _ => return None,
+    })
 }
 
 /// The span of the source's sound to transcribe: where it starts and how a
@@ -634,11 +743,59 @@ mod tests {
     /// subtitle stream only.
     #[test]
     fn the_mux_keeps_every_stream() {
-        let a = mux_stream_args(Some(2), "srt").join(" ");
+        let a = mux_stream_args(Some(2), "srt", None).join(" ");
         assert_eq!(a, "-map 0:v -map 0:a? -map 0:s? -map 1:0 -c copy -c:s:2 srt");
-        assert_eq!(mux_stream_args(Some(0), "mov_text").last().unwrap(), "mov_text");
-        assert!(mux_stream_args(Some(0), "mov_text").contains(&"-c:s:0".to_string()));
-        assert!(mux_stream_args(None, "srt").join(" ").ends_with("-c copy -c:s srt"));
+        assert_eq!(mux_stream_args(Some(0), "mov_text", None).last().unwrap(), "mov_text");
+        assert!(mux_stream_args(Some(0), "mov_text", None).contains(&"-c:s:0".to_string()));
+        assert!(mux_stream_args(None, "srt", None).join(" ").ends_with("-c copy -c:s srt"));
+    }
+
+    /// The new track is tagged with its language's ISO 639-2 code, by its
+    /// index among the subtitle streams; an unknown count or language tags
+    /// nothing.
+    #[test]
+    fn the_transcript_track_is_tagged_with_its_language() {
+        let a = mux_stream_args(Some(2), "srt", Some("fre")).join(" ");
+        assert!(a.ends_with("-c:s:2 srt -metadata:s:s:2 language=fre"), "{a}");
+        let a = mux_stream_args(Some(0), "mov_text", Some("eng")).join(" ");
+        assert!(a.ends_with("-c:s:0 mov_text -metadata:s:s:0 language=eng"), "{a}");
+        assert!(!mux_stream_args(None, "srt", Some("eng")).join(" ").contains("language"));
+        assert!(!mux_stream_args(Some(1), "srt", None).join(" ").contains("language"));
+    }
+
+    /// Whisper's code becomes ISO 639-2, spelled as the container stores it.
+    #[test]
+    fn the_transcript_tag_is_spelled_for_its_container() {
+        let tag = |l, c| transcript_language_tag(Some(l), c);
+        assert_eq!(tag("fr", Some(ContainerFormat::Mkv)), Some("fre".into()));
+        assert_eq!(tag("fr", Some(ContainerFormat::Mp4)), Some("fre".into()));
+        assert_eq!(tag("fr", Some(ContainerFormat::Mov)), Some("fra".into()));
+        assert_eq!(tag("de", Some(ContainerFormat::Mov)), Some("ger".into()));
+        assert_eq!(tag("sv", Some(ContainerFormat::Mov)), Some("sve".into()));
+        assert_eq!(tag("hr", Some(ContainerFormat::Mov)), None, "MOV has no Croatian");
+        assert_eq!(tag("hr", Some(ContainerFormat::Mkv)), Some("hrv".into()));
+        assert_eq!(tag("yue", Some(ContainerFormat::Mkv)), None);
+        assert_eq!(tag("en", None), Some("eng".into()));
+        assert_eq!(transcript_language_tag(None, Some(ContainerFormat::Mkv)), None);
+    }
+
+    #[test]
+    fn whispers_detected_language_is_read() {
+        assert_eq!(
+            detected_language("whisper_full_with_state: auto-detected language: de (p = 0.973812)"),
+            Some("de".into())
+        );
+        assert_eq!(detected_language("whisper_full_with_state: progress = 40%"), None);
+        assert_eq!(detected_language("auto-detected language: "), None);
+    }
+
+    /// Every language the app offers (subtitles.json) has a tag.
+    #[test]
+    fn the_offered_languages_have_codes() {
+        for (code, iso) in [("en", "eng"), ("es", "spa"), ("fr", "fre"), ("de", "ger"), ("it", "ita"),
+                            ("pt", "por"), ("ja", "jpn"), ("zh", "chi"), ("ko", "kor")] {
+            assert_eq!(iso639_2(code), Some(iso), "{code}");
+        }
     }
 
     fn args(window: Option<AudioWindow>) -> Vec<String> {
