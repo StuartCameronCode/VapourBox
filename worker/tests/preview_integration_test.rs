@@ -96,6 +96,9 @@ fn test_preview_10bit_422_matches_source_frame() {
         source: None,
         preview_clip: false,
         preview_delivered_codec: None,
+        dropped_audio_streams: vec![],
+        dropped_subtitle_streams: vec![],
+        audio_stream_modes: vec![],
     };
 
     let cfg_path = out_dir.join("preview_pal_job.json");

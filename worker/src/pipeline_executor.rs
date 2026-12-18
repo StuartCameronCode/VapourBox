@@ -1604,7 +1604,10 @@ impl PipelineExecutor {
         // doesn't read the entire audio track (which hangs for small segments of
         // large files). One decision with the video delay below and Audio
         // Restoration's window: `VideoJob::source_audio_start`.
-        let source_seek = source_audio_input_seek(job, self.encoder_priming.as_ref());
+        // A job mixing Copy and Convert (task #185) reads its copied streams
+        // here without the encoder's priming; the converted ones get their
+        // own input below.
+        let source_seek = source_audio_input_seek(job, audio_restoration::copy_input_priming(job, self.encoder_priming.as_ref()));
         args.extend(source_seek.iter().cloned());
         args.extend(["-i".to_string(), job.input_path.clone()]);
 
@@ -1612,18 +1615,25 @@ impl PipelineExecutor {
         args.extend(comment_file.input_args());
 
         // Input 3: the restored audio track, when audio restoration ran.
-        args.extend(audio_restoration::encode_input_args(self.restored_audio.as_ref(), self.encoder_priming.as_ref()));
+        let restored_priming = audio_restoration::restored_input_priming(job, self.restored_audio.as_ref(), self.encoder_priming.as_ref());
+        args.extend(audio_restoration::encode_input_args(self.restored_audio.as_ref(), restored_priming));
 
         // Next input: the copy of the source's sound, when a delayed AVI
         // cannot seek its own near its start (rule 9). Input 1 is unchanged;
         // it still supplies subtitles (an AVI's XSUB, which MKV cannot copy).
         let sound = sound_copy_input(self.sound_copy.as_ref(), self.restored_audio.is_some());
-        args.extend(sound_copy_input_args(job, self.sound_copy.as_ref(), self.encoder_priming.as_ref()));
+        args.extend(sound_copy_input_args(job, self.sound_copy.as_ref(), audio_restoration::copy_input_priming(job, self.encoder_priming.as_ref())));
 
         // Next input: the same sound again, seeked half a packet early, when
         // a compressed stream is copied into AVI (audio_restoration::SoundCut).
         let cut = sound_cut_input(self.sound_cut.as_ref(), self.sound_copy.as_ref(), self.restored_audio.is_some());
         args.extend(sound_cut_input_args(job, self.sound_copy.as_ref(), self.sound_cut.as_ref()));
+
+        // Next input: the sound again, read late by the encoder's priming, for
+        // the converted streams of a job that also copies (task #185).
+        let convert = convert_input_args(job, self.sound_copy.as_ref(), self.restored_audio.as_ref(), self.encoder_priming.as_ref());
+        let convert_input = (!convert.is_empty()).then(|| input_count(&args));
+        args.extend(convert);
 
         // Last input: the source again, for its subtitle streams only, seeked
         // exactly as input 1 (issue #266). A sparse subtitle stream sharing
@@ -1642,6 +1652,7 @@ impl PipelineExecutor {
             subtitle_embed_pending,
             subtitle_codecs.as_deref(),
             input_count(&args),
+            &job.dropped_subtitle_streams,
         );
         if subtitles.own_input {
             args.extend(subtitle_input_args(job, &source_seek));
@@ -1656,7 +1667,7 @@ impl PipelineExecutor {
         // Audio from the original (every stream, `1:a?`), or — when audio
         // restoration rendered a track — that track (input 3) first, then the
         // source's other audio streams. One decision site: audio_restoration.
-        args.extend(audio_restoration::encode_map_args(settings, self.restored_audio.as_ref(), 3, sound, cut));
+        args.extend(audio_restoration::encode_map_args(job, self.restored_audio.as_ref(), 3, sound, cut, convert_input));
 
         // Subtitles: from their own input (above), or none.
         args.extend(subtitles.args);
@@ -1811,7 +1822,7 @@ impl PipelineExecutor {
 
         // Audio handling: copy / convert / none, and a restored track is
         // always encoded (see audio_restoration::encode_codec_args).
-        args.extend(audio_restoration::encode_codec_args(settings, self.restored_audio.as_ref(), self.sound_cut.as_ref()));
+        args.extend(audio_restoration::encode_codec_args(job, self.restored_audio.as_ref(), self.sound_cut.as_ref()));
         // A PCM copy that starts after the picture, into AVI: re-written in
         // its own codec behind silence (task #162).
         args.extend(audio_restoration::late_pcm_pad_args(job, self.restored_audio.as_ref(), self.sound_cut.as_ref()));
@@ -2816,6 +2827,28 @@ pub fn sound_copy_input_args(job: &VideoJob, copy: Option<&SoundCopy>, priming: 
     args
 }
 
+/// The input a job mixing Copy and Convert into AVI (task #185) reads its
+/// converted streams from: the sound (the sound copy when there is one,
+/// else the source), read late by the encoder's priming as a Convert reads
+/// it ([`source_audio_input_seek`]). The copied streams stay on input 1,
+/// seeked as Passthrough seeks, with any [`SoundCut`]: each mode keeps the
+/// timing its rules were measured with. Nothing for every other job.
+pub fn convert_input_args(
+    job: &VideoJob,
+    copy: Option<&SoundCopy>,
+    track: Option<&audio_restoration::RestoredTrack>,
+    priming: Option<&EncoderPriming>,
+) -> Vec<String> {
+    let Some(p) = priming.filter(|_| job.mixes_audio_modes()) else { return Vec::new() };
+    if !audio_restoration::carries_source_sound(job, track, Some(audio_restoration::StreamAction::Convert)) {
+        return Vec::new();
+    }
+    let mut args = source_audio_input_seek(job, Some(p));
+    let path = copy.map_or_else(|| job.input_path.clone(), |c| c.path.to_string_lossy().to_string());
+    args.extend(["-i".to_string(), path]);
+    args
+}
+
 /// The number of inputs an ffmpeg argument list declares so far: the index
 /// the next `-i` will have.
 fn input_count(args: &[String]) -> usize {
@@ -2861,20 +2894,51 @@ pub fn subtitle_mapping_probes(form: SubtitleForm, embed_pending: bool) -> bool 
 /// has one. A failed probe keeps Matroska's old copy from input 1 (losing
 /// the user's subtitles to a probe is worse) and maps none into MP4/MOV, as
 /// before: mov_text can't take image subtitles and the encode would fail.
-pub fn subtitle_mapping(form: SubtitleForm, embed_pending: bool, codecs: Option<&[String]>, input: usize) -> SubtitleMapping {
+///
+/// `dropped` is the streams Track selection leaves out (task #185): with
+/// none, the maps are exactly as before; otherwise each kept stream is
+/// mapped on its own, and with none kept no input is added.
+pub fn subtitle_mapping(
+    form: SubtitleForm,
+    embed_pending: bool,
+    codecs: Option<&[String]>,
+    input: usize,
+    dropped: &[u32],
+) -> SubtitleMapping {
     let none = SubtitleMapping { own_input: false, args: Vec::new() };
     if !subtitle_mapping_probes(form, embed_pending) {
         return none;
     }
     match (form, codecs) {
-        (SubtitleForm::Copy, None) => SubtitleMapping {
+        (SubtitleForm::Copy, None) if dropped.is_empty() => SubtitleMapping {
             own_input: false,
             args: vec!["-map".into(), "1:s?".into(), "-c:s".into(), "copy".into()],
         },
-        (SubtitleForm::Copy, Some(c)) if !c.is_empty() => SubtitleMapping {
+        // A failed probe with streams left out: the negative maps leave
+        // them out of input 1's subtitles, whatever their number.
+        (SubtitleForm::Copy, None) => {
+            let mut args = vec!["-map".to_string(), "1:s?".to_string()];
+            for k in dropped {
+                args.extend(["-map".to_string(), format!("-1:s:{k}?")]);
+            }
+            args.extend(["-c:s".to_string(), "copy".to_string()]);
+            SubtitleMapping { own_input: false, args }
+        }
+        (SubtitleForm::Copy, Some(c)) if !c.is_empty() && dropped.is_empty() => SubtitleMapping {
             own_input: true,
             args: vec!["-map".into(), format!("{input}:s?"), "-c:s".into(), "copy".into()],
         },
+        (SubtitleForm::Copy, Some(c)) if !c.is_empty() => {
+            let mut args = Vec::new();
+            for k in (0..c.len() as u32).filter(|k| !dropped.contains(k)) {
+                args.extend(["-map".to_string(), format!("{input}:s:{k}")]);
+            }
+            if args.is_empty() {
+                return none;
+            }
+            args.extend(["-c:s".to_string(), "copy".to_string()]);
+            SubtitleMapping { own_input: true, args }
+        }
         (SubtitleForm::MovText, Some(c)) => {
             // mov_text only holds text subtitles. Image-based subs (PGS/VobSub
             // from DVD/Blu-ray rips) cannot be transcoded to mov_text: ffmpeg
@@ -2883,7 +2947,7 @@ pub fn subtitle_mapping(form: SubtitleForm, embed_pending: bool, codecs: Option<
             // -22). So only text-based streams are mapped.
             let mut args = Vec::new();
             for (k, codec) in c.iter().enumerate() {
-                if PipelineExecutor::is_text_subtitle(codec) {
+                if PipelineExecutor::is_text_subtitle(codec) && !dropped.contains(&(k as u32)) {
                     args.extend(["-map".to_string(), format!("{input}:s:{k}")]);
                 }
             }
@@ -3503,6 +3567,246 @@ mod tests {
 
     const AAC_PRIMING: EncoderPriming = EncoderPriming { secs: 1024.0 / 48000.0 };
 
+    // ------------------------------------------------------------------
+    // Track selection (task #185)
+    // ------------------------------------------------------------------
+
+    /// A job whose source has `codecs` audio streams and `subs` subtitle
+    /// streams, in `container`, with `mode`.
+    fn tracks_job(container: ContainerFormat, mode: AudioMode, codecs: &[&str], subs: usize) -> VideoJob {
+        let mut job = create_test_job(&format!("/tmp/out.{}", container.extension()));
+        job.input_frame_rate = Some(25.0);
+        job.encoding_settings.container = container;
+        job.encoding_settings.codec = VideoCodec::FFV1;
+        job.encoding_settings.audio_mode = mode;
+        job.encoding_settings.audio_codec = AudioCodec::Aac;
+        let mut m = crate::source_model::sample_model();
+        m.audio_streams = codecs
+            .iter()
+            .enumerate()
+            .map(|(i, c)| crate::source_model::AudioStreamFacts {
+                index: i as u32 + 1,
+                codec: Some((*c).into()),
+                sample_rate: Some(48000),
+                channels: Some(2),
+                ..Default::default()
+            })
+            .collect();
+        m.subtitle_streams = (0..subs)
+            .map(|i| crate::source_model::SubtitleStreamFacts { index: (codecs.len() + 1 + i) as u32, codec: Some("subrip".into()), ..Default::default() })
+            .collect();
+        job.source = Some(m);
+        job
+    }
+
+    fn override_mode(job: &mut VideoJob, stream: u32, mode: AudioMode) {
+        job.audio_stream_modes.push(crate::models::AudioStreamMode { stream, mode });
+    }
+
+    /// Nothing selected, nothing changed: the selection's absence is the old
+    /// job exactly, and a selection that keeps everything in one mode
+    /// normalises to it.
+    #[test]
+    fn track_selection_that_changes_nothing_keeps_the_arguments() {
+        for container in [ContainerFormat::Mkv, ContainerFormat::Mp4, ContainerFormat::Avi] {
+            for mode in [AudioMode::Passthrough, AudioMode::Convert] {
+                let plain = tracks_job(container, mode, &["aac", "ac3"], 0);
+                let before = build_ffmpeg_args_with_priming(&plain, Some(AAC_PRIMING));
+                let mut same = plain.clone();
+                override_mode(&mut same, 0, mode);
+                override_mode(&mut same, 1, mode);
+                assert!(same.apply_track_selection().is_empty());
+                assert!(same.audio_stream_modes.is_empty());
+                assert_eq!(build_ffmpeg_args_with_priming(&same, Some(AAC_PRIMING)), before, "{container:?} {mode:?}");
+                // Every stream overridden to the other mode is that mode.
+                let other = if mode == AudioMode::Convert { AudioMode::Passthrough } else { AudioMode::Convert };
+                let mut flipped = plain.clone();
+                override_mode(&mut flipped, 0, other);
+                override_mode(&mut flipped, 1, other);
+                flipped.apply_track_selection();
+                assert_eq!(flipped.encoding_settings.audio_mode, other);
+                assert!(flipped.audio_stream_modes.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn track_selection_normalises_once() {
+        let mut job = tracks_job(ContainerFormat::Mkv, AudioMode::Passthrough, &["aac", "ac3", "dts"], 2);
+        job.dropped_audio_streams = vec![9, 1, 1];
+        job.dropped_subtitle_streams = vec![1, 5];
+        override_mode(&mut job, 1, AudioMode::Convert); // dropped: goes
+        override_mode(&mut job, 2, AudioMode::Convert);
+        override_mode(&mut job, 0, AudioMode::Passthrough); // the job's mode: goes
+        assert!(job.apply_track_selection().is_empty());
+        assert_eq!(job.dropped_audio_streams, vec![1]);
+        assert_eq!(job.dropped_subtitle_streams, vec![1]);
+        assert_eq!(job.audio_stream_modes, vec![crate::models::AudioStreamMode { stream: 2, mode: AudioMode::Convert }]);
+        assert!(job.mixes_audio_modes());
+        assert_eq!(job.audio_mode_of(0), AudioMode::Passthrough);
+        assert_eq!(job.audio_mode_of(2), AudioMode::Convert);
+
+        // Every audio stream left out: silent.
+        let mut silent = tracks_job(ContainerFormat::Mkv, AudioMode::Passthrough, &["aac", "ac3"], 0);
+        silent.dropped_audio_streams = vec![0, 1];
+        assert_eq!(silent.apply_track_selection().len(), 1);
+        assert_eq!(silent.encoding_settings.audio_mode, AudioMode::None);
+        assert!(build_ffmpeg_args_for_test(&silent).contains(&"-an".to_string()));
+
+        // No model: the streams are unknown, so everything is kept.
+        let mut blind = tracks_job(ContainerFormat::Mkv, AudioMode::Passthrough, &["aac"], 0);
+        blind.source = None;
+        blind.dropped_audio_streams = vec![0];
+        assert_eq!(blind.apply_track_selection().len(), 1);
+        assert!(blind.dropped_audio_streams.is_empty());
+        assert_eq!(blind.encoding_settings.audio_mode, AudioMode::Passthrough);
+    }
+
+    /// The restored stream is never left out: the rendered track replaces it.
+    #[test]
+    fn track_selection_keeps_the_restored_stream() {
+        let mut job = tracks_job(ContainerFormat::Mkv, AudioMode::Passthrough, &["aac", "ac3"], 0);
+        let mut pipeline = crate::models::ProcessingPipeline::default();
+        pipeline.audio.enabled = true;
+        pipeline.audio.stream_index = 1;
+        pipeline.audio.declip = true;
+        assert!(pipeline.audio.has_effect());
+        job.processing_pipeline = Some(pipeline);
+        job.dropped_audio_streams = vec![0, 1];
+        let notes = job.apply_track_selection();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(job.dropped_audio_streams, vec![0]);
+        assert_eq!(job.encoding_settings.audio_mode, AudioMode::Passthrough);
+    }
+
+    #[test]
+    fn dropped_audio_streams_are_not_mapped() {
+        let mut job = tracks_job(ContainerFormat::Mkv, AudioMode::Passthrough, &["aac", "ac3", "flac"], 0);
+        job.dropped_audio_streams = vec![1];
+        job.apply_track_selection();
+        let a = build_ffmpeg_args_for_test(&job).join(" ");
+        assert!(a.contains("-map 1:a:0 -map 1:a:2 -map_metadata:s:a:0 1:s:a:0 -map_metadata:s:a:1 1:s:a:2"), "{a}");
+        assert!(!a.contains("1:a?") && !a.contains("1:a:1 "), "{a}");
+        assert!(a.contains("-c:a copy"), "{a}");
+
+        // With a restored track: the others beside it, less the dropped one.
+        let t = audio_restoration::RestoredTrack { path: "r.wav".into(), stream: 2, source_streams: 3 };
+        let m = audio_restoration::encode_map_args(&job, Some(&t), 3, None, None, None).join(" ");
+        assert_eq!(m, "-map 3:a:0 -map 1:a:0 -map_metadata:s:a:0 1:s:a:2 -map_metadata:s:a:1 1:s:a:0");
+    }
+
+    /// Copy and Convert in MKV/MP4: one input, each stream named, the gap
+    /// fill on the converted one only (ffmpeg refuses a filter on a copy).
+    #[test]
+    fn mixed_modes_name_every_stream() {
+        for container in [ContainerFormat::Mkv, ContainerFormat::Mp4] {
+            let mut job = tracks_job(container, AudioMode::Passthrough, &["aac", "dts"], 0);
+            override_mode(&mut job, 1, AudioMode::Convert);
+            job.apply_track_selection();
+            assert!(job.mixes_audio_modes());
+            let a = build_ffmpeg_args_with_priming(&job, Some(AAC_PRIMING)).join(" ");
+            let kbps = job.encoding_settings.audio_quality.bitrate();
+            assert!(a.contains("-map 1:a:0 -map 1:a:1 "), "{a}");
+            assert!(a.contains(&format!("-c:a:0 copy -c:a:1 aac -b:a:1 {kbps}k")), "{a}");
+            assert!(a.contains(&format!("-filter:a:1 {}", audio_restoration::ENCODE_GAP_FILL)), "{a}");
+            assert!(!a.contains("-af ") && !a.contains("-c:a copy"), "{a}");
+            assert!(!a.contains("-avoid_negative_ts"), "no priming outside AVI: {a}");
+            assert_eq!(input_count(&build_ffmpeg_args_for_test(&job)), 2, "{a}");
+        }
+    }
+
+    /// Into AVI the converted streams are read late by the encoder's priming
+    /// from an input of their own; the copied ones keep input 1's seek.
+    #[test]
+    fn mixed_modes_into_avi_read_converted_streams_late() {
+        let mut job = tracks_job(ContainerFormat::Avi, AudioMode::Passthrough, &["mp3", "pcm_s16le"], 0);
+        override_mode(&mut job, 1, AudioMode::Convert);
+        job.apply_track_selection();
+        assert!(audio_restoration::needs_priming_shift(&job));
+        let args = build_ffmpeg_args_with_priming(&job, Some(AAC_PRIMING));
+        let a = args.join(" ");
+        let p = crate::source_decode::seek_arg(AAC_PRIMING.secs);
+        assert!(a.contains(&format!("-i - -i input.mp4 -ss {p} -i input.mp4 ")), "{a}");
+        assert!(a.contains("-map 1:a:0 -map 2:a:1 "), "{a}");
+        assert!(a.contains("-c:a:0 copy -c:a:1 aac"), "{a}");
+        assert!(a.contains("-avoid_negative_ts disabled"), "{a}");
+
+        // Trimmed: input 1 seeks to the in-point and the copy is cut there.
+        job.start_frame = Some(20);
+        job.end_frame = Some(61);
+        assert!(audio_restoration::needs_sound_cut(&job, None));
+        let cut = SoundCut { streams: vec![CutStreamForTest::packet(), CutStreamForTest::exact()], half_packet: 0.0, half_any_packet: 0.0, head_before_start: vec![] };
+        TEST_PRIMING.with(|c| *c.borrow_mut() = Some(AAC_PRIMING));
+        let a = build_ffmpeg_args_with_sound_cut(&job, Some(cut)).join(" ");
+        TEST_PRIMING.with(|c| *c.borrow_mut() = None);
+        let start = job.source_audio_start();
+        assert!(a.contains(&format!("-ss {start:.6} -i input.mp4 ")), "{a}");
+        let late = crate::source_decode::seek_arg(start + AAC_PRIMING.secs);
+        assert!(a.contains(&format!("-ss {late} -i input.mp4")), "{a}");
+        // Stream 0 (MP3) from the packet input (2), stream 1 converted (3).
+        assert!(a.contains("-map 2:a:0 -map 3:a:1 "), "{a}");
+        assert!(a.contains("-c:a:0 copy -c:a:1 aac"), "{a}");
+        assert!(a.contains("-copypriorss:a 0"), "{a}");
+    }
+
+    struct CutStreamForTest;
+    impl CutStreamForTest {
+        fn packet() -> audio_restoration::CutStream {
+            audio_restoration::CutStream::Packet
+        }
+        fn exact() -> audio_restoration::CutStream {
+            audio_restoration::CutStream::Exact("pcm_s16le")
+        }
+    }
+
+    /// A restored track's own mode decides its codec in a mixed job.
+    #[test]
+    fn a_restored_track_takes_its_own_mode() {
+        let mut job = tracks_job(ContainerFormat::Mp4, AudioMode::Passthrough, &["aac", "ac3"], 0);
+        override_mode(&mut job, 1, AudioMode::Convert);
+        job.apply_track_selection();
+        let t = audio_restoration::RestoredTrack { path: "r.wav".into(), stream: 0, source_streams: 2 };
+        let kbps = job.encoding_settings.audio_quality.bitrate();
+        assert_eq!(
+            audio_restoration::encode_codec_args(&job, Some(&t), None).join(" "),
+            format!("-c:a:0 aac -b:a:0 {kbps}k -c:a:1 aac -b:a:1 {kbps}k"),
+        );
+        // A copied restored track into AVI is 24-bit PCM and reads no priming.
+        let mut avi = tracks_job(ContainerFormat::Avi, AudioMode::Passthrough, &["aac", "ac3"], 0);
+        override_mode(&mut avi, 1, AudioMode::Convert);
+        avi.apply_track_selection();
+        assert!(audio_restoration::encode_codec_args(&avi, Some(&t), None).join(" ").starts_with("-c:a:0 pcm_s24le -c:a:1 aac"));
+        assert!(audio_restoration::restored_input_priming(&avi, Some(&t), Some(&AAC_PRIMING)).is_none());
+        let conv = audio_restoration::RestoredTrack { stream: 1, ..t };
+        assert!(audio_restoration::restored_input_priming(&avi, Some(&conv), Some(&AAC_PRIMING)).is_some());
+    }
+
+    #[test]
+    fn dropped_subtitle_streams_are_not_mapped() {
+        let c: Vec<String> = ["subrip", "hdmv_pgs_subtitle", "ass"].iter().map(|s| s.to_string()).collect();
+        let m = subtitle_mapping(SubtitleForm::Copy, false, Some(&c), 4, &[1]);
+        assert!(m.own_input);
+        assert_eq!(m.args.join(" "), "-map 4:s:0 -map 4:s:2 -c:s copy");
+        assert_eq!(subtitle_mapping(SubtitleForm::Copy, false, Some(&c), 4, &[0, 1, 2]).args, Vec::<String>::new());
+        let mov = subtitle_mapping(SubtitleForm::MovText, false, Some(&c), 3, &[0]);
+        assert_eq!(mov.args.join(" "), "-map 3:s:2 -c:s mov_text");
+        let failed = subtitle_mapping(SubtitleForm::Copy, false, None, 3, &[1]);
+        assert!(!failed.own_input);
+        assert_eq!(failed.args.join(" "), "-map 1:s? -map -1:s:1? -c:s copy");
+    }
+
+    /// The copy check in main.rs asks about copied streams only, and the
+    /// Convert codec check only when some stream converts.
+    #[test]
+    fn container_checks_follow_each_streams_mode() {
+        let mut job = tracks_job(ContainerFormat::Avi, AudioMode::Passthrough, &["aac", "opus"], 0);
+        job.encoding_settings.audio_codec = AudioCodec::Opus;
+        assert!(job.audio_container_problem().is_none(), "nothing converts");
+        override_mode(&mut job, 1, AudioMode::Convert);
+        job.apply_track_selection();
+        assert!(job.audio_container_problem().is_some(), "Opus can't go into AVI");
+    }
+
     fn convert_avi_job() -> VideoJob {
         let mut job = avi_trim_job(ContainerFormat::Avi);
         job.start_frame = None;
@@ -3545,6 +3849,7 @@ mod tests {
             channel_layout: None,
             bit_rate: None,
             start_time: Some(lead),
+            ..Default::default()
         }];
         job.source = Some(m);
         job
@@ -3965,16 +4270,16 @@ mod tests {
         let body = &body[..body.find("\n    }\n").expect("end of builder")];
         let file = body.find("comment_file.input_args()").expect("metadata file input");
         let track = body
-            .find("audio_restoration::encode_input_args(self.restored_audio.as_ref(), self.encoder_priming.as_ref())")
+            .find("audio_restoration::encode_input_args(self.restored_audio.as_ref(), restored_priming)")
             .expect("restored track input");
         assert!(file < track, "the restored track must be input 3, after the metadata file");
-        assert!(body.contains("audio_restoration::encode_map_args(settings, self.restored_audio.as_ref(), 3, sound, cut)"));
+        assert!(body.contains("audio_restoration::encode_map_args(job, self.restored_audio.as_ref(), 3, sound, cut, convert_input)"));
         let copy = body
-            .find("args.extend(sound_copy_input_args(job, self.sound_copy.as_ref(), self.encoder_priming.as_ref()));")
+            .find("args.extend(sound_copy_input_args(job, self.sound_copy.as_ref(), audio_restoration::copy_input_priming(job, self.encoder_priming.as_ref())));")
             .expect("sound copy input");
         assert!(track < copy, "the sound copy comes after the restored track");
         assert!(body.contains("sound_copy_input(self.sound_copy.as_ref(), self.restored_audio.is_some())"));
-        assert!(body.contains("audio_restoration::encode_codec_args(settings, self.restored_audio.as_ref(), self.sound_cut.as_ref())"));
+        assert!(body.contains("audio_restoration::encode_codec_args(job, self.restored_audio.as_ref(), self.sound_cut.as_ref())"));
         let cut = body
             .find("args.extend(sound_cut_input_args(job, self.sound_copy.as_ref(), self.sound_cut.as_ref()));")
             .expect("sound cut input");
@@ -4028,7 +4333,7 @@ mod tests {
         let body = &src[start..];
         let body = &body[..body.find("\n    }\n").expect("end of builder")];
         let seek = body
-            .find("let source_seek = source_audio_input_seek(job, self.encoder_priming.as_ref());\n        args.extend(source_seek.iter().cloned());")
+            .find("let source_seek = source_audio_input_seek(job, audio_restoration::copy_input_priming(job, self.encoder_priming.as_ref()));\n        args.extend(source_seek.iter().cloned());")
             .expect("audio seek");
         let input = body.find(r#"args.extend(["-i".to_string(), job.input_path.clone()]);"#).unwrap();
         assert!(seek < input, "the sound's seek is an input option of the source");
@@ -4058,18 +4363,25 @@ mod tests {
         // does, later by the encoder's priming when one applies (tests set it
         // through `TEST_PRIMING`).
         let priming = TEST_PRIMING.with(|p| *p.borrow());
-        args.extend(source_audio_input_seek(job, priming.as_ref()));
+        let copy_priming = audio_restoration::copy_input_priming(job, priming.as_ref());
+        args.extend(source_audio_input_seek(job, copy_priming));
         args.extend(["-i".to_string(), job.input_path.clone()]);
 
         // Input 2: the sound copy, when the job needs one (mirrors
         // build_ffmpeg_args; tests set it through `TEST_SOUND_COPY`).
         let copy = TEST_SOUND_COPY.with(|c| c.borrow().clone());
-        args.extend(sound_copy_input_args(job, copy.as_ref(), priming.as_ref()));
+        args.extend(sound_copy_input_args(job, copy.as_ref(), copy_priming));
 
         // Next: the sound cut's packet input (mirrors build_ffmpeg_args; tests
         // set the cut through `TEST_SOUND_CUT`). Index 2 + the copy here.
         let sound_cut = TEST_SOUND_CUT.with(|c| c.borrow().clone());
         args.extend(sound_cut_input_args(job, copy.as_ref(), sound_cut.as_ref()));
+
+        // Next: the converted streams' own input in a job mixing Copy and
+        // Convert into AVI (mirrors build_ffmpeg_args, task #185).
+        let convert = convert_input_args(job, copy.as_ref(), None, priming.as_ref());
+        let convert_input = (!convert.is_empty()).then(|| input_count(&args));
+        args.extend(convert);
 
         // Progress output to temp file
         args.extend(["-progress".to_string(), "/tmp/test_progress.txt".to_string()]);
@@ -4090,7 +4402,7 @@ mod tests {
         args.extend(["-map".to_string(), "0:v".to_string()]);
         let sound = TEST_SOUND_COPY.with(|c| c.borrow().clone());
         let cut = sound_cut.as_ref().map(|c| (c, 2 + usize::from(copy.is_some())));
-        args.extend(audio_restoration::encode_map_args(settings, None, 2, sound.as_ref().map(|c| (2, c.streams)), cut));
+        args.extend(audio_restoration::encode_map_args(job, None, 2, sound.as_ref().map(|c| (2, c.streams)), cut, convert_input));
 
         // Video codec
         args.extend(["-c:v".to_string(), settings.codec.ffmpeg_codec().to_string()]);
@@ -4130,7 +4442,7 @@ mod tests {
         args.extend(job.output_color_metadata().to_ffmpeg_output_args());
 
         // Audio handling (mirrors build_ffmpeg_args; no restored track here).
-        args.extend(audio_restoration::encode_codec_args(settings, None, sound_cut.as_ref()));
+        args.extend(audio_restoration::encode_codec_args(job, None, sound_cut.as_ref()));
         args.extend(audio_restoration::late_pcm_pad_args(job, None, sound_cut.as_ref()));
         args.extend(audio_restoration::encode_audio_filter(job, None).0);
 
@@ -4310,6 +4622,9 @@ mod tests {
             source: None,
             preview_clip: false,
             preview_delivered_codec: None,
+            dropped_audio_streams: vec![],
+            dropped_subtitle_streams: vec![],
+            audio_stream_modes: vec![],
         }
     }
 
@@ -5826,15 +6141,15 @@ mod tests {
     #[test]
     fn matroska_subtitles_come_from_their_own_input() {
         let c = codecs(&["subrip", "hdmv_pgs_subtitle"]);
-        let m = subtitle_mapping(SubtitleForm::Copy, false, Some(&c), 4);
+        let m = subtitle_mapping(SubtitleForm::Copy, false, Some(&c), 4, &[]);
         assert!(m.own_input);
         assert_eq!(m.args, ["-map", "4:s?", "-c:s", "copy"]);
         // A transcript to embed later doesn't change what Matroska copies.
-        assert_eq!(subtitle_mapping(SubtitleForm::Copy, true, Some(&c), 4), m);
+        assert_eq!(subtitle_mapping(SubtitleForm::Copy, true, Some(&c), 4, &[]), m);
         // The index is whatever the caller counted: it moves with the
         // restored track, the sound copy and the sound cut.
         for input in [3, 5, 6] {
-            assert_eq!(subtitle_mapping(SubtitleForm::Copy, false, Some(&c), input).args[1], format!("{input}:s?"));
+            assert_eq!(subtitle_mapping(SubtitleForm::Copy, false, Some(&c), input, &[]).args[1], format!("{input}:s?"));
         }
     }
 
@@ -5843,7 +6158,7 @@ mod tests {
     #[test]
     fn a_source_without_subtitles_adds_no_input() {
         for form in [SubtitleForm::Copy, SubtitleForm::MovText, SubtitleForm::None] {
-            let m = subtitle_mapping(form, false, Some(&[]), 3);
+            let m = subtitle_mapping(form, false, Some(&[]), 3, &[]);
             assert_eq!(m, SubtitleMapping { own_input: false, args: vec![] }, "{form:?}");
         }
     }
@@ -5852,9 +6167,9 @@ mod tests {
     /// not cost the user their subtitles) and maps none into MP4/MOV.
     #[test]
     fn a_failed_subtitle_probe_keeps_the_old_mapping() {
-        let mkv = subtitle_mapping(SubtitleForm::Copy, false, None, 3);
+        let mkv = subtitle_mapping(SubtitleForm::Copy, false, None, 3, &[]);
         assert_eq!(mkv, SubtitleMapping { own_input: false, args: codecs(&["-map", "1:s?", "-c:s", "copy"]) });
-        assert_eq!(subtitle_mapping(SubtitleForm::MovText, false, None, 3).args, Vec::<String>::new());
+        assert_eq!(subtitle_mapping(SubtitleForm::MovText, false, None, 3, &[]).args, Vec::<String>::new());
     }
 
     /// MP4/MOV take text subtitles only, as mov_text, from their own input;
@@ -5863,15 +6178,15 @@ mod tests {
     #[test]
     fn mov_text_subtitles_come_from_their_own_input() {
         let c = codecs(&["hdmv_pgs_subtitle", "subrip", "ass"]);
-        let m = subtitle_mapping(SubtitleForm::MovText, false, Some(&c), 3);
+        let m = subtitle_mapping(SubtitleForm::MovText, false, Some(&c), 3, &[]);
         assert!(m.own_input);
         assert_eq!(m.args, ["-map", "3:s:1", "-map", "3:s:2", "-c:s", "mov_text"]);
         let images = codecs(&["dvd_subtitle"]);
-        assert!(!subtitle_mapping(SubtitleForm::MovText, false, Some(&images), 3).own_input);
+        assert!(!subtitle_mapping(SubtitleForm::MovText, false, Some(&images), 3, &[]).own_input);
         assert!(!subtitle_mapping_probes(SubtitleForm::MovText, true));
-        assert!(subtitle_mapping(SubtitleForm::MovText, true, Some(&c), 3).args.is_empty());
+        assert!(subtitle_mapping(SubtitleForm::MovText, true, Some(&c), 3, &[]).args.is_empty());
         assert!(!subtitle_mapping_probes(SubtitleForm::None, false));
-        assert!(subtitle_mapping(SubtitleForm::None, false, Some(&c), 3).args.is_empty());
+        assert!(subtitle_mapping(SubtitleForm::None, false, Some(&c), 3, &[]).args.is_empty());
     }
 
     /// The subtitle input is seeked exactly as input 1, so every cue keeps

@@ -213,6 +213,20 @@ impl SubtitleGenerator {
         self.embed_subtitles(&video.to_string_lossy(), srt_path, video, &on_cancel)
     }
 
+    /// How many subtitle streams `video_path` has; `None` when ffprobe fails.
+    fn subtitle_stream_count(&self, video_path: &str) -> Option<u32> {
+        let ffprobe_path = self.deps.ffprobe_path().ok()?;
+        let output = Command::new(&ffprobe_path)
+            .args(["-v", "quiet", "-select_streams", "s", "-show_entries", "stream=index", "-of", "csv=p=0", video_path])
+            .envs(self.deps.build_environment())
+            .output()
+            .ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).lines().filter(|l| !l.trim().is_empty()).count() as u32)
+    }
+
     fn has_audio_track(&self, video_path: &str) -> Result<bool> {
         let ffprobe_path = self.deps.ffprobe_path()?;
         let env = self.deps.build_environment();
@@ -468,12 +482,16 @@ impl SubtitleGenerator {
             &comment_metadata::output_comment(existing_comment.as_deref()),
         )?;
 
+        // Every stream the video has is kept (task #185): without maps ffmpeg
+        // kept one audio and one subtitle stream.
+        let existing = self.subtitle_stream_count(source_video);
         let mut child = Command::new(&ffmpeg_path)
             .args(["-i", source_video, "-i", &srt_path.to_string_lossy()])
             .args(comment_file.input_args())
             .args(CommentFile::map_args(2))
             .args(["-map_metadata:g", "0"])
-            .args(["-c", "copy", "-c:s", sub_codec, "-y", &output_str])
+            .args(mux_stream_args(existing, sub_codec))
+            .args(["-y", &output_str])
             .envs(&env)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -522,6 +540,25 @@ impl SubtitleGenerator {
     }
 }
 
+/// The subtitle mux's maps and codecs: every video, audio and subtitle
+/// stream of the video (input 0) copied, then the transcript (input 1) as
+/// `sub_codec` after the `existing` subtitle streams, so a copied PGS track
+/// is never re-encoded as text and no track is lost (task #185: without
+/// maps, ffmpeg kept one audio and one subtitle stream). When the count is
+/// unknown (a failed probe), every subtitle stream gets `sub_codec`, as
+/// before.
+pub fn mux_stream_args(existing: Option<u32>, sub_codec: &str) -> Vec<String> {
+    let mut args: Vec<String> = ["-map", "0:v", "-map", "0:a?", "-map", "0:s?", "-map", "1:0", "-c", "copy"]
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+    match existing {
+        Some(n) => args.extend([format!("-c:s:{n}"), sub_codec.to_string()]),
+        None => args.extend(["-c:s".to_string(), sub_codec.to_string()]),
+    }
+    args
+}
+
 /// The span of the source's sound to transcribe: where it starts and how a
 /// decode reaches it (`VideoJob::sound_seek`), and how long it is (`None` to
 /// the end).
@@ -534,6 +571,10 @@ pub struct AudioWindow {
     /// to its place ([`LATE_START_PAD`]), or every cue would come early by
     /// the gap.
     pub pad_late_start: bool,
+    /// The source audio stream to hear (`a:N`), when Track selection leaves
+    /// one out (task #185): the first one the output keeps. `None`: ffmpeg's
+    /// own choice, as before.
+    pub stream: Option<u32>,
 }
 
 /// The extraction's filter for [`AudioWindow::pad_late_start`]: the sound's
@@ -557,6 +598,9 @@ fn extract_audio_args(video_path: &str, window: Option<AudioWindow>, wav: &Path)
     if let SoundSeek::Skip(start) = seek {
         args.extend(["-ss".to_string(), format!("{start:.6}")]);
     }
+    if let Some(k) = window.and_then(|w| w.stream) {
+        args.extend(["-map".to_string(), format!("0:a:{k}")]);
+    }
     if window.is_some_and(|w| w.pad_late_start) {
         args.extend(["-af".to_string(), LATE_START_PAD.to_string()]);
     }
@@ -579,6 +623,24 @@ fn extract_audio_args(video_path: &str, window: Option<AudioWindow>, wav: &Path)
 mod tests {
     use super::*;
 
+    /// Task #185: the transcript hears the first kept stream.
+    #[test]
+    fn a_chosen_stream_is_mapped() {
+        let a = args(Some(AudioWindow { seek: SoundSeek::None, duration: None, pad_late_start: false, stream: Some(2) }));
+        assert_eq!(a[..4], ["-i", "in.avi", "-map", "0:a:2"]);
+    }
+
+    /// Task #185: the mux keeps every stream and names the codec of the new
+    /// subtitle stream only.
+    #[test]
+    fn the_mux_keeps_every_stream() {
+        let a = mux_stream_args(Some(2), "srt").join(" ");
+        assert_eq!(a, "-map 0:v -map 0:a? -map 0:s? -map 1:0 -c copy -c:s:2 srt");
+        assert_eq!(mux_stream_args(Some(0), "mov_text").last().unwrap(), "mov_text");
+        assert!(mux_stream_args(Some(0), "mov_text").contains(&"-c:s:0".to_string()));
+        assert!(mux_stream_args(None, "srt").join(" ").ends_with("-c copy -c:s srt"));
+    }
+
     fn args(window: Option<AudioWindow>) -> Vec<String> {
         extract_audio_args("in.avi", window, Path::new("out.wav"))
     }
@@ -591,14 +653,15 @@ mod tests {
 
     #[test]
     fn an_input_seek_goes_before_the_input() {
-        let a = args(Some(AudioWindow { seek: SoundSeek::Input(1.5), duration: Some(2.0), pad_late_start: false }));
+        let a = args(Some(AudioWindow { seek: SoundSeek::Input(1.5), duration: Some(2.0), pad_late_start: false, stream: None }));
+        assert!(!a.contains(&"-map".to_string()), "no map unless Track selection picks a stream");
         assert_eq!(a[..6], ["-ss", "1.500000", "-i", "in.avi", "-t", "2.000000"]);
     }
 
     #[test]
     fn a_skip_goes_after_the_input() {
         // Rule 9: a delayed AVI trimmed at frame 2.
-        let a = args(Some(AudioWindow { seek: SoundSeek::Skip(0.066733), duration: Some(2.0), pad_late_start: false }));
+        let a = args(Some(AudioWindow { seek: SoundSeek::Skip(0.066733), duration: Some(2.0), pad_late_start: false, stream: None }));
         assert_eq!(a[..6], ["-i", "in.avi", "-ss", "0.066733", "-t", "2.000000"]);
     }
 
@@ -606,12 +669,12 @@ mod tests {
     /// place, after any seek; nothing else gets a filter.
     #[test]
     fn a_late_sound_is_padded_to_its_place() {
-        let a = args(Some(AudioWindow { seek: SoundSeek::None, duration: None, pad_late_start: true }));
+        let a = args(Some(AudioWindow { seek: SoundSeek::None, duration: None, pad_late_start: true, stream: None }));
         assert_eq!(a[..4], ["-i", "in.avi", "-af", LATE_START_PAD]);
-        let a = args(Some(AudioWindow { seek: SoundSeek::Input(0.08), duration: Some(2.0), pad_late_start: true }));
+        let a = args(Some(AudioWindow { seek: SoundSeek::Input(0.08), duration: Some(2.0), pad_late_start: true, stream: None }));
         assert_eq!(a[..8], ["-ss", "0.080000", "-i", "in.avi", "-af", LATE_START_PAD, "-t", "2.000000"]);
         for seek in [SoundSeek::None, SoundSeek::Input(1.5), SoundSeek::Skip(0.06)] {
-            let a = args(Some(AudioWindow { seek, duration: Some(2.0), pad_late_start: false }));
+            let a = args(Some(AudioWindow { seek, duration: Some(2.0), pad_late_start: false, stream: None }));
             assert!(!a.contains(&"-af".to_string()), "{a:?}");
         }
     }

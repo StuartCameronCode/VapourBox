@@ -173,6 +173,33 @@ pub struct VideoJob {
     #[serde(skip)]
     pub preview_delivered_codec: Option<VideoCodec>,
 
+    /// Source audio streams (type-relative, `a:N`) the output leaves out
+    /// (Track selection, task #185). Per video, never per preset, like
+    /// `pitch_factors_path`. Empty: every stream, as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped_audio_streams: Vec<u32>,
+
+    /// Source subtitle streams (`s:N`) the output leaves out (task #185).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped_subtitle_streams: Vec<u32>,
+
+    /// Per audio stream, Copy (`passthrough`) or Convert where it differs
+    /// from `encoding_settings.audio_mode` (task #185, issue #293). After
+    /// [`Self::apply_track_selection`] it is empty unless the carried streams
+    /// really mix the two, so every uniform job keeps its arguments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_stream_modes: Vec<AudioStreamMode>,
+}
+
+/// One audio stream's own mode (Track selection, task #185).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioStreamMode {
+    /// The source audio stream (`a:N`).
+    pub stream: u32,
+    /// `passthrough` (copy) or `convert`; `none` is not a stream's mode
+    /// (dropping is `dropped_audio_streams`) and is ignored.
+    pub mode: AudioMode,
 }
 
 /// The preview clip's x264 preset and CRF (task #169). Quality matters more
@@ -181,6 +208,149 @@ pub const PREVIEW_CLIP_PRESET: &str = "veryfast";
 pub const PREVIEW_CLIP_CRF: i32 = 14;
 
 impl VideoJob {
+    /// How many audio streams the source has, from its model.
+    pub fn source_audio_stream_count(&self) -> Option<u32> {
+        self.source.as_ref().map(|m| m.audio_streams.len() as u32)
+    }
+
+    /// The source audio stream Audio Restoration renders, when it runs.
+    pub fn restored_audio_stream(&self) -> Option<u32> {
+        let audio = self.effective_pipeline().audio;
+        (audio.enabled && audio.has_effect()).then_some(audio.stream_index)
+    }
+
+    /// Whether the output carries source audio stream `k` (Track selection).
+    pub fn keeps_audio_stream(&self, k: u32) -> bool {
+        self.encoding_settings.audio_mode != AudioMode::None && !self.dropped_audio_streams.contains(&k)
+    }
+
+    /// Whether the output carries source subtitle stream `k`.
+    pub fn keeps_subtitle_stream(&self, k: u32) -> bool {
+        !self.dropped_subtitle_streams.contains(&k)
+    }
+
+    /// Source audio stream `k`'s mode: its own (Track selection) or the
+    /// job's. `None` when the job writes no audio.
+    pub fn audio_mode_of(&self, k: u32) -> AudioMode {
+        let global = self.encoding_settings.audio_mode;
+        if global == AudioMode::None {
+            return AudioMode::None;
+        }
+        self.audio_stream_modes
+            .iter()
+            .find(|m| m.stream == k && m.mode != AudioMode::None)
+            .map_or(global, |m| m.mode)
+    }
+
+    /// Whether the carried audio streams mix Copy and Convert (task #185).
+    /// Only after [`Self::apply_track_selection`]: it leaves overrides only
+    /// in a job that really mixes them.
+    pub fn mixes_audio_modes(&self) -> bool {
+        self.encoding_settings.audio_mode != AudioMode::None && !self.audio_stream_modes.is_empty()
+    }
+
+    /// Whether any audio stream is converted (the job's mode, or a stream's).
+    pub fn converts_audio(&self) -> bool {
+        match self.encoding_settings.audio_mode {
+            AudioMode::Convert => true,
+            AudioMode::Passthrough => self.audio_stream_modes.iter().any(|m| m.mode == AudioMode::Convert),
+            AudioMode::None => false,
+        }
+    }
+
+    /// Whether Track selection leaves anything out or mixes modes, so the
+    /// encoder must map audio stream by stream.
+    pub fn selects_audio_streams(&self) -> bool {
+        !self.dropped_audio_streams.is_empty() || self.mixes_audio_modes()
+    }
+
+    /// A Convert codec the container can't hold, when any stream converts
+    /// (task #39; per stream since task #185).
+    pub fn audio_container_problem(&self) -> Option<String> {
+        if self.converts_audio() {
+            self.encoding_settings.audio_codec.container_problem(self.encoding_settings.container)
+        } else {
+            None
+        }
+    }
+
+    /// Normalise Track selection (task #185) once, before anything reads the
+    /// audio mode, returning a note for the job log about each change:
+    ///
+    /// - With no source model the streams are unknown: the selection is
+    ///   ignored (every stream, as before).
+    /// - Indices past the source's streams, and the restored stream, are
+    ///   never dropped (the rendered track replaces that stream).
+    /// - Every audio stream dropped and none restored: the job is silent
+    ///   (`AudioMode::None`), so every "no sound" rule applies.
+    /// - Overrides equal to the job's mode, or for a stream not carried, go;
+    ///   when every carried stream (the restored one included) has one mode,
+    ///   that becomes the job's mode and no override is left, so a uniform
+    ///   job's arguments are exactly as before.
+    pub fn apply_track_selection(&mut self) -> Vec<String> {
+        let mut notes = Vec::new();
+        if self.dropped_audio_streams.is_empty()
+            && self.dropped_subtitle_streams.is_empty()
+            && self.audio_stream_modes.is_empty()
+        {
+            return notes;
+        }
+        let Some(source) = self.source.as_ref() else {
+            notes.push("Track selection needs the source's track list, which this job has none of: every track is kept.".into());
+            self.dropped_audio_streams.clear();
+            self.dropped_subtitle_streams.clear();
+            self.audio_stream_modes.clear();
+            return notes;
+        };
+        let audio_n = source.audio_streams.len() as u32;
+        let subtitle_n = source.subtitle_streams.len() as u32;
+        self.dropped_audio_streams.retain(|k| *k < audio_n);
+        self.dropped_audio_streams.sort_unstable();
+        self.dropped_audio_streams.dedup();
+        self.dropped_subtitle_streams.retain(|k| *k < subtitle_n);
+        self.dropped_subtitle_streams.sort_unstable();
+        self.dropped_subtitle_streams.dedup();
+        let restored = self.restored_audio_stream().filter(|k| *k < audio_n);
+        if let Some(r) = restored {
+            if self.dropped_audio_streams.contains(&r) {
+                self.dropped_audio_streams.retain(|k| *k != r);
+                notes.push(format!(
+                    "Audio stream {r} is the one Audio Restoration restores, so it is kept although Track selection left it out."
+                ));
+            }
+        }
+        if self.encoding_settings.audio_mode != AudioMode::None
+            && audio_n > 0
+            && restored.is_none()
+            && self.dropped_audio_streams.len() as u32 >= audio_n
+        {
+            self.encoding_settings.audio_mode = AudioMode::None;
+            self.audio_stream_modes.clear();
+            notes.push("Track selection leaves out every audio track: the output has no sound.".into());
+            return notes;
+        }
+        let global = self.encoding_settings.audio_mode;
+        if global == AudioMode::None {
+            self.audio_stream_modes.clear();
+            return notes;
+        }
+        let dropped = self.dropped_audio_streams.clone();
+        self.audio_stream_modes.retain(|m| {
+            m.stream < audio_n && m.mode != AudioMode::None && m.mode != global && !dropped.contains(&m.stream)
+        });
+        self.audio_stream_modes.sort_by_key(|m| m.stream);
+        self.audio_stream_modes.dedup_by_key(|m| m.stream);
+        let carried: Vec<u32> = (0..audio_n).filter(|k| !dropped.contains(k)).collect();
+        let modes: Vec<AudioMode> = carried.iter().map(|k| self.audio_mode_of(*k)).collect();
+        if let Some(first) = modes.first().copied() {
+            if modes.iter().all(|m| *m == first) {
+                self.encoding_settings.audio_mode = first;
+                self.audio_stream_modes.clear();
+            }
+        }
+        notes
+    }
+
     /// The settings a timed preview encodes with (task #169), whatever the
     /// user chose for the real output: libx264 into MKV (Matroska writes as it
     /// goes, so the player window can read the file while it grows), the sound
@@ -207,6 +377,8 @@ impl VideoJob {
             s.audio_codec = AudioCodec::Aac;
             s.audio_quality = AudioQuality::High;
         }
+        // Every stream is converted to AAC; which ones are kept still holds.
+        self.audio_stream_modes.clear();
         self.subtitle_settings = None;
         self.subtitle_only = false;
         self.burn_in_subtitle_path = None;
@@ -1445,6 +1617,8 @@ impl EncodingSettings {
     /// track included, so one check covers them all. Refused whether or not
     /// the source has sound: the settings describe an output that can't exist.
     pub fn audio_container_problem(&self) -> Option<String> {
+        // A job's own check (`VideoJob::audio_container_problem`) also asks
+        // when only some streams convert (Track selection, task #185).
         match self.audio_mode {
             AudioMode::Convert => self.audio_codec.container_problem(self.container),
             AudioMode::Passthrough | AudioMode::None => None,

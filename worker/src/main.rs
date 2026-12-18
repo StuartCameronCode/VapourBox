@@ -1275,20 +1275,23 @@ fn source_timeline(
 }
 
 /// Why the source's sound can't be copied into the job's container, or
-/// `None`. Only under Passthrough; a stream Audio Restoration re-encodes is
-/// not copied. Read from the source model's audio streams; with no model (a
-/// failed probe) it says nothing, and ffmpeg's own error still comes.
+/// `None`. Only streams the output copies: not one Track selection leaves
+/// out or converts (task #185), nor one Audio Restoration re-encodes. Read
+/// from the source model's audio streams; with no model (a failed probe) it
+/// says nothing, and ffmpeg's own error still comes.
 fn audio_copy_problem(job: &VideoJob) -> Option<String> {
-    if job.encoding_settings.audio_mode != models::AudioMode::Passthrough || job.source_has_audio == Some(false) {
+    if job.encoding_settings.audio_mode == models::AudioMode::None || job.source_has_audio == Some(false) {
         return None;
     }
     let streams = &job.source.as_ref()?.audio_streams;
-    let audio = job.effective_pipeline().audio;
-    let restored = (audio.enabled && audio.has_effect()).then_some(audio.stream_index as usize);
+    let restored = job.restored_audio_stream().map(|k| k as usize);
     streams
         .iter()
         .enumerate()
         .filter(|(i, _)| Some(*i) != restored)
+        .filter(|(i, _)| {
+            job.keeps_audio_stream(*i as u32) && job.audio_mode_of(*i as u32) == models::AudioMode::Passthrough
+        })
         .filter_map(|(_, s)| s.codec.as_deref())
         .find_map(|codec| {
             models::audio_copy_problem(
@@ -1326,13 +1329,6 @@ fn run_worker(
         return run_subtitle_only(&job, reporter, cancelled);
     }
 
-    // A Convert codec the container can't hold (a preset saved before the app
-    // filtered the list, an imported job) fails ffmpeg's header write only
-    // after the script and the audio render. Refuse it before any work, in
-    // our words (task #39).
-    if let Some(problem) = job.encoding_settings.audio_container_problem() {
-        anyhow::bail!(problem);
-    }
     // Likewise a video codec FFmpeg can't write to the container (task #49);
     // a pair the app doesn't offer runs, with a note.
     if let Some(problem) = pipeline_executor::container_problem(&job) {
@@ -1361,6 +1357,18 @@ fn run_worker(
     });
     // Its colour format needs the source's pixel format.
     job.apply_preview_clip_format();
+    // Track selection (task #185) needs the source's streams: which are
+    // kept, and whether each is copied or converted.
+    for note in job.apply_track_selection() {
+        reporter.send_log(models::LogLevel::Info, &note);
+    }
+    // A Convert codec the container can't hold (a preset saved before the app
+    // filtered the list, an imported job) fails ffmpeg's header write only
+    // after the script and the audio render. Refuse it before any work, in
+    // our words (task #39); only when some stream converts (task #185).
+    if let Some(problem) = job.audio_container_problem() {
+        anyhow::bail!(problem);
+    }
     // A Passthrough copy the container can't hold (Opus into AVI) fails the
     // header write after all the work; refuse it now (task #49).
     if let Some(problem) = audio_copy_problem(&job) {
@@ -1522,14 +1530,21 @@ fn run_worker(
             // A sound that starts after the picture is padded to its place
             // in the WAV (task #162); the window then exists even untrimmed.
             let pad_late_start = job.late_sound_secs().iter().any(|l| *l > 0.0);
+            // Track selection (task #185): the first stream the output keeps.
+            let stream = if job.dropped_audio_streams.is_empty() {
+                None
+            } else {
+                (0..job.source_audio_stream_count().unwrap_or(0)).find(|k| job.keeps_audio_stream(*k))
+            };
             let source_window = match job.source_audio_window() {
                 Some((start, duration)) => {
-                    Some(subtitle_generator::AudioWindow { seek: job.sound_seek(start), duration, pad_late_start })
+                    Some(subtitle_generator::AudioWindow { seek: job.sound_seek(start), duration, pad_late_start, stream })
                 }
-                None => pad_late_start.then_some(subtitle_generator::AudioWindow {
+                None => (pad_late_start || stream.is_some()).then_some(subtitle_generator::AudioWindow {
                     seek: crate::source_decode::SoundSeek::None,
                     duration: None,
                     pad_late_start,
+                    stream,
                 }),
             };
             let (transcribe_from, window) = match &restored_audio {
