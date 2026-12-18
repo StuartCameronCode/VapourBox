@@ -41,6 +41,7 @@ import '../services/temp_directory_service.dart';
 import '../services/failure_log_writer.dart';
 import '../services/job_runner.dart';
 import '../services/stall_timeout_service.dart';
+import '../services/sleep_guard.dart';
 import '../services/system_shutdown.dart';
 import '../services/timestamp_continuity_service.dart';
 import '../services/worker_manager.dart';
@@ -76,6 +77,14 @@ class MainViewModel extends ChangeNotifier {
   final DvdService _dvdService = DvdService();
   final DiscDetector _discDetector = DiscDetector();
   final SystemShutdown _systemShutdown;
+
+  /// Keeps the computer out of idle sleep while it works unattended
+  /// (issue #322); held and released from [notifyListeners].
+  final SleepGuard _sleepGuard;
+
+  /// Whether this run has already logged that the guard failed, so a failure
+  /// is said once, not on every change.
+  bool _sleepGuardWarned = false;
 
   // Queue state (replaces single-video state)
   final List<QueueItem> _queue = [];
@@ -1092,6 +1101,7 @@ class MainViewModel extends ChangeNotifier {
   MainViewModel({
     JobRunner? runner,
     SystemShutdown? systemShutdown,
+    SleepGuard? sleepGuard,
     Future<NativeResReport> Function(VideoJob job)? nativeResDetector,
     Future<CropDetectReport> Function(VideoJob job)? cropDetector,
     Future<NoiseHaloReport> Function(VideoJob job)? noiseHaloDetector,
@@ -1116,6 +1126,7 @@ class MainViewModel extends ChangeNotifier {
         _fieldOrderDetector = fieldOrderDetector ?? FieldOrderDetector(),
         _continuity = continuityService ?? const TimestampContinuityService(),
         _systemShutdown = systemShutdown ?? PlatformSystemShutdown(),
+        _sleepGuard = sleepGuard ?? PlatformSleepGuard(),
         _detectNative = nativeResDetector ?? WorkerManager.detectNativeResolution,
         _detectCrop = cropDetector ?? WorkerManager.detectCrop,
         _detectNoiseHalo = noiseHaloDetector ?? WorkerManager.detectNoiseHalo {
@@ -2343,6 +2354,7 @@ class MainViewModel extends ChangeNotifier {
 
     _isQueueProcessing = true;
     _currentProcessingIndex = -1;
+    _sleepGuardWarned = false;
     // The queue needs the machine: a timed preview stops encoding (its
     // window keeps what it has).
     unawaited(timedPreview.cancelEncode());
@@ -2373,7 +2385,40 @@ class MainViewModel extends ChangeNotifier {
     if (clipsOf != null && clipsOf != _selectedItemId) {
       unawaited(timedPreview.clearClips());
     }
+    _reconcileSleepGuard();
     super.notifyListeners();
+  }
+
+  /// Whether the computer must stay awake (issue #322): a queue run (the wait
+  /// for a timestamp check included), a cancel finishing its partial file,
+  /// the shutdown countdown (which starts after the run has stopped, and
+  /// would never end in a shutdown if the machine slept), a DVD import.
+  /// Previews, detectors and scans are short, or the user is there.
+  bool get wantsAwake =>
+      _isQueueProcessing ||
+      _state == ProcessingState.cancelling ||
+      _shutdownSecondsLeft != null ||
+      _queue.any((i) => i.status == QueueItemStatus.extracting);
+
+  /// Hold or release the sleep guard to match [wantsAwake]. Every start and
+  /// stop path ends in [notifyListeners], so none can forget it; the guard
+  /// acts only on a change. A failure is logged once a run, never a refusal.
+  void _reconcileSleepGuard() {
+    if (_disposed) return;
+    final awake = wantsAwake;
+    final reason = _isQueueProcessing || _shutdownSecondsLeft != null
+        ? 'VapourBox is processing a video queue'
+        : 'VapourBox is importing a DVD title';
+    unawaited(_sleepGuard.setHeld(awake, reason: reason).then((problem) {
+      if (problem == null || _sleepGuardWarned || _disposed) return;
+      _sleepGuardWarned = true;
+      _logMessages.add(LogMessage(
+        level: LogLevel.warning,
+        message: "Couldn't keep the computer awake ($problem). Turn off "
+            'automatic sleep while the queue runs, or it may stop part-way.',
+      ));
+      notifyListeners();
+    }, onError: (Object e) {}));
   }
 
   /// The timed preview's range from the playhead (task #169), or null when
@@ -3318,6 +3363,9 @@ class MainViewModel extends ChangeNotifier {
     _previewDebounceTimer?.cancel();
     _zoomDebounceTimer?.cancel();
     _shutdownTimer?.cancel();
+    unawaited(_sleepGuard
+        .setHeld(false, reason: '')
+        .then((_) {}, onError: (Object _) {}));
     _workerManager.dispose();
     _previewGenerator.dispose();
     timedPreview.dispose();
