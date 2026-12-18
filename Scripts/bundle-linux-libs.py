@@ -22,7 +22,7 @@ is no proof that another distribution has a library under the same soname:
 libjpeg.so.8 came in through Ubuntu's gdk-pixbuf, and Fedora and Debian
 ship only libjpeg.so.62 (issue #329). The names matched by
 packaging/linux/bundle-libs-always.txt are therefore copied even when
-Flutter's closure has them. Scripts/check-linux-portability.sh checks the
+Flutter's closure has them. Scripts/check-linux-portability.py checks the
 result on other distributions.
 
 Each copied library and each plugin library that needs one gets RUNPATH

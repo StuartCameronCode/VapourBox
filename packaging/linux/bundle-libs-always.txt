@@ -5,7 +5,7 @@
 # List a library here when its soname differs between distributions, or
 # when other distributions don't install it with GTK. Shell-style patterns
 # on the soname; none may also match bundle-libs-exclude.txt.
-# Scripts/check-linux-portability.sh (run by build-linux.yml) finds them.
+# Scripts/check-linux-portability.py (run by build-linux.yml) finds them.
 
 # libjpeg-turbo with the libjpeg 8 ABI. Ubuntu's gdk-pixbuf links it, and
 # mpv needs it directly; Fedora/RHEL and Debian ship only libjpeg.so.62
