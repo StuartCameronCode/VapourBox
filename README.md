@@ -256,6 +256,8 @@ The shutdown is never forced, so an app with unsaved work can stop it. VapourBox
 - **macOS** asks once for permission to control System Events. If you refuse, allow it later in **System Settings → Privacy & Security → Automation**.
 - **Linux** needs systemd-logind and an account allowed to power off without a password (normally true for whoever is logged in at the desktop).
 
+While a queue runs, or a DVD title imports, VapourBox also stops the computer from going to sleep on its own, so you don't need to change your power settings for an overnight run. The screen can still turn off, and closing a laptop's lid still puts it to sleep.
+
 </details>
 
 ## Compared with other tools

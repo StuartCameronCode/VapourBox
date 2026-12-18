@@ -14,6 +14,10 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
+    // Keeps the Mac out of idle sleep while a queue runs (issue #322). The
+    // main engine only: the player window has nothing to hold awake.
+    SleepGuardChannel.register(flutterViewController)
+
     // The timed preview's player window (task #169) runs its own engine.
     // It gets only the plugins it uses: window_manager acts on the main
     // window from any engine, and the rest have no use there.
@@ -154,6 +158,48 @@ enum PreviewWindowChannel {
       default:
         result(FlutterMethodNotImplemented)
       }
+    }
+  }
+}
+
+/// Keeps the Mac from going to sleep on its own while VapourBox works
+/// unattended (issue #322); `SleepGuard` (Dart) decides when.
+///
+/// `.userInitiated` already contains `.idleSystemSleepDisabled` (stated anyway,
+/// as it is the point) and also keeps App Nap off the app while it is held, so
+/// a hidden window's timers and the worker's progress are not throttled. It
+/// never holds the display awake, and a lid close or Apple menu → Sleep still
+/// sleeps the Mac. `pmset -g assertions` lists it as
+/// PreventUserIdleSystemSleep, named by the reason.
+enum SleepGuardChannel {
+  private static var activity: NSObjectProtocol?
+
+  static func register(_ controller: FlutterViewController) {
+    let channel = FlutterMethodChannel(
+      name: "vapourbox/sleep_guard",
+      binaryMessenger: controller.engine.binaryMessenger)
+    channel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "hold":
+        let args = call.arguments as? [String: Any] ?? [:]
+        let reason = args["reason"] as? String ?? "VapourBox is processing video"
+        release()
+        activity = ProcessInfo.processInfo.beginActivity(
+          options: [.userInitiated, .idleSystemSleepDisabled], reason: reason)
+        result(nil)
+      case "release":
+        release()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private static func release() {
+    if let held = activity {
+      ProcessInfo.processInfo.endActivity(held)
+      activity = nil
     }
   }
 }

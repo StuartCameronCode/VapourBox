@@ -200,6 +200,7 @@ VapourBox/
 | `app/lib/services/pitch_factor_file.dart` | Per-video pitch factor files: sidecar lookup + summary (see "Stabilize") |
 | `app/lib/services/overwrite_behavior_service.dart` | Default action for existing output files (see "Existing Output Files") |
 | `app/lib/services/stall_timeout_service.dart` | The encode's stall limit, Settings → General → Stalled Jobs (see "Stalled Jobs") |
+| `app/lib/services/sleep_guard.dart` | Keeps the computer out of idle sleep while VapourBox works unattended (see "Keeping the Computer Awake") |
 | `app/lib/models/native_res_report.dart` | What `--detect-native` found, as the Descale panel's Detect shows and applies it |
 | `app/lib/models/crop_detect_report.dart` | What `--detect-crop` found, and which suggestion (`CropApply`) the panel applies |
 | `app/lib/models/noise_halo_report.dart` | What `--detect-noise-halo` measured; stored on `QueueItem.noiseHalo`, read by `relevanceFor` |
@@ -2348,6 +2349,39 @@ asserted in `shutdown_when_done_test.dart`:
   in `Info.plist`; without them the hardened runtime refuses the event (-1743)
   with no prompt, in signed builds only. `package-macos.sh` asserts the
   entitlement after signing.
+
+### Keeping the Computer Awake (issue #322)
+
+The computer is kept out of **idle** sleep while VapourBox works unattended:
+`SleepGuard` (`app/lib/services/sleep_guard.dart`), held and released by
+`MainViewModel._reconcileSleepGuard` from its `notifyListeners`, so every
+start and stop path is covered. Rules, asserted in `sleep_guard_test.dart`:
+
+- **When: `MainViewModel.wantsAwake`.** A queue run (the wait for a
+  timestamp check included), `cancelling` (the encoder finishing a partial
+  file), the shutdown countdown (it starts after the run has stopped; a
+  sleeping machine would never shut down) and a DVD import (an item
+  `extracting`). Not previews, detectors or scans. A new long unattended
+  activity goes in that getter.
+- **System sleep only, never the display.** macOS:
+  `ProcessInfo.beginActivity([.userInitiated, .idleSystemSleepDisabled])`
+  (`SleepGuardChannel` in `MainFlutterWindow.swift`; also keeps App Nap off
+  the app while held), `pmset -g assertions` shows it as
+  PreventUserIdleSystemSleep. Windows: `SetThreadExecutionState(ES_CONTINUOUS
+  | ES_SYSTEM_REQUIRED)` on the platform thread (`sleep_guard_channel.cpp`).
+  Linux: `systemd-inhibit --what=idle:sleep --mode=block cat`, released by
+  closing its stdin (and by the app dying), started with the inherited
+  environment, not `workerEnvironment` (its LD_LIBRARY_PATH points into the
+  deps bundle); one that exits within 0.5 s (no logind) is a failure, not a
+  hold. **Never `wakelock_plus`** (media_kit's dependency, for the
+  player window): every one of its implementations keeps the display lit.
+  A lid close or an explicit Sleep still sleeps the machine.
+- **The channel (`vapourbox/sleep_guard`) is on the main engine only**, not
+  the player window's.
+- **A failure never stops a job**: one warning a run in the log.
+- Not testable under `flutter test` natively: check `pmset -g assertions`
+  (macOS), `powercfg /requests` (Windows, admin), `systemd-inhibit --list`
+  (Linux) during a run after touching it.
 
 ### Keyboard Shortcuts, Timeline and Themes (issue #102)
 
