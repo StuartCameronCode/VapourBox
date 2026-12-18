@@ -55,7 +55,9 @@ class PlatformSleepGuard implements SleepGuard {
   /// Linux: the running `systemd-inhibit`, whose lock lasts as long as it.
   Process? _inhibitor;
 
-  bool get isSupported => _os == 'macos' || _os == 'windows' || _os == 'linux';
+  /// Linux: how long `systemd-inhibit` must keep running before its lock
+  /// counts as taken.
+  static const linuxStartupCheck = Duration(milliseconds: 500);
 
   @override
   Future<String?> setHeld(bool held, {required String reason}) {
@@ -120,10 +122,26 @@ class PlatformSleepGuard implements SleepGuard {
         '--mode=block',
         'cat',
       ]);
-      _inhibitor = process;
-      // Drain its output so it never blocks on a full pipe.
+      // Drain its output so it never blocks on a full pipe; keep stderr's
+      // start, which says why when it can't take the lock.
       process.stdout.drain<void>().ignore();
-      process.stderr.drain<void>().ignore();
+      final errors = StringBuffer();
+      process.stderr
+          .transform(const SystemEncoding().decoder)
+          .listen((text) {
+        if (errors.length < 500) errors.write(text);
+      }, onError: (Object _) {});
+      // Without logind (or when it refuses) it exits at once; a lock that
+      // was never taken must not read as held.
+      final early = await process.exitCode
+          .then<int?>((code) => code)
+          .timeout(linuxStartupCheck, onTimeout: () => null);
+      if (early != null) {
+        final why = errors.toString().trim();
+        return 'systemd-inhibit exited with $early'
+            '${why.isEmpty ? '' : ': $why'}';
+      }
+      _inhibitor = process;
       unawaited(process.exitCode.then((_) {
         if (identical(_inhibitor, process)) _inhibitor = null;
       }));

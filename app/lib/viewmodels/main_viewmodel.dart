@@ -2398,7 +2398,7 @@ class MainViewModel extends ChangeNotifier {
       _isQueueProcessing ||
       _state == ProcessingState.cancelling ||
       _shutdownSecondsLeft != null ||
-      _queue.any((i) => i.status == QueueItemStatus.extracting);
+      isExtracting;
 
   /// Hold or release the sleep guard to match [wantsAwake]. Every start and
   /// stop path ends in [notifyListeners], so none can forget it; the guard

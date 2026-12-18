@@ -234,6 +234,20 @@ void main() {
       expect(process.killed, isFalse);
     });
 
+    test('a systemd-inhibit that exits at once is a reason, not a hold',
+        () async {
+      final guard = PlatformSleepGuard(
+        operatingSystem: 'linux',
+        startInhibitor: (exe, args) async => _FakeProcess(
+            exitAt: 1, stderrText: 'Failed to inhibit: no logind'),
+      );
+      final problem = await guard.setHeld(true, reason: 'x');
+      expect(problem, contains('exited with 1'));
+      expect(problem, contains('no logind'));
+      // Nothing is left to release.
+      expect(await guard.setHeld(false, reason: ''), isNull);
+    });
+
     test('no systemd-inhibit is a reason', () async {
       final guard = PlatformSleepGuard(
         operatingSystem: 'linux',
@@ -248,6 +262,11 @@ void main() {
 
 /// A `cat` that exits when its stdin closes.
 class _FakeProcess implements Process {
+  _FakeProcess({int? exitAt, this.stderrText = ''}) {
+    if (exitAt != null) _exit.complete(exitAt);
+  }
+
+  final String stderrText;
   final _exit = Completer<int>();
   bool stdinClosed = false;
   bool killed = false;
@@ -262,7 +281,9 @@ class _FakeProcess implements Process {
   Stream<List<int>> get stdout => const Stream.empty();
 
   @override
-  Stream<List<int>> get stderr => const Stream.empty();
+  Stream<List<int>> get stderr => stderrText.isEmpty
+      ? const Stream.empty()
+      : Stream.value(utf8.encode(stderrText));
 
   @override
   Future<int> get exitCode => _exit.future;

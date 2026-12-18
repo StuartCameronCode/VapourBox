@@ -2371,7 +2371,8 @@ start and stop path is covered. Rules, asserted in `sleep_guard_test.dart`:
   Linux: `systemd-inhibit --what=idle:sleep --mode=block cat`, released by
   closing its stdin (and by the app dying), started with the inherited
   environment, not `workerEnvironment` (its LD_LIBRARY_PATH points into the
-  deps bundle). **Never `wakelock_plus`** (media_kit's dependency, for the
+  deps bundle); one that exits within 0.5 s (no logind) is a failure, not a
+  hold. **Never `wakelock_plus`** (media_kit's dependency, for the
   player window): every one of its implementations keeps the display lit.
   A lid close or an explicit Sleep still sleeps the machine.
 - **The channel (`vapourbox/sleep_guard`) is on the main engine only**, not
