@@ -21,15 +21,15 @@ enum WhisperModel {
 @JsonEnum(valueField: 'value')
 enum SubtitleOutput {
   @JsonValue('srt_file')
-  srtFile('srt_file', 'SRT File'),
+  srtFile('srt_file', '.srt file beside the video'),
   @JsonValue('embed')
-  embed('embed', 'Embed in Video'),
+  embed('embed', 'Add as a subtitle track'),
   @JsonValue('both')
-  both('both', 'Both'),
+  both('both', 'Add as a track and keep the .srt file'),
   @JsonValue('burn_in')
   burnIn('burn_in', 'Burn into the picture'),
   @JsonValue('burn_in_and_srt')
-  burnInAndSrt('burn_in_and_srt', 'Burn in and keep the file');
+  burnInAndSrt('burn_in_and_srt', 'Burn in and keep the .srt file');
 
   const SubtitleOutput(this.value, this.displayName);
   final String value;
@@ -82,7 +82,7 @@ class SubtitleParameters {
   /// Get a summary string for display.
   String get summary {
     if (!enabled) return 'Off';
-    return 'Whisper (${model.displayName.split(' ').first})';
+    return 'Whisper (${model.displayName.split(' ').first}) · ${output.displayName}';
   }
 
   factory SubtitleParameters.fromJson(Map<String, dynamic> json) =>

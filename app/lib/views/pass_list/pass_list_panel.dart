@@ -121,9 +121,6 @@ class PassListPanel extends StatelessWidget {
     ),
   ];
 
-  /// The Video codec row's key, so the Output strip's Edit can scroll to it.
-  static final videoCodecRowKey = GlobalKey(debugLabel: 'output-row-videoCodec');
-
   /// The icon of an Output row.
   static IconData outputIcon(OutputPart part) => switch (part) {
         OutputPart.file => Icons.save_outlined,
@@ -283,9 +280,7 @@ class PassListPanel extends StatelessWidget {
           if (part != null) {
             if (part == OutputPart.advanced && !advanced) return const SizedBox.shrink();
             return PassListItem(
-              key: part == OutputPart.videoCodec
-                  ? videoCodecRowKey
-                  : ValueKey('output-row-${part.name}'),
+              key: ValueKey('output-row-${part.name}'),
               icon: outputIcon(part),
               title: section.title,
               subtitle: part.summary(viewModel.encodingSettings),

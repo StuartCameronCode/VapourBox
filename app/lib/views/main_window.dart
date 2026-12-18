@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/encoding_settings.dart';
-import '../models/panel_row.dart';
 import '../models/processing_preset.dart';
 import '../models/progress_info.dart';
 import '../models/queue_item.dart';
@@ -537,33 +536,6 @@ class MainWindow extends StatelessWidget {
       first: const QueuePanel(),
       second: Column(
         children: [
-          // Output settings row
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.2),
-                ),
-              ),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Output: ${viewModel.encodingSettings.codec.displayName} → ${viewModel.encodingSettings.container.name.toUpperCase()}',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-                TextButton(
-                  key: const ValueKey('output-strip-edit'),
-                  onPressed: () => _editOutputCodec(viewModel),
-                  child: const Text('Edit'),
-                ),
-              ],
-            ),
-          ),
-
           // Scrollable pass list — each pass expands inline to show its settings
           const Expanded(
             child: SingleChildScrollView(
@@ -791,19 +763,6 @@ class MainWindow extends StatelessWidget {
         ],
       ),
     );
-  }
-
-  /// The Output strip's Edit: the Video codec row of the pass list's Output
-  /// stage, expanded and scrolled into view.
-  void _editOutputCodec(MainViewModel viewModel) {
-    viewModel.expandRow(const SectionRow(PanelSection.outputVideoCodec));
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final row = PassListPanel.videoCodecRowKey.currentContext;
-      if (row != null && row.mounted) {
-        Scrollable.ensureVisible(row,
-            duration: const Duration(milliseconds: 250), alignment: 0.05);
-      }
-    });
   }
 
   void _showSettings(BuildContext context, MainViewModel viewModel, {int initialTab = 0}) {

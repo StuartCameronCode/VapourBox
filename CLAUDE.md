@@ -3726,8 +3726,8 @@ cache; advanced mode only). No row has a switch. Each shows
 (`app/lib/views/output_settings/`), the old Settings → Output tab's
 controls, wording and warnings unchanged. The Settings dialog keeps
 General, Input, Add-ons and Changes (`SettingsDialog.addonsTab` is 2). The
-"Output: codec → container" strip's Edit expands the Video codec row and
-scrolls to it (`MainViewModel.expandRow`, `PassListPanel.videoCodecRowKey`).
+"Output: codec → container" strip that sat above the pass list is gone:
+the Video codec row's summary says the same.
 A new codec badges the Video codec row and the stage header
 (`OutputPart.isCodecNew`); the header is also NEW in its first release
 (`OutputPart.sinceAppVersion`). Every row must fit the pass panel's width

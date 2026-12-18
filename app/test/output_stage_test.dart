@@ -88,10 +88,7 @@ void main() {
     testWidgets('four rows; Advanced only in advanced mode', (tester) async {
       await pumpList(tester);
       for (final part in OutputPart.values.where((p) => p != OutputPart.advanced)) {
-        expect(find.byKey(part == OutputPart.videoCodec
-                ? PassListPanel.videoCodecRowKey
-                : ValueKey('output-row-${part.name}')),
-            findsOneWidget, reason: part.title);
+        expect(find.byKey(ValueKey('output-row-${part.name}')), findsOneWidget, reason: part.title);
       }
       expect(find.byKey(const ValueKey('output-row-advanced')), findsNothing);
       await AdvancedModeService.instance.setEnabled(true);
@@ -107,13 +104,11 @@ void main() {
       expect(find.byType(OutputSettingsPanel), findsOneWidget);
       expect(find.text('Video Codec'), findsOneWidget);
 
-      vm.expandRow(const SectionRow(PanelSection.outputAudio));
+      await tester.tap(find.text(OutputPart.audio.summary(vm.encodingSettings)));
       await tester.pumpAndSettle();
+      expect(vm.expandedRow, const SectionRow(PanelSection.outputAudio));
       expect(find.byType(OutputSettingsPanel), findsOneWidget);
       expect(find.text('Video Codec'), findsNothing);
-      // expandRow never collapses (the Output strip's Edit).
-      vm.expandRow(const SectionRow(PanelSection.outputAudio));
-      expect(vm.expandedRow, const SectionRow(PanelSection.outputAudio));
     });
 
     testWidgets('each part renders at the pass panel\'s width', (tester) async {
@@ -141,6 +136,32 @@ void main() {
       final index = controller?.index ??
           tester.widget<TabBar>(find.byType(TabBar)).controller!.index;
       expect(index, SettingsDialog.addonsTab);
+    });
+  });
+
+  group('codecs', () {
+    test('a codec the container can\'t take says which can', () {
+      expect(unsupportedContainerReason(VideoCodec.proresHQ, ContainerFormat.mkv),
+          'Not supported in MKV: save as MOV');
+      expect(unsupportedContainerReason(VideoCodec.av1, ContainerFormat.mov),
+          'Not supported in MOV: save as MP4 or MKV');
+    });
+
+    testWidgets('every intermediate and lossless codec is listed in every container, '
+        'advanced mode off', (tester) async {
+      tester.view.physicalSize = const Size(800, 4000);
+      addTearDown(tester.view.resetPhysicalSize);
+      for (final container in ContainerFormat.values) {
+        vm.updateEncodingSettings(vm.encodingSettings.copyWith(container: container, codec: VideoCodec.h264));
+        await tester.pumpWidget(host(const SingleChildScrollView(child: OutputSettingsPanel(part: OutputPart.videoCodec))));
+        await tester.pumpAndSettle();
+        for (final codec in VideoCodec.values.where((c) => c.isProRes || c.isUncompressed || c.isLossless)) {
+          expect(find.text(codec.displayName), findsOneWidget, reason: '${codec.name} in ${container.name}');
+        }
+        if (!VideoCodec.proresHQ.supportsContainer(container)) {
+          expect(find.textContaining(unsupportedContainerReason(VideoCodec.proresHQ, container)), findsWidgets);
+        }
+      }
     });
   });
 }

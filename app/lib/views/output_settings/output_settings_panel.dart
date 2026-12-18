@@ -19,6 +19,17 @@ import '../../widgets/new_badge.dart';
 import '../../widgets/warning_banner.dart';
 import '../settings/settings_dialog.dart' show ChromaFormatHelpIcon, ColourPipelineHelpIcon, audioCodecChoices;
 
+/// Why [codec] can't be chosen in [container], and which containers take it.
+String unsupportedContainerReason(VideoCodec codec, ContainerFormat container) {
+  final takes = ContainerFormat.values.where(codec.supportsContainer).map((c) => c.name.toUpperCase()).toList();
+  final here = 'Not supported in ${container.name.toUpperCase()}';
+  if (takes.isEmpty) return here;
+  final list = takes.length == 1
+      ? takes.single
+      : '${takes.sublist(0, takes.length - 1).join(', ')} or ${takes.last}';
+  return '$here: save as $list';
+}
+
 /// One row of the pass list's Output stage (task #185, was task #186): the
 /// part of what Settings → Output used to hold. Every control, wording and
 /// warning is as it was there; only the grouping is new.
@@ -896,10 +907,10 @@ class _OutputSettingsPanelState extends State<OutputSettingsPanel> {
       }
     }
 
-    // Editing intermediates: ProRes, then uncompressed v210.
-    final supportedIntermediates = [...proresCodecs, ...uncompressedCodecs]
-        .where((c) => c.supportsContainer(settings.container))
-        .toList();
+    // Editing intermediates: ProRes, then uncompressed v210. Listed in every
+    // container, as the software codecs are: one the container can't take
+    // says which can (ProRes in MKV vanished, and read as advanced-only).
+    final supportedIntermediates = [...proresCodecs, ...uncompressedCodecs];
     if (supportedIntermediates.isNotEmpty) {
       children.add(const SizedBox(height: 8));
       children.add(_buildCodecGroupLabel(context, 'Editing Intermediates'));
@@ -909,9 +920,7 @@ class _OutputSettingsPanelState extends State<OutputSettingsPanel> {
     }
 
     // Lossless section
-    final supportedLossless = losslessCodecs
-        .where((c) => c.supportsContainer(settings.container))
-        .toList();
+    final supportedLossless = losslessCodecs;
     if (supportedLossless.isNotEmpty) {
       children.add(const SizedBox(height: 8));
       children.add(_buildCodecGroupLabel(context, 'Lossless'));
@@ -1212,7 +1221,7 @@ class _OutputSettingsPanelState extends State<OutputSettingsPanel> {
     // Any encoder ffmpeg returns (compiled-in) and the container supports is
     // selectable. Only a missing build or an incompatible container blocks it.
     final String? blockedReason = !isSupported
-        ? 'Not supported in ${settings.container.name.toUpperCase()}'
+        ? unsupportedContainerReason(codec, settings.container)
         : (checked && !compiledIn)
             ? (isHw
                 ? 'Not available in this build'
