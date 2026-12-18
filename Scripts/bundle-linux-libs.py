@@ -17,10 +17,18 @@ is not already in the bundle and that the system must provide anyway:
     the GPU drivers' interfaces (GL, EGL, Vulkan, DRM, VA-API, VDPAU) and
     ALSA, which must match the machine's drivers and sound server.
 
+Flutter's closure is what ldd resolves on the build machine (Ubuntu), so it
+is no proof that another distribution has a library under the same soname:
+libjpeg.so.8 came in through Ubuntu's gdk-pixbuf, and Fedora and Debian
+ship only libjpeg.so.62 (issue #329). The names matched by
+packaging/linux/bundle-libs-always.txt are therefore copied even when
+Flutter's closure has them. Scripts/check-linux-portability.sh checks the
+result on other distributions.
+
 Each copied library and each plugin library that needs one gets RUNPATH
 $ORIGIN, so it is found beside it; AppRun still exports nothing.
 
-Usage: bundle-linux-libs.py PACKAGE_DIR EXCLUDE_FILE
+Usage: bundle-linux-libs.py PACKAGE_DIR EXCLUDE_FILE ALWAYS_FILE
 Exit 1 if anything is unresolved before or after, or if libmpv ends up
 outside the bundle.
 """
@@ -60,7 +68,11 @@ def read_patterns(path):
     return [l.strip() for l in text.split("\n") if l.strip() and not l.startswith("#")]
 
 
-def select_libraries(package, seeds, system, patterns, ldd_of):
+def matches(name, patterns):
+    return any(fnmatch.fnmatch(name, pat) for pat in patterns)
+
+
+def select_libraries(package, seeds, system, patterns, ldd_of, always=()):
     """({soname: resolved path} to copy into lib/, [unresolved]) for `seeds`.
 
     A library the bundle already holds is never copied, wherever ldd finds
@@ -68,6 +80,10 @@ def select_libraries(package, seeds, system, patterns, ldd_of):
     libflutter_linux_gtk.so to app/linux/flutter/ephemeral/, outside the
     package, and it was taken for a system library (copied over the bundle's
     own, then no Ubuntu package owned it: the 1.10.0 build failed so).
+
+    A name matched by `always` is copied even when it is in `system`
+    (Flutter's closure on the build machine), never when `patterns`
+    excludes it.
     """
     libdir = os.path.join(package, "lib")
     wanted = {}
@@ -81,19 +97,26 @@ def select_libraries(package, seeds, system, patterns, ldd_of):
                 continue
             if os.path.realpath(resolved).startswith(os.path.realpath(package) + os.sep):
                 continue
-            if name in system or any(fnmatch.fnmatch(name, pat) for pat in patterns):
+            if matches(name, patterns):
+                continue
+            if name in system and not matches(name, always):
                 continue
             wanted[name] = resolved
     return wanted, unresolved
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4:
         print(__doc__)
         return 2
-    package, exclude_file = sys.argv[1], sys.argv[2]
+    package, exclude_file, always_file = sys.argv[1], sys.argv[2], sys.argv[3]
     libdir = os.path.join(package, "lib")
     patterns = read_patterns(exclude_file)
+    always = read_patterns(always_file)
+    overlap = [a for a in always if matches(a, patterns)]
+    if overlap:
+        print(f"ERROR: both bundled and excluded: {', '.join(overlap)}")
+        return 1
     flutter = os.path.join(libdir, "libflutter_linux_gtk.so")
     if not os.path.isfile(flutter):
         print(f"ERROR: {flutter} not found: not a Flutter Linux bundle")
@@ -104,7 +127,7 @@ def main():
 
     seeds = [os.path.join(libdir, n) for n in sorted(os.listdir(libdir))]
     seeds = [p for p in seeds if is_elf(p)]
-    wanted, unresolved = select_libraries(package, seeds, system, patterns, ldd)
+    wanted, unresolved = select_libraries(package, seeds, system, patterns, ldd, always)
     if unresolved:
         print("ERROR: unresolved before bundling (is libmpv-dev installed?):")
         print("\n".join(f"  {u}" for u in unresolved))

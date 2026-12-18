@@ -1,0 +1,14 @@
+# Libraries Scripts/bundle-linux-libs.py copies into the Linux app's lib/
+# even when Flutter's own engine library already pulls them in on the build
+# machine (ubuntu-22.04). That rule assumes any machine able to run Flutter
+# has them, which holds only for sonames every distribution shares.
+# List a library here when its soname differs between distributions, or
+# when other distributions don't install it with GTK. Shell-style patterns
+# on the soname; none may also match bundle-libs-exclude.txt.
+# Scripts/check-linux-portability.sh (run by build-linux.yml) finds them.
+
+# libjpeg-turbo with the libjpeg 8 ABI. Ubuntu's gdk-pixbuf links it, and
+# mpv needs it directly; Fedora/RHEL and Debian ship only libjpeg.so.62
+# (the 6.2 ABI), so 1.10.0's AppImage did not start there (issue #329).
+# The two coexist: their symbols are versioned (LIBJPEG_8.0 / LIBJPEG_6.2).
+libjpeg.so.8
