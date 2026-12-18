@@ -46,9 +46,9 @@ class _WhisperEngine implements AddonInstaller {
   AddonInfo get info => AddonInfo(
         id: WhisperAddonManager.engineAddonId,
         name: 'Whisper speech recognition (whisper.cpp)',
-        feature: 'Subtitles',
-        description: 'The engine that transcribes speech for the Subtitles '
-            'pass. Needs one of the language models below.',
+        feature: 'Subtitle generation',
+        description: 'The engine that transcribes speech for Subtitle generation. '
+            'Needs one of the language models below.',
         licence: 'MIT',
         credit: _whisperCppCredit,
         noticeName: 'whisper.cpp',
@@ -182,9 +182,9 @@ class _WhisperModel implements AddonInstaller {
   AddonInfo get info => AddonInfo(
         id: WhisperAddonManager.modelAddonId(modelId),
         name: 'Whisper language model — ${_labels[modelId] ?? modelId}',
-        feature: 'Subtitles',
+        feature: 'Subtitle generation',
         description: 'OpenAI\'s Whisper model in whisper.cpp\'s format, chosen '
-            'in the Subtitles pass. Larger models are slower and more accurate.',
+            'in Subtitle generation. Larger models are slower and more accurate.',
         licence: 'MIT',
         credit: 'OpenAI',
         noticeName: 'Whisper models',

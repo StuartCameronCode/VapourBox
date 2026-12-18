@@ -2,7 +2,7 @@
   "$schema": "https://vapourbox.app/schemas/filter-v1.json",
   "id": "subtitles",
   "version": "1.0.0",
-  "name": "Subtitles",
+  "name": "Subtitle generation",
   "description": "Write new subtitles from speech by speech recognition. The source's own subtitle tracks are set in Track selection",
   "longDescription": "Transcribes the spoken audio with a speech-recognition model (the Method chooses which: Whisper today) and writes new subtitles from it: a .srt file beside the video, a track in the video, or text drawn into the picture.\n\nIt never changes the subtitle tracks the source already has: Track selection, at the top of Audio & Subtitles, keeps or leaves those out. An embedded transcript is added after the tracks kept there.\n\nUse it to caption footage that has no subtitles of its own — home video, interviews, lectures. Larger models are more accurate but considerably slower, and accuracy falls away with heavy background noise or overlapping speakers. This pass never alters the picture unless you burn the subtitles in.",
   "category": "enhancement",

@@ -262,7 +262,7 @@ class PassListPanel extends StatelessWidget {
             case PassType.subtitles:
               return item(
                 passType,
-                'Subtitles',
+                'Subtitle generation',
                 pipeline.subtitles.summary,
                 pipeline.subtitles.enabled,
                 onToggle: (enabled) =>

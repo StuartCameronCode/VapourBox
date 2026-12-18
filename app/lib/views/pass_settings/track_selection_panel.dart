@@ -60,7 +60,7 @@ class TrackSelectionPanel extends StatelessWidget {
             vm.processingPipeline.subtitles.output != SubtitleOutput.burnIn) ...[
           const SizedBox(height: 8),
           Text(
-            'The Subtitles pass adds its generated track after the ones kept here.',
+            'Subtitle generation adds its track after the ones kept here.',
             style: muted,
           ),
         ],

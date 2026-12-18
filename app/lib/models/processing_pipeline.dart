@@ -116,7 +116,7 @@ extension PassTypeExtension on PassType {
       case PassType.audioRestoration:
         return 'Audio Restoration';
       case PassType.subtitles:
-        return 'Subtitles';
+        return 'Subtitle generation';
     }
   }
 
