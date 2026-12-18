@@ -4,18 +4,26 @@ import '../../models/pass_relevance.dart';
 import '../../models/processing_pipeline.dart';
 import '../../widgets/new_badge.dart';
 
-/// A single item in the pass list showing a processing pass.
+/// A single item in the pass list showing a processing pass, or a section
+/// that is not a pass (Track selection, task #185): a section has no
+/// [passType], an [icon] of its own and no [onToggle], so no checkbox.
 ///
 /// Tapping the row expands it in place: [expandedChild] (the pass's settings)
 /// renders directly underneath the row rather than in a separate panel, so the
 /// options stay visually attached to the filter they belong to.
 class PassListItem extends StatelessWidget {
-  final PassType passType;
+  final PassType? passType;
+
+  /// The row's icon; defaults to [passType]'s.
+  final IconData? icon;
   final String title;
   final String subtitle;
   final bool isEnabled;
   final bool isExpanded;
-  final ValueChanged<bool> onToggle;
+
+  /// Switches the pass on or off; null for a section, which has no switch
+  /// (the space is kept, so titles stay aligned).
+  final ValueChanged<bool>? onToggle;
   final VoidCallback onTap;
 
   /// How much this pass has to do with the loaded file. Drives a badge or a
@@ -32,12 +40,13 @@ class PassListItem extends StatelessWidget {
 
   const PassListItem({
     super.key,
-    required this.passType,
+    this.passType,
+    this.icon,
     required this.title,
     required this.subtitle,
     required this.isEnabled,
     required this.isExpanded,
-    required this.onToggle,
+    this.onToggle,
     required this.onTap,
     this.relevance = PassRelevanceResult.neutral,
     this.isNew = false,
@@ -109,18 +118,20 @@ class PassListItem extends StatelessWidget {
             SizedBox(
               width: 24,
               height: 24,
-              child: Checkbox(
-                value: isEnabled,
-                onChanged: (value) => onToggle(value ?? false),
-                visualDensity: VisualDensity.compact,
-              ),
+              child: onToggle == null
+                  ? null
+                  : Checkbox(
+                      value: isEnabled,
+                      onChanged: (value) => onToggle!(value ?? false),
+                      visualDensity: VisualDensity.compact,
+                    ),
             ),
 
             const SizedBox(width: 8),
 
             // Pass icon
             Icon(
-              _getIconForPass(passType),
+              icon ?? _getIconForPass(passType!),
               size: 20,
               color: isEnabled
                   ? colorScheme.primary

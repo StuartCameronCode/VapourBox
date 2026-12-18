@@ -8,6 +8,7 @@ import '../services/frame_math.dart';
 import '../services/timestamp_continuity_service.dart';
 import 'noise_halo_report.dart';
 import 'source_model.dart';
+import 'track_selection.dart';
 
 /// Status of a queue item.
 enum QueueItemStatus {
@@ -135,6 +136,11 @@ class QueueItem {
   /// sidecar when the video is added (see PitchFactorFile).
   String? pitchFactorsPath;
 
+  /// Track selection (task #185): which audio and subtitle tracks this
+  /// video's output keeps, and each audio track's own Copy/Convert. Per
+  /// video, never per preset, like [pitchFactorsPath].
+  TrackSelection trackSelection;
+
   // Per-video in/out markers (normalized 0.0-1.0)
   double? inPoint;
   double? outPoint;
@@ -175,6 +181,7 @@ class QueueItem {
     this.continuityChecked = false,
     this.extractionProgress = 0.0,
     this.pitchFactorsPath,
+    this.trackSelection = TrackSelection.all,
     this.inPoint,
     this.outPoint,
     List<Uint8List>? thumbnails,
@@ -285,6 +292,7 @@ class QueueItem {
     String? outputPath,
     VideoInfo? videoInfo,
     String? pitchFactorsPath,
+    TrackSelection? trackSelection,
     double? inPoint,
     double? outPoint,
     List<Uint8List>? thumbnails,
@@ -305,6 +313,7 @@ class QueueItem {
       outputPath: outputPath ?? this.outputPath,
       videoInfo: videoInfo ?? this.videoInfo,
       pitchFactorsPath: pitchFactorsPath ?? this.pitchFactorsPath,
+      trackSelection: trackSelection ?? this.trackSelection,
       inPoint: inPoint ?? this.inPoint,
       outPoint: outPoint ?? this.outPoint,
       thumbnails: thumbnails ?? this.thumbnails,

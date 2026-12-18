@@ -4114,6 +4114,10 @@ mod tests {
             .collect();
         let streams = m.audio_streams.len() as u32;
         job.source = Some(m);
+        // Track selection (task #185), normalised as `run_worker` does.
+        job.dropped_audio_streams = serde_json::from_value(c["droppedAudioStreams"].clone()).unwrap_or_default();
+        job.audio_stream_modes = serde_json::from_value(c["audioStreamModes"].clone()).unwrap_or_default();
+        job.apply_track_selection();
         let track = c["restoredStream"]
             .as_u64()
             .map(|k| RestoredTrack { path: "r.wav".into(), stream: k as u32, source_streams: streams });
@@ -4152,15 +4156,26 @@ mod tests {
             // What each action does to the encode's arguments.
             let convert_pads = job.encoding_settings.audio_mode == AudioMode::Convert && want.iter().any(|a| a.2);
             let (af, _) = encode_audio_filter(&job, track.as_ref());
-            if job.encoding_settings.audio_mode == AudioMode::Convert && !custom_args_own_audio(&job.encoding_settings.custom_ffmpeg_args) {
+            if job.mixes_audio_modes() {
+                // Track selection (task #185): each converted stream filtered
+                // on its own, padded where it is late.
+                for (j, k, padded) in &want {
+                    if job.audio_mode_of(*k) == AudioMode::Convert {
+                        let f = if *padded { ENCODE_GAP_FILL_PADDED } else { ENCODE_GAP_FILL };
+                        assert!(af.windows(2).any(|w| w[0] == format!("-filter:a:{j}") && w[1] == f), "{name}: {af:?}");
+                    }
+                }
+            } else if job.encoding_settings.audio_mode == AudioMode::Convert
+                && !custom_args_own_audio(&job.encoding_settings.custom_ffmpeg_args)
+            {
                 let f = if convert_pads { ENCODE_GAP_FILL_PADDED } else { ENCODE_GAP_FILL };
                 assert_eq!(af, ["-af", f], "{name}");
             }
             let pcm = late_pcm_pad_args(&job, track.as_ref(), None);
             let mut expected = Vec::new();
-            if job.encoding_settings.audio_mode == AudioMode::Passthrough {
+            if job.encoding_settings.audio_mode != AudioMode::None {
                 for (j, k, padded) in &want {
-                    if *padded {
+                    if *padded && job.audio_mode_of(*k) == AudioMode::Passthrough {
                         let codec = c["audioStreams"][*k as usize]["codec"].as_str().unwrap();
                         expected.extend([format!("-c:a:{j}"), codec.to_string(), format!("-filter:a:{j}"), LATE_PCM_PAD.to_string()]);
                     }

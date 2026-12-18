@@ -125,11 +125,12 @@ converter with some AI features.
 | Undo a blended conversion (SRestore) | ✅ Unblend pass | ❓ | ❓ | ❓ | ❓ | ❓ |
 | **Audio** | | | | | | |
 | Passthrough / re-encode | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ |
+| Choose tracks; copy or re-encode each | ✅ / ✅ | ❓ / ❓ | ❓ / ❓ | ❓ / ❓ | ❓ / ❓ | ❓ / ❓ |
 | Hum, clicks, hiss, clipping | ✅ + DeepFilterNet speech, UVR-DeNoise-Lite | 🟡 in development | ❓ | ❓ | ❓ | ❓ |
 | Sync and drift correction | ✅ | ❓ | ❓ | 🟡 delay only | 🟡 delay only | 🟡 offset only |
 | Loudness normalisation | ✅ | 🟡 in development | ❓ | 🟡 | ✅ | ✅ |
 | **Subtitles** | | | | | | |
-| Keep existing tracks | 🟡 MKV all; MP4/MOV text only | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Keep existing tracks | 🟡 MKV all; MP4/MOV text only; each track kept or left out | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Speech-to-text | ✅ Whisper | ❌ | ❓ (OCR of image subtitles only) | ❓ | ❓ | ✅ Whisper |
 | Burn-in | ✅ | ✅ | ✅ | ✅ | ❓ | ✅ |
 | **Output** | | | | | | |
@@ -193,6 +194,7 @@ Topaz Video is the commercial reference point.
 | GPU back-ends | Vulkan (ncnn), Core ML, DirectML | NVIDIA, AMD, Intel, Apple | Vulkan (ncnn) | CUDA, Vulkan | TensorRT, CUDA, ROCm, Vulkan, MPS, DirectML | DirectML |
 | **Audio and subtitles** | | | | | | |
 | Audio passthrough | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Choose audio / subtitle tracks | ✅ | ❓ | ❓ | ❓ | ❓ | ❓ |
 | Audio restoration | ✅ | ❓ | ❓ | ❓ | ❓ | ❓ |
 | Subtitles kept / speech-to-text | 🟡 / ✅ | ❓ / ❓ | ✅ / ❓ | ✅ / ❓ | ✅ / ❓ | ❌ / ❓ |
 | **Output** | | | | | | |

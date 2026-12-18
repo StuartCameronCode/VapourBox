@@ -23,7 +23,7 @@ Future<int> _pictureSize(String path) async {
 /// the onsets of its beeps (loud after 5 ms of quiet; the first 5 ms never
 /// count, since a copied track can start inside a beep).
 Future<({List<double> flashes, List<double> beeps, double videoStart})> events(
-    String path) async {
+    String path, {int stream = 0}) async {
   final vf = await WorkerHarness.ffprobeJson([
     '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=pts_time',
     '-of', 'json', path,
@@ -60,11 +60,11 @@ Future<({List<double> flashes, List<double> beeps, double videoStart})> events(
     if (sum / (n / 97).ceil() > 200) flashes.add(pts[i]);
   }
 
-  final beeps = await beepOnsets(path);
+  final beeps = await beepOnsets(path, stream: stream);
   return (flashes: flashes, beeps: beeps, videoStart: pts.isEmpty ? double.nan : pts.first);
 }
 
-/// The onsets of the first audio stream's beeps on the file's own timeline
+/// The onsets of audio stream [stream]'s beeps on the file's own timeline
 /// (loud after 5 ms of quiet; the first 5 ms never count, since a copied
 /// track can start inside a beep). Needs no video timestamps, so it also
 /// reads a source whose pictures have none (task #58's source lags).
@@ -73,15 +73,15 @@ Future<({List<double> flashes, List<double> beeps, double videoStart})> events(
 /// first frame's time instead, as a player that plays the samples back to
 /// back hears it: a gap kept only in the timestamps is then not there
 /// (task #160).
-Future<List<double>> beepOnsets(String path, {bool countSamples = false}) async {
+Future<List<double>> beepOnsets(String path, {bool countSamples = false, int stream = 0}) async {
   final af = await WorkerHarness.ffprobeJson([
-    '-v', 'error', '-select_streams', 'a:0', '-show_entries',
+    '-v', 'error', '-select_streams', 'a:$stream', '-show_entries',
     'frame=pts_time,nb_samples:stream=sample_rate', '-of', 'json', path,
   ]);
   final rate = int.parse('${(af['streams'] as List).first['sample_rate']}');
   final pcm = await runBounded(
     WorkerHarness.ffmpegPath,
-    ['-v', 'quiet', '-i', path, '-map', '0:a:0', '-ac', '1', '-f', 'f32le', '-'],
+    ['-v', 'quiet', '-i', path, '-map', '0:a:$stream', '-ac', '1', '-f', 'f32le', '-'],
     label: 'the sound decode',
     binaryStdout: true,
     environment: WorkerHarness.ffmpegEnv,
@@ -120,8 +120,8 @@ Future<List<double>> beepOnsets(String path, {bool countSamples = false}) async 
 /// Each white frame has its beep: the first beep from 0.5 s before it to 1.5 s
 /// after (beeps are 2 s apart and the fault was late sound), within half a frame.
 Future<void> expectInSync(String what, String path,
-    {required int flashes, double tolerance = 0.5 / 25}) async {
-  final e = await events(path);
+    {required int flashes, double tolerance = 0.5 / 25, int stream = 0}) async {
+  final e = await events(path, stream: stream);
   expect(e.flashes, hasLength(flashes), reason: '$what: white frames at ${e.flashes}');
   for (final f in e.flashes) {
     final near = e.beeps.where((b) => b - f >= -0.5 && b - f <= 1.5).toList();

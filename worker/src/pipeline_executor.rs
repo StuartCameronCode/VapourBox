@@ -1669,8 +1669,12 @@ impl PipelineExecutor {
         // source's other audio streams. One decision site: audio_restoration.
         args.extend(audio_restoration::encode_map_args(job, self.restored_audio.as_ref(), 3, sound, cut, convert_input));
 
-        // Subtitles: from their own input (above), or none.
+        // Subtitles: from their own input (above), or none. Their tags too
+        // when the audio maps named a stream's, which stops ffmpeg copying
+        // any stream's tags itself (task #185).
+        let subtitle_tags = subtitles.tags_for(&args);
         args.extend(subtitles.args);
+        args.extend(subtitle_tags);
 
         // Video codec
         args.extend(["-c:v".to_string(), settings.codec.ffmpeg_codec().to_string()]);
@@ -2863,6 +2867,30 @@ pub struct SubtitleMapping {
     pub own_input: bool,
     /// `-map …` and `-c:s …`.
     pub args: Vec<String>,
+    /// Each mapped stream's tags (`-map_metadata:s:s:J <input>:s:s:K`), for an
+    /// encode that names an audio stream's: ffmpeg then copies no stream's
+    /// tags by itself, and the subtitles lost their language (task #185).
+    /// Empty when the streams come from input 1 (a failed probe), whose
+    /// count is unknown.
+    pub tags: Vec<String>,
+}
+
+impl SubtitleMapping {
+    /// [`Self::tags`] when `args` (the encode's so far) name a stream's tags.
+    pub fn tags_for(&self, args: &[String]) -> Vec<String> {
+        if args.iter().any(|a| a.starts_with("-map_metadata:s:")) {
+            self.tags.clone()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+/// Tags for subtitle streams `kept` of `input`, in output order.
+fn subtitle_tags(input: usize, kept: impl Iterator<Item = u32>) -> Vec<String> {
+    kept.enumerate()
+        .flat_map(|(j, k)| [format!("-map_metadata:s:s:{j}"), format!("{input}:s:s:{k}")])
+        .collect()
 }
 
 /// Whether [`subtitle_mapping`] needs the source's subtitle codecs probed.
@@ -2905,7 +2933,7 @@ pub fn subtitle_mapping(
     input: usize,
     dropped: &[u32],
 ) -> SubtitleMapping {
-    let none = SubtitleMapping { own_input: false, args: Vec::new() };
+    let none = SubtitleMapping { own_input: false, args: Vec::new(), tags: Vec::new() };
     if !subtitle_mapping_probes(form, embed_pending) {
         return none;
     }
@@ -2913,6 +2941,7 @@ pub fn subtitle_mapping(
         (SubtitleForm::Copy, None) if dropped.is_empty() => SubtitleMapping {
             own_input: false,
             args: vec!["-map".into(), "1:s?".into(), "-c:s".into(), "copy".into()],
+            tags: Vec::new(),
         },
         // A failed probe with streams left out: the negative maps leave
         // them out of input 1's subtitles, whatever their number.
@@ -2922,22 +2951,24 @@ pub fn subtitle_mapping(
                 args.extend(["-map".to_string(), format!("-1:s:{k}?")]);
             }
             args.extend(["-c:s".to_string(), "copy".to_string()]);
-            SubtitleMapping { own_input: false, args }
+            SubtitleMapping { own_input: false, args, tags: Vec::new() }
         }
         (SubtitleForm::Copy, Some(c)) if !c.is_empty() && dropped.is_empty() => SubtitleMapping {
             own_input: true,
             args: vec!["-map".into(), format!("{input}:s?"), "-c:s".into(), "copy".into()],
+            tags: subtitle_tags(input, 0..c.len() as u32),
         },
         (SubtitleForm::Copy, Some(c)) if !c.is_empty() => {
-            let mut args = Vec::new();
-            for k in (0..c.len() as u32).filter(|k| !dropped.contains(k)) {
-                args.extend(["-map".to_string(), format!("{input}:s:{k}")]);
-            }
-            if args.is_empty() {
+            let kept: Vec<u32> = (0..c.len() as u32).filter(|k| !dropped.contains(k)).collect();
+            if kept.is_empty() {
                 return none;
             }
+            let mut args = Vec::new();
+            for k in &kept {
+                args.extend(["-map".to_string(), format!("{input}:s:{k}")]);
+            }
             args.extend(["-c:s".to_string(), "copy".to_string()]);
-            SubtitleMapping { own_input: true, args }
+            SubtitleMapping { own_input: true, args, tags: subtitle_tags(input, kept.into_iter()) }
         }
         (SubtitleForm::MovText, Some(c)) => {
             // mov_text only holds text subtitles. Image-based subs (PGS/VobSub
@@ -2945,17 +2976,18 @@ pub fn subtitle_mapping(
             // does NOT skip them, it aborts the whole encode with "Subtitle
             // encoding currently only possible from text to text..." (exit
             // -22). So only text-based streams are mapped.
-            let mut args = Vec::new();
-            for (k, codec) in c.iter().enumerate() {
-                if PipelineExecutor::is_text_subtitle(codec) && !dropped.contains(&(k as u32)) {
-                    args.extend(["-map".to_string(), format!("{input}:s:{k}")]);
-                }
-            }
-            if args.is_empty() {
+            let kept: Vec<u32> = (0..c.len() as u32)
+                .filter(|k| PipelineExecutor::is_text_subtitle(&c[*k as usize]) && !dropped.contains(k))
+                .collect();
+            if kept.is_empty() {
                 return none;
             }
+            let mut args = Vec::new();
+            for k in &kept {
+                args.extend(["-map".to_string(), format!("{input}:s:{k}")]);
+            }
             args.extend(["-c:s".to_string(), "mov_text".to_string()]);
-            SubtitleMapping { own_input: true, args }
+            SubtitleMapping { own_input: true, args, tags: subtitle_tags(input, kept.into_iter()) }
         }
         _ => none,
     }
@@ -3793,6 +3825,17 @@ mod tests {
         let failed = subtitle_mapping(SubtitleForm::Copy, false, None, 3, &[1]);
         assert!(!failed.own_input);
         assert_eq!(failed.args.join(" "), "-map 1:s? -map -1:s:1? -c:s copy");
+        // Each kept stream's tags, by its output index, for an encode that
+        // names an audio stream's (which turns ffmpeg's own copying off).
+        assert_eq!(m.tags.join(" "), "-map_metadata:s:s:0 4:s:s:0 -map_metadata:s:s:1 4:s:s:2");
+        assert_eq!(mov.tags.join(" "), "-map_metadata:s:s:0 3:s:s:2");
+        assert!(failed.tags.is_empty());
+        let named = ["-map_metadata:s:a:0".to_string(), "1:s:a:1".to_string()];
+        assert_eq!(m.tags_for(&named), m.tags);
+        assert!(m.tags_for(&["-map".to_string(), "1:a?".to_string()]).is_empty(),
+            "a job that names no stream's tags keeps its arguments");
+        let all = subtitle_mapping(SubtitleForm::Copy, false, Some(&c), 4, &[]);
+        assert_eq!(all.tags.len(), 6);
     }
 
     /// The copy check in main.rs asks about copied streams only, and the
@@ -6159,7 +6202,7 @@ mod tests {
     fn a_source_without_subtitles_adds_no_input() {
         for form in [SubtitleForm::Copy, SubtitleForm::MovText, SubtitleForm::None] {
             let m = subtitle_mapping(form, false, Some(&[]), 3, &[]);
-            assert_eq!(m, SubtitleMapping { own_input: false, args: vec![] }, "{form:?}");
+            assert_eq!(m, SubtitleMapping { own_input: false, args: vec![], tags: vec![] }, "{form:?}");
         }
     }
 
@@ -6168,7 +6211,7 @@ mod tests {
     #[test]
     fn a_failed_subtitle_probe_keeps_the_old_mapping() {
         let mkv = subtitle_mapping(SubtitleForm::Copy, false, None, 3, &[]);
-        assert_eq!(mkv, SubtitleMapping { own_input: false, args: codecs(&["-map", "1:s?", "-c:s", "copy"]) });
+        assert_eq!(mkv, SubtitleMapping { own_input: false, args: codecs(&["-map", "1:s?", "-c:s", "copy"]), tags: vec![] });
         assert_eq!(subtitle_mapping(SubtitleForm::MovText, false, None, 3, &[]).args, Vec::<String>::new());
     }
 

@@ -89,6 +89,14 @@ class VideoJob {
   /// picture); the app only marks the job.
   final bool previewClip;
 
+  /// Track selection (task #185): the source's audio and subtitle streams
+  /// (`a:N`, `s:N`) the output leaves out, and audio streams whose own mode
+  /// differs from Output → Audio. Per video, never per preset; omitted when
+  /// empty, so a job without a selection is the JSON it always was.
+  final List<int>? droppedAudioStreams;
+  final List<int>? droppedSubtitleStreams;
+  final List<AudioStreamModeDto>? audioStreamModes;
+
   VideoJob({
     String? id,
     required this.inputPath,
@@ -117,6 +125,9 @@ class VideoJob {
     this.continuityChecked = false,
     this.source,
     this.previewClip = false,
+    this.droppedAudioStreams,
+    this.droppedSubtitleStreams,
+    this.audioStreamModes,
   })  : id = id ?? const Uuid().v4(),
         qtgmcParameters = qtgmcParameters ?? QTGMCParameters(),
         encodingSettings = encodingSettings ?? EncodingSettings();
@@ -128,7 +139,11 @@ class VideoJob {
 
   factory VideoJob.fromJson(Map<String, dynamic> json) =>
       _$VideoJobFromJson(json);
-  Map<String, dynamic> toJson() => _$VideoJobToJson(this);
+  Map<String, dynamic> toJson() => _$VideoJobToJson(this)
+    // Track selection's keys only when set (task #185).
+    ..removeWhere((k, v) => v == null && _trackSelectionKeys.contains(k));
+
+  static const _trackSelectionKeys = {'droppedAudioStreams', 'droppedSubtitleStreams', 'audioStreamModes'};
 
   VideoJob copyWith({
     String? id,
@@ -158,6 +173,9 @@ class VideoJob {
     bool? continuityChecked,
     SourceModel? source,
     bool? previewClip,
+    List<int>? droppedAudioStreams,
+    List<int>? droppedSubtitleStreams,
+    List<AudioStreamModeDto>? audioStreamModes,
   }) {
     return VideoJob(
       id: id ?? this.id,
@@ -187,6 +205,9 @@ class VideoJob {
       continuityChecked: continuityChecked ?? this.continuityChecked,
       source: source ?? this.source,
       previewClip: previewClip ?? this.previewClip,
+      droppedAudioStreams: droppedAudioStreams ?? this.droppedAudioStreams,
+      droppedSubtitleStreams: droppedSubtitleStreams ?? this.droppedSubtitleStreams,
+      audioStreamModes: audioStreamModes ?? this.audioStreamModes,
     );
   }
 }
@@ -195,6 +216,25 @@ SourceModel? _sourceFromJson(Map<String, dynamic>? json) =>
     json == null ? null : SourceModel.fromJson(json);
 
 Map<String, dynamic>? _sourceToJson(SourceModel? model) => model?.toJson();
+
+/// One audio stream's own mode (Track selection, task #185): the worker's
+/// `AudioStreamMode`.
+@JsonSerializable()
+class AudioStreamModeDto {
+  final int stream;
+  final AudioMode mode;
+
+  const AudioStreamModeDto({required this.stream, required this.mode});
+
+  factory AudioStreamModeDto.fromJson(Map<String, dynamic> json) => _$AudioStreamModeDtoFromJson(json);
+  Map<String, dynamic> toJson() => _$AudioStreamModeDtoToJson(this);
+
+  @override
+  bool operator ==(Object other) => other is AudioStreamModeDto && other.stream == stream && other.mode == mode;
+
+  @override
+  int get hashCode => Object.hash(stream, mode);
+}
 
 /// DTO for subtitle settings sent to the worker.
 @JsonSerializable()
@@ -583,6 +623,11 @@ enum ContainerFormat {
 
   /// An ISO base media file (MP4/MOV): faststart and `hvc1` apply.
   bool get isIsoMedia => _traits['isoMedia']! as bool;
+
+  /// How the container carries the source's subtitles: `copy` (Matroska),
+  /// `movText` (MP4/MOV: text subtitles only, as mov_text) or `none` (AVI).
+  /// The worker's `ContainerFormat::traits().subtitles`.
+  String get subtitleForm => _traits['subtitles']! as String;
 
   /// Whether a Passthrough copy of [codec] (ffprobe `codec_name`) fits.
   bool copies(String codec) =>

@@ -20,6 +20,8 @@ import '../models/qtgmc_parameters.dart';
 import '../models/queue_item.dart';
 import '../models/source_model.dart';
 import '../models/late_sound.dart';
+import '../models/panel_row.dart';
+import '../models/track_selection.dart';
 import '../models/processing_pipeline.dart';
 import '../models/frame_rate_parameters.dart';
 import '../models/unblend_parameters.dart';
@@ -111,11 +113,12 @@ class MainViewModel extends ChangeNotifier {
   // Processing pipeline
   ProcessingPipeline _processingPipeline = const ProcessingPipeline();
   final void Function(ProcessingPipeline pipeline) _prepareAiModels;
-  /// Pass whose settings are expanded inline in the pass list, or null when
-  /// every pass is collapsed. Starts collapsed, and collapses again whenever a
-  /// preset or source auto-configuration rewrites the pipeline, so the list
-  /// opens as a plain checklist of what's switched on.
-  PassType? _selectedPass;
+  /// Row whose settings are expanded inline in the pass list (a pass or a
+  /// section such as Track selection), or null when every row is collapsed.
+  /// Starts collapsed, and collapses again whenever a preset or source
+  /// auto-configuration rewrites the pipeline, so the list opens as a plain
+  /// checklist of what's switched on.
+  PanelRow? _expandedRow;
   bool _advancedMode = false;
 
   // Scan-type auto-configuration of the deinterlace pipeline runs ONCE, for the
@@ -276,8 +279,9 @@ class MainViewModel extends ChangeNotifier {
       item?.sourceModel,
       _encodingSettings,
       startFrame: item?.inPointFrame,
-      restoredStream: audio.hasEffect ? audio.streamIndex : null,
+      restoredStream: restoredAudioStream,
       startWithPicture: audio.enabled && audio.startWithPicture,
+      selection: item?.trackSelection ?? TrackSelection.all,
     );
   }
 
@@ -330,7 +334,14 @@ class MainViewModel extends ChangeNotifier {
   bool get autoFieldOrder => _autoFieldOrder;
   FieldOrder get manualFieldOrder => _manualFieldOrder;
   ProcessingPipeline get processingPipeline => _processingPipeline;
-  PassType? get selectedPass => _selectedPass;
+  PanelRow? get expandedRow => _expandedRow;
+
+  /// The expanded row's pass, or null when none is expanded or the
+  /// expanded row is a section.
+  PassType? get selectedPass => switch (_expandedRow) {
+        PassRow(:final pass) => pass,
+        _ => null,
+      };
   bool get advancedMode => _advancedMode;
 
   /// Whether a usable OpenCL device was detected (gates the QTGMC OpenCL
@@ -1581,7 +1592,7 @@ class MainViewModel extends ChangeNotifier {
         // Auto-config has now been applied; later dropped files won't re-trigger
         // it and clobber the user's configuration (issue #12).
         _scanTypeAutoApplied = true;
-        _selectedPass = null;
+        _expandedRow = null;
         // Sync dynamic params cache and notify UI immediately
         _dynamicParams.remove('deinterlace');
         // Deinterlace toggle changes subtitle-only detection and output extension
@@ -2171,6 +2182,13 @@ class MainViewModel extends ChangeNotifier {
             '${_audioSettingsSummary(settings)}',
       ));
     }
+    // A track's own mode that now equals Output → Audio's is no longer an
+    // override (task #185).
+    if (previous.audioMode != settings.audioMode) {
+      for (final q in _queue) {
+        q.trackSelection = q.trackSelection.normalizedFor(settings.audioMode);
+      }
+    }
     // Regenerate output path with new settings
     _regenerateOutputPath();
     notifyListeners();
@@ -2325,9 +2343,130 @@ class MainViewModel extends ChangeNotifier {
 
   /// Expands a pass's settings inline, collapsing whichever was open. Selecting
   /// the pass that is already expanded collapses it.
-  void selectPass(PassType pass) {
-    _selectedPass = _selectedPass == pass ? null : pass;
+  void selectPass(PassType pass) => toggleRow(PassRow(pass));
+
+  /// Expands [row] (a pass or a section), collapsing whichever was open;
+  /// the row already expanded collapses.
+  void toggleRow(PanelRow row) {
+    _expandedRow = _expandedRow == row ? null : row;
     notifyListeners();
+  }
+
+  // ============================================================================
+  // TRACK SELECTION (task #185)
+  // ============================================================================
+
+  /// The selected video's track selection.
+  TrackSelection get trackSelection => selectedItem?.trackSelection ?? TrackSelection.all;
+
+  /// The audio stream Audio Restoration renders, or null when the pass does
+  /// nothing (the worker's `VideoJob::restored_audio_stream`).
+  int? get restoredAudioStream {
+    final audio = _processingPipeline.audio;
+    return audio.hasEffect ? audio.streamIndex : null;
+  }
+
+  void _setTrackSelection(TrackSelection selection) {
+    final item = selectedItem;
+    if (item == null || item.trackSelection == selection) return;
+    item.trackSelection = selection;
+    notifyListeners();
+  }
+
+  /// Keeps or leaves out the selected video's audio track [k]. The restored
+  /// track is always kept.
+  void setAudioTrackKept(int k, bool kept) {
+    if (!kept && k == restoredAudioStream) return;
+    _setTrackSelection(trackSelection.withAudioKept(k, kept));
+  }
+
+  /// Keeps or leaves out the selected video's subtitle track [k].
+  void setSubtitleTrackKept(int k, bool kept) =>
+      _setTrackSelection(trackSelection.withSubtitleKept(k, kept));
+
+  /// Keeps or leaves out every audio track (the restored one stays).
+  void setAllAudioTracksKept(bool kept) {
+    final count = selectedItem?.sourceModel?.audioStreams.length ?? 0;
+    var next = trackSelection.withAllAudioKept(kept, count);
+    final restored = restoredAudioStream;
+    if (!kept && restored != null) next = next.withAudioKept(restored, true);
+    _setTrackSelection(next);
+  }
+
+  /// Keeps or leaves out every subtitle track.
+  void setAllSubtitleTracksKept(bool kept) => _setTrackSelection(trackSelection
+      .withAllSubtitlesKept(kept, selectedItem?.sourceModel?.subtitleStreams.length ?? 0));
+
+  /// Copies or converts audio track [k] ([AudioMode.passthrough] or
+  /// [AudioMode.convert]); the same mode as Output → Audio keeps no override.
+  void setAudioTrackMode(int k, AudioMode mode) {
+    if (mode == AudioMode.convert) {
+      convertAudioTracks([k]);
+    } else {
+      _setTrackSelection(trackSelection.withAudioMode(k, mode, _encodingSettings.audioMode));
+    }
+  }
+
+  /// The Track selection row's summary ("All tracks kept", "Audio 1 of 2
+  /// · Subtitles 0 of 3").
+  String get trackSelectionSummary => describeTrackSelection(
+      selectedItem?.sourceModel, trackSelection, _encodingSettings,
+      restoredStream: restoredAudioStream);
+
+  /// The other queued videos with the selected one's tracks
+  /// ([TrackSignature]), which "Apply to N other videos" changes: not the
+  /// selected one, and not one that is processing or done.
+  List<QueueItem> get trackSelectionMatches {
+    final model = selectedItem?.sourceModel;
+    if (model == null) return const [];
+    final signature = TrackSignature(model);
+    if (!signature.hasTracks) return const [];
+    final selectedId = selectedItem!.id;
+    return [
+      for (final q in _queue)
+        if (q.id != selectedId &&
+            q.status != QueueItemStatus.processing &&
+            q.status != QueueItemStatus.completed &&
+            q.sourceModel != null &&
+            TrackSignature(q.sourceModel!) == signature)
+          q,
+    ];
+  }
+
+  /// Gives every [trackSelectionMatches] video the selected one's track
+  /// selection; returns how many changed.
+  int applyTrackSelectionToMatching() {
+    final selection = trackSelection;
+    final matches = trackSelectionMatches;
+    for (final q in matches) {
+      q.trackSelection = selection;
+    }
+    if (matches.isNotEmpty) {
+      _logMessages.add(LogMessage(
+        level: LogLevel.info,
+        message: 'Track selection applied to ${matches.length} other '
+            '${matches.length == 1 ? 'video' : 'videos'} with the same tracks.',
+      ));
+      notifyListeners();
+    }
+    return matches.length;
+  }
+
+  /// Converts the selected video's audio tracks [streams] (the pre-run
+  /// check's "Convert only the tracks that can't be copied"), with a Convert
+  /// codec the container holds: Output → Audio's, or its fallback for the
+  /// container when it can't (the worker would refuse the job otherwise).
+  void convertAudioTracks(List<int> streams) {
+    var next = trackSelection;
+    for (final k in streams) {
+      next = next.withAudioMode(k, AudioMode.convert, _encodingSettings.audioMode);
+    }
+    final settings = _encodingSettings;
+    if (!settings.audioCodec.supportsContainer(settings.container)) {
+      updateEncodingSettings(
+          settings.copyWith(audioCodec: settings.audioCodec.fallbackFor(settings.container)));
+    }
+    _setTrackSelection(next);
   }
 
   /// Sets the advanced mode.
@@ -2535,6 +2674,11 @@ class MainViewModel extends ChangeNotifier {
           : _processingPipeline.subtitles.burnInPath.trim(),
       // Per video, never per preset: a factor log belongs to one film.
       pitchFactorsPath: item.pitchFactorsPath,
+      // Track selection (task #185): per video too. The worker normalises it
+      // and is the one decision of what each stream becomes.
+      droppedAudioStreams: item.trackSelection.droppedAudioWire,
+      droppedSubtitleStreams: item.trackSelection.droppedSubtitlesWire,
+      audioStreamModes: item.trackSelection.audioModesWire(_encodingSettings.audioMode),
       // Per machine, never per preset (issue #314).
       stallTimeoutSecs: _stallTimeoutSecs(),
       previewClip: previewClip,
@@ -3288,7 +3432,7 @@ class MainViewModel extends ChangeNotifier {
             .copyWith(outputDirectory: _encodingSettings.outputDirectory)
         : preset.encodingSettings;
     _saveEncodingSettings(_encodingSettings);
-    _selectedPass = null;
+    _expandedRow = null;
 
     // Clear dynamic params cache to force refresh
     _dynamicParams.clear();

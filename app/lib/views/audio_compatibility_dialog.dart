@@ -9,6 +9,9 @@ enum AudioCompatibilityChoice {
   reencode,
   /// Switch to a different container format.
   changeContainer,
+  /// Convert only the tracks that can't be copied, copying the rest
+  /// (Track selection, task #185).
+  convertTracks,
   /// Cancel the export.
   cancel,
 }
@@ -31,6 +34,10 @@ class AudioCompatibilityDialogResult {
     choice: AudioCompatibilityChoice.reencode,
   );
 
+  static const convertTracks = AudioCompatibilityDialogResult(
+    choice: AudioCompatibilityChoice.convertTracks,
+  );
+
   static AudioCompatibilityDialogResult switchContainer(ContainerFormat container) {
     return AudioCompatibilityDialogResult(
       choice: AudioCompatibilityChoice.changeContainer,
@@ -43,21 +50,29 @@ class AudioCompatibilityDialogResult {
 class AudioCompatibilityDialog extends StatefulWidget {
   final AudioCompatibilityResult compatibility;
 
+  /// How many of the video's tracks can't be copied, when others that can
+  /// are copied too: offers "Convert only the tracks that can't be copied"
+  /// (task #185). Null hides it.
+  final int? uncopyableTracks;
+
   const AudioCompatibilityDialog({
     super.key,
     required this.compatibility,
+    this.uncopyableTracks,
   });
 
   /// Show the dialog and return the user's choice.
   static Future<AudioCompatibilityDialogResult?> show({
     required BuildContext context,
     required AudioCompatibilityResult compatibility,
+    int? uncopyableTracks,
   }) {
     return showDialog<AudioCompatibilityDialogResult>(
       context: context,
       barrierDismissible: false,
       builder: (context) => AudioCompatibilityDialog(
         compatibility: compatibility,
+        uncopyableTracks: uncopyableTracks,
       ),
     );
   }
@@ -161,11 +176,26 @@ class _AudioCompatibilityDialogState extends State<AudioCompatibilityDialog> {
             ),
             const SizedBox(height: 12),
 
+            // Option 0: convert only what can't be copied (task #185)
+            if (widget.uncopyableTracks case final n?) ...[
+              _buildOption(
+                context,
+                icon: Icons.call_split,
+                title: 'Convert only the tracks that can\u2019t be copied',
+                subtitle: 'Convert ${n == 1 ? 'that track' : 'those $n tracks'} with '
+                    'Output \u2192 Audio\u2019s codec; copy the others as they are',
+                onTap: () => Navigator.of(context).pop(
+                  AudioCompatibilityDialogResult.convertTracks,
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+
             // Option 1: Re-encode
             _buildOption(
               context,
               icon: Icons.transform,
-              title: 'Re-encode audio',
+              title: widget.uncopyableTracks == null ? 'Re-encode audio' : 'Re-encode all audio',
               subtitle: 'Convert to ${widget.compatibility.suggestedCodec.toUpperCase()} '
                   '(compatible with ${currentContainer.displayName})',
               onTap: () => Navigator.of(context).pop(

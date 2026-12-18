@@ -173,7 +173,7 @@ VapourBox/
 | `worker/src/chunked_helper.rs` | Running a helper program over a long track in overlapping chunks: `ChunkGeometry`, WAV read/write, the streaming `Stitcher`, `run_chunked` (DeepFilterNet, task #156; see "Audio Restoration") |
 | `worker/src/hum_tracking.rs` | Tracking hum removal: cathar's adaptive de-hum, decided over the whole track (`HumAnalyser`) and cancelled in blocks (`cancel_blocks`) (see "Audio Restoration") |
 | `worker/templates/audio_uvr_denoise.py` | Audio Restoration's soundtrack noise removal (step 9a): UVR-DeNoise-Lite over raw f32 at 44.1 kHz, the whole input's scale, 60 s pieces mapped one at a time, the dry/wet limit (see "Audio Restoration") |
-| `worker/src/audio_restoration.rs` | Audio restoration: probes, the one `AudioPlan` (every `-af` filter, in order), the render before the encode, and the encoder's audio map/codec args, including the NUT sound copy, the AVI copy cut (`SoundCut`, trimmed or a primed head: `sound_cut_applies`) the encoder priming for Convert into AVI (`EncoderPriming`) and Convert's gap fill (`encode_audio_filter`, task #160), and a late sound padded into AVI (`late_sound_actions`, `late_sound_notes`, task #162) (see "Audio Restoration", "Source Frame Size") |
+| `worker/src/audio_restoration.rs` | Audio restoration: probes, the one `AudioPlan` (every `-af` filter, in order), the render before the encode, and the encoder's audio map/codec args, including the NUT sound copy, the AVI copy cut (`SoundCut`, trimmed or a primed head: `sound_cut_applies`) the encoder priming for Convert into AVI (`EncoderPriming`) and Convert's gap fill (`encode_audio_filter`, task #160), and a late sound padded into AVI (`late_sound_actions`, `late_sound_notes`, task #162), all per output stream (`output_audio`: its source stream and Copy / Convert, Track selection, task #185) (see "Audio Restoration", "Source Frame Size", "Track selection") |
 | `Tests/TestResources/output_capabilities.json` | What each container holds and how it times it: video codec verdicts, Convert and copied audio codecs, the container traits; compiled into the worker (`worker/src/models/output_capabilities.rs`) and generated into the app (`app/lib/models/output_capabilities_table.dart`) (see "Output capabilities: one table") |
 | `worker/src/avi_header.rs` | An AVI output's AAC block size raised to its largest packet after the encode (task #41; see "Source Frame Size") |
 | `worker/templates/pipeline_template.vpy` | The one VapourSynth script template, for the encode and the preview (see "One script template") |
@@ -208,6 +208,9 @@ VapourBox/
 | `app/lib/views/pass_settings/crop_detect_panel.dart` | Crop & Resize's Detect borders panel: findings, Apply crop / Crop the bars too / Repair the band instead |
 | `app/lib/services/addon_service.dart` | Every optional third-party download (Whisper, AnimeJaNai): catalogue, install with requirements, remove with dependants (see "Add-ons") |
 | `app/lib/services/manifest_addon.dart` | `AddonManifest` + `ManifestAddonInstaller`: the generic installer for `app/assets/addons/*.json`, and adoption of a file another add-on no longer lists (task #176) (docs/ADDONS.md) |
+| `app/lib/models/track_selection.dart` | Track selection (task #185): `TrackSelection` (per video, on `QueueItem`), `TrackSignature` (matching videos), the rows' descriptions, `uncopyableAudioStreams` (see "Track selection") |
+| `app/lib/models/panel_row.dart` | The pass list's rows: `PassRow` (a pass) or `SectionRow` (`PanelSection`, a section with no switch), in `PassListPanel.stages` |
+| `app/lib/views/pass_settings/track_selection_panel.dart` | The Track selection section's panel: audio and subtitle rows, Copy / Convert, Apply to matching videos |
 | `app/lib/models/audio_restoration_parameters.dart` | The Audio Restoration pass (`ProcessingPipeline.audio`, `PassType.audioRestoration`) and the DeepFilterNet and UVR-DeNoise-Lite add-on prompts |
 | `app/lib/models/ai_runtime_status.dart` | The worker's `--probe-ai-runtime` result |
 | `app/lib/services/coreml_cache_service.dart` | Settings → Add-ons → Core ML model cache: the setting, the worker's environment, the background build when CodeFormer or DDColor (per render size) is chosen, cleanup, and `limitTooSmall` (tasks #171, #173) |
@@ -423,7 +426,8 @@ Adding a filter touches many files. Missing any step causes silent failures (fil
 
 **6. UI Wiring (ALL FIVE locations — missing any causes silent failures)**
 - `app/lib/views/pass_list/pass_list_panel.dart` — add a `row()` case **and** put
-  the pass in a `PassListPanel.stages` entry. A `PassType` absent from `stages`
+  the pass in a `PassListPanel.stages` entry (as a `PassRow`; a `SectionRow` is
+  a row that is not a pass, such as Track selection). A `PassType` absent from `stages`
   renders nothing at all — no error, the pass is simply unreachable.
   `pass_list_stages_test.dart` fails if one is missed. Stages are labels over the
   **existing pipeline order**, so a pass goes in the stage its position already
@@ -911,7 +915,8 @@ the rendered track (`AudioRestorer::render`), which is the output's audio
 sample for sample — trimmed, offset, drift-corrected — so cues follow any
 retiming by construction (`integration_audio_restoration_test.dart` checks a
 2 s offset moves the cues ~2 s). Without it, transcription reads the same
-trimmed window the encode uses (`extract_audio_range`), or cues drift by exactly
+trimmed window the encode uses (`extract_audio_range`), of the first audio
+track Track selection keeps (`AudioWindow::stream`, task #185), or cues drift by exactly
 the trimmed-off head; a sound that starts after the picture is padded to its
 place (`AudioWindow::pad_late_start`, task #162), or every cue is early by
 the gap. That is safe because nothing *else* retimes audio (IVTC
@@ -3567,10 +3572,14 @@ Rules, from docs/reports/2026-11-audio-restoration:
   panel describes any gap; neither ticks anything. In AVI output it changes
   nothing (AVI already starts with the picture), so the suggestion is not
   shown there (`relevanceFor(..., container:)`). See "Source Frame Size".
-- **One stream is restored** (`streamIndex`, default the first). The encoder
-  maps the rendered track first, then the source's other audio streams
-  untouched (trimmed into AVI, cut like any copy: `SoundCut`), each with its own tags (`encode_map_args`; naming one stream's
-  `-map_metadata` switches off ffmpeg's copying for the rest). Passthrough
+- **One stream is restored** (`streamIndex`, default the first; a dropdown of
+  the selected video's tracks). The encoder
+  maps the rendered track first, then the source's other audio streams that
+  Track selection keeps, each in its own mode (copied, trimmed into AVI and
+  cut like any copy: `SoundCut`; or converted), each with its own tags
+  (`encode_map_args`; naming one stream's `-map_metadata` switches off
+  ffmpeg's copying for the rest, so the subtitles' are named too,
+  `SubtitleMapping::tags_for`). The restored track is always kept. Passthrough
   copies the others but must encode the restored one: FLAC in MKV, AAC at the
   chosen quality in MP4/MOV, and 24-bit PCM (`pcm_s24le`) in AVI beside any
   codec and in any container beside an editing intermediate, ProRes or v210
@@ -3702,6 +3711,65 @@ Rules, from docs/reports/2026-11-audio-restoration:
 - `vapourbox-worker --audio-plan --config job.json` prints every argument list
   without rendering (`integration_audio_plan_test.dart`, push gate);
   `integration_audio_restoration_test.dart` (heavy) measures the encoded audio.
+
+### Track selection (task #185, issue #293)
+
+The first row of "Audio & Subtitles" is a section, not a pass
+(`PanelSection.trackSelection`, a `SectionRow` in `PassListPanel.stages`: no
+switch, never in the pipeline or a preset). It lists the selected video's
+audio and subtitle tracks from the source model (`audioStreams` gained
+`language`, `title`, `profile` and the dispositions; `subtitleStreams` is
+new), each kept or left out, and each audio track copied or converted.
+Rules:
+
+- **Per video, three lists on the job.** `QueueItem.trackSelection` (like
+  `pitchFactorsPath`, never a preset) reaches the worker as
+  `droppedAudioStreams`, `droppedSubtitleStreams` and `audioStreamModes`
+  (type-relative `a:N` / `s:N`), each omitted when empty, so a job without
+  a selection is the JSON it always was. "Apply to N other videos with these
+  tracks" copies it to queued videos with the same `TrackSignature` (per
+  audio track codec, channels, language; per subtitle codec, language), not
+  one that is processing or done.
+- **The worker normalises once** (`VideoJob::apply_track_selection`, in
+  `run_worker` after the source model): indices outside the source dropped,
+  the restored stream always kept, every audio stream left out = Output →
+  Audio None, an override equal to the job's mode removed, and a job whose
+  carried streams all share one mode made that mode with no overrides. **A
+  uniform job therefore gets byte-identical arguments**; every test from
+  before the change passes unchanged. The notes go to the job log.
+- **One per-stream decision: `audio_restoration::output_audio`** (each
+  output stream: its source stream, restored or not, Copy or Convert).
+  Mapping, codecs (`-c:a:J` per stream in a mixed job), filters
+  (`-filter:a:J` with the gap fill per converted stream, padded where late),
+  `SoundCut`, late-sound padding and the sound sidecar read it. Every AVI
+  timing rule above applies **per stream by its mode**: a converted stream
+  into AVI is read from a source input of its own seeked by the encoder's
+  priming (`convert_input_args`), a copied one from input 1 unseeked
+  (`copy_input_priming` is `None` in a mixed job), so neither moves the other.
+  "Passthrough" and "Convert" in the rules above mean a copied or converted
+  stream.
+- **Checks follow the streams.** The Convert container check runs when any
+  stream converts (`VideoJob::audio_container_problem`); the copy check
+  covers only kept, copied, non-restored streams. The app's pre-run check
+  (`uncopyableAudioStreams`) offers **Convert only the tracks that can't be
+  copied** beside Re-encode all and Change container; converting a track
+  switches Output → Audio's codec to the container's fallback when it can't
+  hold it. A track's mode equal to a new Output → Audio mode is dropped.
+- **Subtitles**: kept streams are mapped one by one from their own input
+  (`subtitle_mapping(..., dropped)`); none kept adds no input. MP4/MOV take
+  text only (an image track's row says it is left out), AVI none (the list is
+  disabled). The subtitle **mux** (generated subtitles into the encoded file)
+  now keeps every stream the encode wrote (`mux_stream_args`: `-map 0:v
+  -map 0:a? -map 0:s? -map 1:0`); it used to keep only the first audio and
+  subtitle.
+- The panel only describes (`track_selection.dart`); `textSubtitleCodecs`
+  is pinned to the worker's `is_text_subtitle` (docs/TWINS.md).
+  `track_selection_test.dart` (push gate), the Rust `track_selection_*` /
+  `mixed_modes_*` tests and `late_sound_cases.json`'s selection cases;
+  `integration_track_selection_test.dart` (heavy) encodes a two-track
+  source in every container × {copy + convert, convert + copy} × trims, a
+  restored + converted pair and a left-out stream, and checks each stream's
+  codec, tone, tags and every click on its flash.
 
 ### BM3D and KNLMeans Noise Reduction
 

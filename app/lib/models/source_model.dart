@@ -29,6 +29,20 @@ class SourceAudioStream {
   /// `start_time`), null when unknown.
   final double? startTime;
 
+  /// ffprobe's `profile` ("LC", "DTS-HD MA"), when stated (task #185).
+  final String? profile;
+
+  /// The `language` tag (ISO 639-2, "eng"), when set.
+  final String? language;
+
+  /// The `title` tag ("Director commentary"), when set.
+  final String? title;
+
+  /// Dispositions: the player's default, forced, a commentary.
+  final bool isDefault;
+  final bool forced;
+  final bool comment;
+
   const SourceAudioStream({
     required this.index,
     this.codec,
@@ -37,6 +51,12 @@ class SourceAudioStream {
     this.channelLayout,
     this.bitRate,
     this.startTime,
+    this.profile,
+    this.language,
+    this.title,
+    this.isDefault = false,
+    this.forced = false,
+    this.comment = false,
   });
 
   factory SourceAudioStream.fromJson(Map<String, dynamic> j) => SourceAudioStream(
@@ -47,6 +67,43 @@ class SourceAudioStream {
         channelLayout: j['channelLayout'] as String?,
         bitRate: (j['bitRate'] as num?)?.toInt(),
         startTime: (j['startTime'] as num?)?.toDouble(),
+        profile: j['profile'] as String?,
+        language: j['language'] as String?,
+        title: j['title'] as String?,
+        isDefault: j['default'] == true,
+        forced: j['forced'] == true,
+        comment: j['comment'] == true,
+      );
+}
+
+/// One subtitle stream of the source (task #185).
+class SourceSubtitleStream {
+  final int index;
+  final String? codec;
+  final String? language;
+  final String? title;
+  final bool isDefault;
+  final bool forced;
+  final bool hearingImpaired;
+
+  const SourceSubtitleStream({
+    required this.index,
+    this.codec,
+    this.language,
+    this.title,
+    this.isDefault = false,
+    this.forced = false,
+    this.hearingImpaired = false,
+  });
+
+  factory SourceSubtitleStream.fromJson(Map<String, dynamic> j) => SourceSubtitleStream(
+        index: (j['index'] as num?)?.toInt() ?? 0,
+        codec: j['codec'] as String?,
+        language: j['language'] as String?,
+        title: j['title'] as String?,
+        isDefault: j['default'] == true,
+        forced: j['forced'] == true,
+        hearingImpaired: j['hearingImpaired'] == true,
       );
 }
 
@@ -192,6 +249,13 @@ class SourceModel {
       ];
 
   bool get hasAudio => audioStreams.isNotEmpty;
+
+  /// Every subtitle stream, in `s:N` order (task #185); empty in a model
+  /// written before the worker listed them.
+  List<SourceSubtitleStream> get subtitleStreams => [
+        for (final s in (_json['subtitleStreams'] as List? ?? const []))
+          SourceSubtitleStream.fromJson(s as Map<String, dynamic>),
+      ];
 
   /// Whether the timestamp-reset scan was left for later (`--defer-scan`,
   /// task #55): [continuity] is then null until the worker completes the

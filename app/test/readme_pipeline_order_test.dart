@@ -11,6 +11,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vapourbox/models/panel_row.dart';
 import 'package:vapourbox/models/processing_pipeline.dart';
 import 'package:vapourbox/views/pass_list/pass_list_panel.dart';
 
@@ -37,7 +38,7 @@ void main() {
   test('the table lists every filter in the order it runs', () {
     final expected = [
       for (final stage in PassListPanel.stages)
-        for (final pass in stage.passes)
+        for (final pass in stage.rows.whereType<PassRow>().map((r) => r.pass))
           _readmeNames[pass] ?? pass.displayName,
     ];
     expect(rows.map((r) => r.$2).toList(), expected,
