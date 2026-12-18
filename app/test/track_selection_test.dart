@@ -120,6 +120,16 @@ void main() {
       expect(sel.audioModeOf(1, AudioMode.none), AudioMode.none);
     });
 
+    test('a left-out track keeps its mode on the wire (it may be the restored one)', () {
+      // Untick track 0, then Audio Restoration restores it with Convert:
+      // the worker keeps the restored stream, so its mode must reach it.
+      final sel = TrackSelection.all
+          .withAudioMode(0, AudioMode.convert, AudioMode.passthrough)
+          .withAudioKept(0, false);
+      expect(sel.droppedAudioWire, [0]);
+      expect(sel.audioModesWire(AudioMode.passthrough)!.single.stream, 0);
+    });
+
     test('the job carries nothing when nothing is chosen', () {
       expect(TrackSelection.all.droppedAudioWire, isNull);
       expect(TrackSelection.all.droppedSubtitlesWire, isNull);
@@ -142,7 +152,8 @@ void main() {
           .withAudioKept(0, false)
           .withSubtitleKept(1, false)
           .withAudioMode(1, AudioMode.convert, AudioMode.passthrough)
-          // A dropped stream's mode is not sent.
+          // A dropped stream's mode is sent too; the worker discards it
+          // unless the stream is the restored one.
           .withAudioMode(2, AudioMode.convert, AudioMode.passthrough);
       final job = VideoJob(
         inputPath: '/a.mkv',
@@ -158,6 +169,7 @@ void main() {
       expect(json['droppedSubtitleStreams'], [1]);
       expect(json['audioStreamModes'], [
         {'stream': 1, 'mode': 'convert'},
+        {'stream': 2, 'mode': 'convert'},
       ]);
     });
 

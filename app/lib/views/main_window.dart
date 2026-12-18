@@ -1323,8 +1323,12 @@ class MainWindow extends StatelessWidget {
       viewModel.updateEncodingSettings(settings.copyWith(audioCodec: fallback));
     }
 
-    // Only check audio compatibility if audio passthrough is enabled
-    if (viewModel.encodingSettings.audioMode != AudioMode.passthrough) {
+    // Check audio compatibility when something may be copied: Passthrough,
+    // or a track set to Copy under Convert (Track selection, task #185,
+    // which needs the source model to know).
+    final audioMode = viewModel.encodingSettings.audioMode;
+    if (audioMode == AudioMode.none ||
+        (audioMode != AudioMode.passthrough && viewModel.selectedItem?.sourceModel == null)) {
       viewModel.startProcessing();
       return;
     }
@@ -1401,6 +1405,13 @@ class MainWindow extends StatelessWidget {
             ),
           ),
         );
+        // A track set to Copy keeps its own mode under Convert (task #185):
+        // re-encode those too.
+        if (model != null) {
+          viewModel.convertAudioTracks(uncopyableAudioStreams(
+              model, viewModel.trackSelection, viewModel.encodingSettings,
+              restoredStream: viewModel.restoredAudioStream));
+        }
         break;
 
       case AudioCompatibilityChoice.convertTracks:

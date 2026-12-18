@@ -98,10 +98,12 @@ class TrackSelection {
       droppedSubtitles.isEmpty ? null : (droppedSubtitles.toList()..sort());
 
   /// The job's `audioStreamModes` against [global]: null when nothing differs.
+  /// A left-out stream's mode is sent too: the worker discards it, unless the
+  /// stream is the one Audio Restoration restores, which is always kept.
   List<AudioStreamModeDto>? audioModesWire(AudioMode global) {
     final list = [
       for (final e in normalizedFor(global).audioModes.entries)
-        if (!droppedAudio.contains(e.key)) AudioStreamModeDto(stream: e.key, mode: e.value),
+        AudioStreamModeDto(stream: e.key, mode: e.value),
     ]..sort((a, b) => a.stream.compareTo(b.stream));
     return list.isEmpty ? null : list;
   }
