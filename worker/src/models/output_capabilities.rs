@@ -364,11 +364,11 @@ mod tests {
         assert_eq!(audio_copy_problem("aac", ContainerFormat::Mp4, None), None);
         assert_eq!(
             audio_copy_problem("opus", ContainerFormat::Avi, None).as_deref(),
-            Some("OPUS audio can't be copied into AVI files. Choose Convert in Settings \u{2192} Audio, or save as MP4 or MKV.")
+            Some("OPUS audio can't be copied into AVI files. Choose Convert in Output \u{2192} Audio, or save as MP4 or MKV.")
         );
         assert_eq!(
             audio_copy_problem("wmav2", ContainerFormat::Mkv, None).as_deref(),
-            Some("WMAV2 audio can't be copied into MKV files. Choose Convert in Settings \u{2192} Audio.")
+            Some("WMAV2 audio can't be copied into MKV files. Choose Convert in Output \u{2192} Audio.")
         );
     }
 
@@ -378,11 +378,11 @@ mod tests {
     fn copy_problems_name_only_containers_the_video_codec_is_offered_in() {
         assert_eq!(
             audio_copy_problem("pcm_u8", ContainerFormat::Mp4, Some(VideoCodec::Av1)).as_deref(),
-            Some("PCM_U8 audio can't be copied into MP4 files. Choose Convert in Settings \u{2192} Audio, or save as MKV.")
+            Some("PCM_U8 audio can't be copied into MP4 files. Choose Convert in Output \u{2192} Audio, or save as MKV.")
         );
         assert_eq!(
             audio_copy_problem("opus", ContainerFormat::Avi, Some(VideoCodec::V210)).as_deref(),
-            Some("OPUS audio can't be copied into AVI files. Choose Convert in Settings \u{2192} Audio, or save as MKV.")
+            Some("OPUS audio can't be copied into AVI files. Choose Convert in Output \u{2192} Audio, or save as MKV.")
         );
         // Every codec, copy codec and container: a container the message
         // names is one the video codec is offered in.

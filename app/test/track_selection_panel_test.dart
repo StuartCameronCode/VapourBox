@@ -52,6 +52,15 @@ void main() {
   void add(String path) => vm.debugAddQueueItemForTest(path,
       width: 160, height: 120, frameCount: 100, frameRate: 25, source: _film(path));
 
+  testWidgets('the Forced tag explains itself on hover', (tester) async {
+    add('/f1.mkv');
+    await pump(tester);
+    final tip = find.ancestor(of: find.text('Forced'), matching: find.byType(Tooltip));
+    expect(tip, findsOneWidget);
+    expect(tester.widget<Tooltip>(tip).message, forcedSubtitleHint);
+    expect(forcedSubtitleHint, contains('switched off'));
+  });
+
   testWidgets('no video selected', (tester) async {
     await pump(tester);
     expect(find.textContaining('Select a video'), findsOneWidget);

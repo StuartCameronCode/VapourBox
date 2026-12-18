@@ -2352,6 +2352,14 @@ class MainViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Expands [row], collapsing whichever was open; never collapses it (the
+  /// Output strip's Edit opens the Video codec row).
+  void expandRow(PanelRow row) {
+    if (_expandedRow == row) return;
+    _expandedRow = row;
+    notifyListeners();
+  }
+
   // ============================================================================
   // TRACK SELECTION (task #185)
   // ============================================================================

@@ -233,9 +233,9 @@ class _AudioRow extends StatelessWidget {
                     Text('${k + 1}  ${languageName(stream.language)}',
                         style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500, color: dim)),
                     if (stream.title != null) Text(stream.title!, style: theme.textTheme.bodySmall?.copyWith(color: dim)),
-                    if (stream.isDefault) const _Chip('Default'),
-                    if (stream.comment) const _Chip('Commentary'),
-                    if (restored) const _Chip('Restored', icon: Icons.lock_outline),
+                    if (stream.isDefault) const _Chip('Default', tooltip: _defaultAudioHint),
+                    if (stream.comment) const _Chip('Commentary', tooltip: _commentaryHint),
+                    if (restored) const _Chip('Restored', icon: Icons.lock_outline, tooltip: _restoredHint),
                   ],
                 ),
                 Text(detail,
@@ -365,9 +365,9 @@ class _SubtitleRow extends StatelessWidget {
                         style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500, color: dim)),
                     if (stream.title != null)
                       Text(stream.title!, style: theme.textTheme.bodySmall?.copyWith(color: dim)),
-                    if (stream.isDefault) const _Chip('Default'),
-                    if (stream.forced) const _Chip('Forced'),
-                    if (stream.hearingImpaired) const _Chip('SDH'),
+                    if (stream.isDefault) const _Chip('Default', tooltip: _defaultSubtitleHint),
+                    if (stream.forced) const _Chip('Forced', tooltip: forcedSubtitleHint),
+                    if (stream.hearingImpaired) const _Chip('SDH', tooltip: _sdhHint),
                   ],
                 ),
                 Text(describeSubtitle(stream),
@@ -383,14 +383,43 @@ class _SubtitleRow extends StatelessWidget {
   }
 }
 
+/// What a Forced subtitle track is: the mouse-over hint on its tag.
+const forcedSubtitleHint =
+    'Forced: shown even when subtitles are switched off. A forced track '
+    'subtitles only what the viewer would otherwise not understand (a line '
+    'in another language, a sign, a caption on screen), not the whole '
+    'dialogue. Players pick it automatically when its language matches the '
+    'audio.';
+
+const _defaultSubtitleHint =
+    'Default: the subtitle track a player picks when the viewer has not chosen one.';
+const _defaultAudioHint =
+    'Default: the audio track a player picks when the viewer has not chosen one.';
+const _commentaryHint = 'Commentary: marked in the file as a commentary track.';
+const _sdhHint =
+    'SDH (subtitles for the deaf and hard of hearing): also describes sounds '
+    'and says who is speaking.';
+const _restoredHint =
+    'Audio Restoration renders this track, so it is always kept: the restored '
+    'sound replaces it in the output.';
+
 class _Chip extends StatelessWidget {
-  const _Chip(this.label, {this.icon});
+  const _Chip(this.label, {this.icon, this.tooltip});
 
   final String label;
   final IconData? icon;
 
+  /// The mouse-over hint explaining the tag.
+  final String? tooltip;
+
   @override
   Widget build(BuildContext context) {
+    final chip = _chip(context);
+    final hint = tooltip;
+    return hint == null ? chip : Tooltip(message: hint, child: chip);
+  }
+
+  Widget _chip(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),

@@ -2284,7 +2284,7 @@ extra work. SD never reaches 1 GB, which is why no test noticed. The limit is a
 ceiling, not an allocation: peak memory stayed well under it.
 
 The templates now leave the cache alone, and the user can set a limit in
-Settings → Output. Not measured: the default VapourSynth picks on Windows and
+Settings → Output (Output → Advanced since task #185). Not measured: the default VapourSynth picks on Windows and
 Linux, or on an 8 GB machine.
 
 ### CLAHE local contrast via vszip (issue #90, 2026-10-17)

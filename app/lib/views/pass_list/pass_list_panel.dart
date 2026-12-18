@@ -5,14 +5,18 @@ import '../../models/colorize_parameters.dart';
 import '../../models/face_restore_parameters.dart';
 import '../../models/filter_registry.dart';
 import '../../models/gpu_plugin_status.dart';
+import '../../models/output_part.dart';
 import '../../models/panel_row.dart';
 import '../../models/pass_relevance.dart';
 import '../../models/processing_pipeline.dart';
+import '../../services/advanced_mode_service.dart';
 import '../../services/whats_new_service.dart';
 import '../../services/whisper_addon_manager.dart';
 import '../../viewmodels/main_viewmodel.dart';
 import '../pass_settings/pass_settings_inline.dart';
+import '../output_settings/output_settings_panel.dart';
 import '../pass_settings/track_selection_panel.dart';
+import '../../widgets/new_badge.dart';
 import '../addon_dialogs.dart';
 import 'pass_list_item.dart';
 
@@ -102,7 +106,32 @@ class PassListPanel extends StatelessWidget {
         PassRow(PassType.subtitles),
       ],
     ),
+    // What the encode writes (was Settings → Output): no switches. What a
+    // preset saves is in the pass list; what belongs to the computer is in
+    // Settings. Advanced shows in advanced mode only.
+    (
+      title: 'Output',
+      rows: [
+        SectionRow(PanelSection.outputFile),
+        SectionRow(PanelSection.outputVideoCodec),
+        SectionRow(PanelSection.outputAudio),
+        SectionRow(PanelSection.outputColourFormat),
+        SectionRow(PanelSection.outputAdvanced),
+      ],
+    ),
   ];
+
+  /// The Video codec row's key, so the Output strip's Edit can scroll to it.
+  static final videoCodecRowKey = GlobalKey(debugLabel: 'output-row-videoCodec');
+
+  /// The icon of an Output row.
+  static IconData outputIcon(OutputPart part) => switch (part) {
+        OutputPart.file => Icons.save_outlined,
+        OutputPart.videoCodec => Icons.movie_outlined,
+        OutputPart.audio => Icons.volume_up_outlined,
+        OutputPart.colourFormat => Icons.palette_outlined,
+        OutputPart.advanced => Icons.terminal,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -245,9 +274,28 @@ class PassListPanel extends StatelessWidget {
           }
         }
 
+        final advanced = context.watch<AdvancedModeService>().enabled;
+
         /// A section's row: no switch, its own settings.
         Widget sectionRow(PanelSection section) {
           final expanded = viewModel.expandedRow == SectionRow(section);
+          final part = section.outputPart;
+          if (part != null) {
+            if (part == OutputPart.advanced && !advanced) return const SizedBox.shrink();
+            return PassListItem(
+              key: part == OutputPart.videoCodec
+                  ? videoCodecRowKey
+                  : ValueKey('output-row-${part.name}'),
+              icon: outputIcon(part),
+              title: section.title,
+              subtitle: part.summary(viewModel.encodingSettings),
+              isEnabled: true,
+              isExpanded: expanded,
+              isNew: part == OutputPart.videoCodec && OutputPart.isCodecNew,
+              onTap: () => viewModel.toggleRow(SectionRow(section)),
+              expandedChild: expanded ? OutputSettingsPanel(part: part) : null,
+            );
+          }
           return switch (section) {
             PanelSection.trackSelection => PassListItem(
                 icon: Icons.playlist_add_check,
@@ -259,6 +307,7 @@ class PassListPanel extends StatelessWidget {
                 onTap: () => viewModel.toggleRow(SectionRow(section)),
                 expandedChild: expanded ? const TrackSelectionPanel() : null,
               ),
+            _ => const SizedBox.shrink(),
           };
         }
 
@@ -282,6 +331,7 @@ class PassListPanel extends StatelessWidget {
                     .where((r) => pipeline.isPassEnabled(r.pass))
                     .length,
                 isFirst: stage == stages.first,
+                isNew: stage.title == 'Output' && OutputPart.isStageNew,
               ),
               for (final r in stage.rows)
                 switch (r) {
@@ -313,6 +363,7 @@ class PassListPanel extends StatelessWidget {
     String title, {
     required int enabledCount,
     required bool isFirst,
+    bool isNew = false,
   }) {
     final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5);
     return Column(
@@ -330,6 +381,10 @@ class PassListPanel extends StatelessWidget {
                     .labelSmall
                     ?.copyWith(color: muted),
               ),
+              if (isNew) ...[
+                const SizedBox(width: 6),
+                const NewBadge(),
+              ],
               if (enabledCount > 0) ...[
                 const SizedBox(width: 6),
                 Text(

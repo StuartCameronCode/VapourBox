@@ -609,7 +609,7 @@
       "codec": "flac",
       "container": "mov",
       "supported": false,
-      "message": "FLAC audio can't be stored in MOV files. Choose AAC, MP3, AC-3 or PCM in Settings → Audio, or save as MP4, MKV or AVI."
+      "message": "FLAC audio can't be stored in MOV files. Choose AAC, MP3, AC-3 or PCM in Output → Audio, or save as MP4, MKV or AVI."
     },
     {
       "codec": "flac",
@@ -630,7 +630,7 @@
       "codec": "libopus",
       "container": "mov",
       "supported": false,
-      "message": "Opus audio can't be stored in MOV files. Choose AAC, MP3, AC-3 or PCM in Settings → Audio, or save as MP4 or MKV."
+      "message": "Opus audio can't be stored in MOV files. Choose AAC, MP3, AC-3 or PCM in Output → Audio, or save as MP4 or MKV."
     },
     {
       "codec": "libopus",
@@ -641,7 +641,7 @@
       "codec": "libopus",
       "container": "avi",
       "supported": false,
-      "message": "Opus audio can't be stored in AVI files. Choose AAC, MP3, AC-3, FLAC or PCM in Settings → Audio, or save as MP4 or MKV."
+      "message": "Opus audio can't be stored in AVI files. Choose AAC, MP3, AC-3, FLAC or PCM in Output → Audio, or save as MP4 or MKV."
     },
     {
       "codec": "pcm_s16le",
@@ -737,5 +737,5 @@
       "pcm_u8"
     ]
   },
-  "audioCopyMessage": "{codec} audio can't be copied into {container} files. Choose Convert in Settings → Audio, or save as {containers}."
+  "audioCopyMessage": "{codec} audio can't be copied into {container} files. Choose Convert in Output → Audio, or save as {containers}."
 }

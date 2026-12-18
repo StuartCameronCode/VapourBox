@@ -31,7 +31,7 @@ not listed here, or when a listed file no longer exists.
 | `app/lib/models/hdr_display.dart` | `HdrDisplay.toneMapFilter` (`rangeLabel` and `DolbyVisionInfo`'s label are UI, not twins) | `ColorMetadata::display_tonemap_filter` | `hdr_display_test.dart` (fills the Rust `format!`) | **Delete with R3b** |
 | `app/lib/models/encoding_settings.dart` | audio codec short names, `supportsContainer` / `containerProblem`, `ChromaSubsampling` / `ProResQuantMat` values, effective / output chroma | `AudioCodec`, `ChromaSubsampling`, `VideoJob::output_chroma_subsampling` | `audio_codec_containers.json` (one data file already), `pixel_format_test.dart`, `av1_test.dart` | **One data file, under task #49** (the output capability table). The dropdowns need the answer synchronously, so a worker call per change is not the shape; enum values are the wire format |
 | `app/lib/models/video_job.dart` | `VideoCodec` container rules, ProRes profile, `fixedOutputFormat`, CRF range, presets, `ContainerFormat.storesStreamStart` | `VideoCodec::*`, `ContainerFormat::stores_stream_start` | `v210_test.dart`, `av1_test.dart`, `prores_options_test.dart` | **One data file, under task #49** (as above) |
-| `app/lib/views/settings/settings_dialog.dart` | ProRes `bits_per_mb` maximum | `PRORES_MAX_BITS_PER_MB` | none (the worker clamps whatever arrives) | **Kept**: a UI bound only, the worker clamps regardless; moves with task #49's table |
+| `app/lib/views/output_settings/output_settings_panel.dart` | ProRes `bits_per_mb` maximum | `PRORES_MAX_BITS_PER_MB` | none (the worker clamps whatever arrives) | **Kept**: a UI bound only, the worker clamps regardless; moves with task #49's table |
 | `app/lib/utils/pixel_format.dart` | `ChromaClass`; the hardware-encoder, ProRes, v210 and AV1 chroma warnings | `pixel_format::ChromaClass`, `VideoCodec::forced_pix_fmt`, `fixed_output_format`, `output_chroma_subsampling` | `hardware_encoder_chroma_warning_test.dart`, `prores_chroma_pin_warning_test.dart`, `v210_test.dart`, `av1_test.dart` (parse the Rust case tables) | **Kept + pinned**: live warning text on every settings change. Candidate for a generated case table under task #49 |
 | `app/lib/models/processing_pipeline.dart` | `enabledPasses` | `ProcessingPipeline::enabled_passes` | `pass_list_stages_test.dart`, `integration_filter_parameters_test.dart` | **Kept**: synchronous pass-list state |
 | `app/lib/models/unblend_parameters.dart` | `unblendInputFps`, `unblendTargetProblem` | the Deinterlace `FrameMap`s, `unblend_ratio` | `unblend_parameters_test.dart`; `docs/reports/2026-11-srestore/data/ratio_table.json` | **Kept + pinned**. Candidate for an asynchronous worker check (like the GPU probes) for the warning text |
@@ -77,7 +77,8 @@ worker decision:
 
 - `app/lib/services/preset_service.dart`
 - `app/lib/views/settings/settings_dialog.dart` (the temp directory and
-  overwrite rows mirror their own services; its ProRes row is listed above)
+  overwrite rows mirror their own services; the ProRes row, now in
+  `output_settings_panel.dart`, is listed above)
 
 Inside the worker: `pixel_format::NATIVE_FORMATS` ↔ `templates/pipe_source.py`
 `_FORMAT_MAP` (Rust ↔ Python), pinned by `test_native_formats_match_pipe_source`.

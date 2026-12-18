@@ -211,6 +211,8 @@ VapourBox/
 | `app/lib/models/track_selection.dart` | Track selection (task #185): `TrackSelection` (per video, on `QueueItem`), `TrackSignature` (matching videos), the rows' descriptions, `uncopyableAudioStreams` (see "Track selection") |
 | `app/lib/models/panel_row.dart` | The pass list's rows: `PassRow` (a pass) or `SectionRow` (`PanelSection`, a section with no switch), in `PassListPanel.stages` |
 | `app/lib/views/pass_settings/track_selection_panel.dart` | The Track selection section's panel: audio and subtitle rows, Copy / Convert, Apply to matching videos |
+| `app/lib/models/output_part.dart` | The Output stage's rows (`OutputPart`): titles, one-line summaries, NEW badges (see "The Output stage") |
+| `app/lib/views/output_settings/output_settings_panel.dart` | `OutputSettingsPanel(part:)`: one Output row's controls (was Settings → Output) |
 | `app/lib/models/audio_restoration_parameters.dart` | The Audio Restoration pass (`ProcessingPipeline.audio`, `PassType.audioRestoration`) and the DeepFilterNet and UVR-DeNoise-Lite add-on prompts |
 | `app/lib/models/ai_runtime_status.dart` | The worker's `--probe-ai-runtime` result |
 | `app/lib/services/coreml_cache_service.dart` | Settings → Add-ons → Core ML model cache: the setting, the worker's environment, the background build when CodeFormer or DDColor (per render size) is chosen, cleanup, and `limitTooSmall` (tasks #171, #173) |
@@ -427,7 +429,7 @@ Adding a filter touches many files. Missing any step causes silent failures (fil
 **6. UI Wiring (ALL FIVE locations — missing any causes silent failures)**
 - `app/lib/views/pass_list/pass_list_panel.dart` — add a `row()` case **and** put
   the pass in a `PassListPanel.stages` entry (as a `PassRow`; a `SectionRow` is
-  a row that is not a pass, such as Track selection). A `PassType` absent from `stages`
+  a row that is not a pass, such as Track selection or the Output stage's). A `PassType` absent from `stages`
   renders nothing at all — no error, the pass is simply unreachable.
   `pass_list_stages_test.dart` fails if one is missed. Stages are labels over the
   **existing pipeline order**, so a pass goes in the stage its position already
@@ -825,8 +827,8 @@ every control leading to it badges automatically — its dropdown, the switch
 that reveals it, its section, the pass row, and for a new Settings tab the
 Settings button. Things outside the schemas take a hard-coded stamp: a codec
 `VideoCodec.sinceAppVersion` (badging its radio, the Video Codec heading, the
-Output tab and the Settings button through `SettingsDialog.isOutputTabNew` /
-`hasNew`), other UI a `static const sinceAppVersion` (`AddonsSettingsTab`,
+Video codec row and the Output stage header through `OutputPart.isCodecNew` /
+`isStageNew`), other UI a `static const sinceAppVersion` (`AddonsSettingsTab`,
 `CropDetectPanel`, `ComparisonViewMode`); see FILTER_SCHEMA.md.
 
 Several ongoing rules for schemas and the panel that renders them, each guarded by
@@ -1983,7 +1985,7 @@ previews took 26.5 s each instead of 1.4.
 
 ### Output Colour Format
 
-`ChromaSubsampling` (**Settings → Color Format**) is the last thing the script
+`ChromaSubsampling` (**Output → Colour format**) is the last thing the script
 does, and decides bit depth as well as chroma:
 
 | Option | Output | For |
@@ -2091,8 +2093,8 @@ that havsfunc's QTGMC takes none of them (setting one failed every encode).
 the cache from the machine's memory (8192 MB on a 16 GB Mac); the templates
 used to pin it to 1024, which starved QTGMC's threads on HD sources (1.9 fps
 instead of 14.7 at 1080i Very Slow). The only assignment is the
-`{{#MAX_CACHE_SIZE}}` block, emitted when the user ticks **Settings → Output →
-VapourSynth Cache → Override max cache size** (`EncodingSettings.maxCacheSizeMb`,
+`{{#MAX_CACHE_SIZE}}` block, emitted when the user ticks **Output → Advanced →
+VapourSynth Cache → Override max cache size** (advanced mode) (`EncodingSettings.maxCacheSizeMb`,
 MB, null = off). `EncodingSettings::effective_max_cache_size_mb` treats 0 as
 off. `test_162` asserts both scripts. Don't reintroduce a hard-coded value —
 SD never reaches the cap, so a too-low one passes every SD test.
@@ -3711,6 +3713,26 @@ Rules, from docs/reports/2026-11-audio-restoration:
 - `vapourbox-worker --audio-plan --config job.json` prints every argument list
   without rendering (`integration_audio_plan_test.dart`, push gate);
   `integration_audio_restoration_test.dart` (heavy) measures the encoded audio.
+
+### The Output stage (task #185, planned as #186)
+
+**What a preset saves is in the pass list; what belongs to the computer is
+in Settings.** Everything `EncodingSettings` holds is the pass list's last
+stage, **Output** (five `SectionRow`s, `PanelSection.output*`, each with an
+`OutputPart`): File & container, Video codec, Audio, Colour format and
+Advanced (custom FFmpeg arguments, custom VapourSynth, the VapourSynth
+cache; advanced mode only). No row has a switch. Each shows
+`OutputPart.summary` and expands in place to `OutputSettingsPanel(part:)`
+(`app/lib/views/output_settings/`), the old Settings → Output tab's
+controls, wording and warnings unchanged. The Settings dialog keeps
+General, Input, Add-ons and Changes (`SettingsDialog.addonsTab` is 2). The
+"Output: codec → container" strip's Edit expands the Video codec row and
+scrolls to it (`MainViewModel.expandRow`, `PassListPanel.videoCodecRowKey`).
+A new codec badges the Video codec row and the stage header
+(`OutputPart.isCodecNew`); the header is also NEW in its first release
+(`OutputPart.sinceAppVersion`). Every row must fit the pass panel's width
+(`output_stage_test.dart` renders each at 380 px). Messages say
+"Output → Audio", never "Settings → Audio".
 
 ### Track selection (task #185, issue #293)
 

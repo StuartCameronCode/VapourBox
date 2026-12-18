@@ -92,6 +92,8 @@ Where an AppImage can't be mounted, use the `.tar.gz` of the same build: extract
 
 ## Output formats
 
+All of these are set in the **Output** stage at the end of the filter list (the strip above it shows the codec and container; its **Edit** opens the Video codec row). **Settings** keeps what belongs to your computer: General, Input, Add-ons and Changes.
+
 | | |
 |---|---|
 | **Video** | H.264, H.265, AV1 (SVT-AV1, in MP4 or MKV, 8- or 10-bit 4:2:0; other formats are converted to fit, field by field), ProRes (Proxy to 4444 XQ), uncompressed 10-bit 4:2:2 (v210, for Premiere and Resolve: MOV is the container to choose), FFV1, HuffYUV or FFVHuff (lossless); hardware encoding via VideoToolbox, NVENC, Quick Sync or AMF. ProRes and v210 store their own colour format (10-bit 4:2:2, or 4:4:4 for ProRes 4444), converted field by field from an interlaced source. A picture left interlaced is flagged with its field order by ProRes, v210, FFV1, HuffYUV and FFVHuff in MOV and MKV (in AVI only FFV1 keeps it), and H.264 codes it as interlaced (in 4:2:0 only at a height that is a multiple of 4: a 720x486 picture is coded progressive, and the job log says how to keep the fields); H.265, AV1 and the hardware encoders cannot, and the job log says so |

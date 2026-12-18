@@ -92,13 +92,13 @@ void main() {
   test('the copy refusal has the worker\'s words', () {
     expect(AudioCompatibilityService.copyProblem('aac', ContainerFormat.mp4), isNull);
     expect(AudioCompatibilityService.copyProblem('opus', ContainerFormat.avi),
-        'OPUS audio can\'t be copied into AVI files. Choose Convert in Settings → Audio, '
+        'OPUS audio can\'t be copied into AVI files. Choose Convert in Output → Audio, '
         'or save as MP4 or MKV.');
     expect(AudioCompatibilityService.copyProblem('wmav2', ContainerFormat.mkv),
-        'WMAV2 audio can\'t be copied into MKV files. Choose Convert in Settings → Audio.');
+        'WMAV2 audio can\'t be copied into MKV files. Choose Convert in Output → Audio.');
     // The worker's copy of these strings.
     final rust = File('../worker/src/models/output_capabilities.rs').readAsStringSync();
-    expect(rust, contains('"OPUS audio can\'t be copied into AVI files. Choose Convert in Settings \\u{2192} Audio, or save as MP4 or MKV."'));
+    expect(rust, contains('"OPUS audio can\'t be copied into AVI files. Choose Convert in Output \\u{2192} Audio, or save as MP4 or MKV."'));
   });
 
   /// A container fact is a column of the table, read through `ContainerFormat`'s
