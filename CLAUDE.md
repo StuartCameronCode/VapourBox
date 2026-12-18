@@ -193,6 +193,7 @@ VapourBox/
 | `app/lib/services/timed_preview/timed_preview_controller.dart` | The timed preview (task #169): its own `WorkerManager`, the clip's scratch file, the player window's life, the length setting (see "Timed preview") |
 | `app/lib/views/timed_preview/` | The player window (a second Flutter engine): `TimedPreviewApp`, `TimedPreviewWindow`, `TimedPreviewPlayerModel` (when to play, wait, resume, loop), `PreviewPlayer` (media_kit/libmpv behind an interface) |
 | `Scripts/bundle-linux-libs.py` | Copies libmpv's closure into the Linux app's `lib/` with RUNPATH `$ORIGIN`, and each Ubuntu package's copyright file (task #169) |
+| `Scripts/check-linux-portability.py` | Runs `ldd` on the packaged Linux app in Fedora, Debian and Arch containers; fails on a library only Ubuntu provides under that soname (issue #329) |
 | `app/lib/models/output_timeline.dart` | The worker's `OutputTimeline` as the app steps through it, and `formatSourcePosition` for the frame readout (task #146) |
 | `app/lib/models/source_model.dart` | The worker's `SourceModel` as the app reads it: typed getters over the JSON, sent back unchanged |
 | `app/lib/services/temp_directory_service.dart` | Configurable scratch-file directory (see "Temporary Files Directory") |
@@ -2612,8 +2613,19 @@ sound, in a second window while it is written. Rules:
   library already in `lib/` is never copied, wherever `ldd` finds it
   (`select_libraries`): Flutter's plugins keep the build tree's RUNPATH, so
   `ldd` finds `libflutter_linux_gtk.so` in `app/linux/flutter/ephemeral/`,
-  and the 1.10.0 release build failed taking it for a system library. Only
-  `build-linux.yml` can run it. macOS and Windows take media-kit's prebuilt
+  and the 1.10.0 release build failed taking it for a system library.
+  **What `libflutter_linux_gtk.so` needs is Ubuntu's closure, not every
+  distribution's** (issue #329): Ubuntu's gdk-pixbuf links `libjpeg.so.8`,
+  so it was left out, and mpv needs it directly; Fedora and Debian ship only
+  `libjpeg.so.62`, and the 1.10.0 AppImage did not start there. A soname
+  that differs between distributions goes in
+  `packaging/linux/bundle-libs-always.txt`, copied even when Flutter's
+  closure has it (never one the exclude list matches). `build-linux.yml`
+  then runs `Scripts/check-linux-portability.py` on the tarball: `ldd` of
+  the executable and `lib/` in Fedora 44, Debian 13 and (x64) Arch
+  containers with only GTK 3, failing on a missing soname the exclude list
+  doesn't cover or a missing symbol version. Only `build-linux.yml` can run
+  either. macOS and Windows take media-kit's prebuilt
   LGPL libmpv from the pub packages (MD5-checked download on Windows).
 - `tool/timed_preview_check.dart` (`flutter run -d <desktop> -t …`) runs the
   real two-window path and logs both windows' state, the way to check a

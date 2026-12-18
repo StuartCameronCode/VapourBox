@@ -114,6 +114,17 @@ jobs:
           ./Scripts/package-linux.sh --version "${{ inputs.version }}" --arch x64 --skip-build \
             --bundle-deps bundled-deps
 
+      # Every library must resolve on distributions other than the build's
+      # Ubuntu (issue #329: libjpeg.so.8 is Ubuntu's soname only), checked in
+      # containers that have only GTK 3, on the tarball (the AppImage's tree).
+      - name: Check libraries on other distributions
+        run: |
+          mkdir -p "$RUNNER_TEMP/portability"
+          tar -xzf dist/VapourBox-${{ inputs.version }}-linux-x64.tar.gz -C "$RUNNER_TEMP/portability"
+          python3 Scripts/check-linux-portability.py \
+            "$RUNNER_TEMP/portability/VapourBox-${{ inputs.version }}-linux-x64" \
+            packaging/linux/bundle-libs-exclude.txt fedora:44 debian:13 archlinux:latest
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v6
         with:
@@ -212,6 +223,17 @@ jobs:
         run: |
           ./Scripts/package-linux.sh --version "${{ inputs.version }}" --arch arm64 --skip-build \
             --bundle-deps bundled-deps
+
+      # Every library must resolve on distributions other than the build's
+      # Ubuntu (issue #329: libjpeg.so.8 is Ubuntu's soname only), checked in
+      # containers that have only GTK 3, on the tarball (the AppImage's tree).
+      - name: Check libraries on other distributions
+        run: |
+          mkdir -p "$RUNNER_TEMP/portability"
+          tar -xzf dist/VapourBox-${{ inputs.version }}-linux-arm64.tar.gz -C "$RUNNER_TEMP/portability"
+          python3 Scripts/check-linux-portability.py \
+            "$RUNNER_TEMP/portability/VapourBox-${{ inputs.version }}-linux-arm64" \
+            packaging/linux/bundle-libs-exclude.txt fedora:44 debian:13
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v6

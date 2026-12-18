@@ -271,6 +271,7 @@ void main() {
       final bundle = package.indexOf('bundle-linux-libs.py');
       expect(bundle, greaterThan(0));
       expect(package, contains('packaging/linux/bundle-libs-exclude.txt'));
+      expect(package, contains('packaging/linux/bundle-libs-always.txt'));
       expect(bundle, greaterThan(package.indexOf('cp -r "\$FLUTTER_BUNDLE/"*')),
           reason: 'after the Flutter bundle is copied');
       expect(bundle, lessThan(package.indexOf('cp -r "\$PACKAGE_DIR" "\$APPDIR')),
@@ -312,6 +313,103 @@ print(json.dumps({"wanted": sorted(wanted), "unresolved": unresolved}))
       expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
       expect(r.stdout.toString().trim(),
           '{"wanted": ["libmpv.so.1"], "unresolved": ["libmedia_kit_video_plugin.so needs libmissing.so.1"]}');
+    });
+
+    // Issue #329: Ubuntu's gdk-pixbuf links libjpeg.so.8, so it was in
+    // Flutter's closure on the build machine and left out; Fedora and Debian
+    // ship only libjpeg.so.62, and the 1.10.0 AppImage did not start there.
+    test('a library on the always list is copied even when Flutter pulls it in',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('bundle_libs_always_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final lib = Directory(p.join(tmp.path, 'pkg', 'lib'))..createSync(recursive: true);
+      File(p.join(lib.path, 'libmpv.so.1')).writeAsStringSync('stub');
+      final script = p.join(root, 'Scripts', 'bundle-linux-libs.py');
+      const probe = r'''
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("b", sys.argv[1])
+b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
+pkg = sys.argv[2]
+seed = pkg + "/lib/libmpv.so.1"
+deps = {seed: {
+  "libjpeg.so.8": "/usr/lib/x86_64-linux-gnu/libjpeg.so.8",
+  "libpng16.so.16": "/usr/lib/x86_64-linux-gnu/libpng16.so.16",
+  "libva.so.2": "/usr/lib/x86_64-linux-gnu/libva.so.2"}}
+system = {"libjpeg.so.8", "libpng16.so.16", "libva.so.2"}
+wanted, unresolved = b.select_libraries(pkg, [seed], system, ["libva*.so.*"],
+                                        lambda s: deps[s],
+                                        ["libjpeg.so.8", "libva.so.2"])
+print(json.dumps({"wanted": sorted(wanted), "unresolved": unresolved}))
+''';
+      final python = Platform.isWindows ? 'python' : 'python3';
+      final r = await Process.run(
+          python, ['-I', '-c', probe, script, p.join(tmp.path, 'pkg')]);
+      expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+      expect(r.stdout.toString().trim(), '{"wanted": ["libjpeg.so.8"], "unresolved": []}',
+          reason: "the always list wins over Flutter's closure, never over an exclusion");
+    });
+
+    List<String> patternsOf(String name) => _read(root, ['packaging', 'linux', name])
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty && !l.startsWith('#'))
+        .toList();
+    bool matchesAny(List<String> patterns, String soname) => patterns.any((pat) =>
+        RegExp('^${RegExp.escape(pat).replaceAll(r'\*', '.*')}\$').hasMatch(soname));
+
+    test('the always list names libjpeg.so.8 and nothing the exclude list keeps out', () {
+      final always = patternsOf('bundle-libs-always.txt');
+      final exclude = patternsOf('bundle-libs-exclude.txt');
+      expect(matchesAny(always, 'libjpeg.so.8'), isTrue);
+      for (final name in always) {
+        expect(matchesAny(exclude, name), isFalse, reason: name);
+      }
+    });
+
+    test('both Linux builds check the libraries on other distributions', () {
+      final workflow = _read(root, ['.github', 'workflows', 'build-linux.yml']);
+      final checks = RegExp(r'check-linux-portability\.py \\\s+[^\n]+\\\s+'
+              r'packaging/linux/bundle-libs-exclude\.txt ([^\n]+)')
+          .allMatches(workflow)
+          .map((m) => m.group(1)!.trim())
+          .toList();
+      expect(checks, ['fedora:44 debian:13 archlinux:latest', 'fedora:44 debian:13'],
+          reason: 'x64, then arm64 (no Arch image for arm64)');
+      for (final arch in ['x64', 'arm64']) {
+        final check = workflow.indexOf('linux-$arch.tar.gz -C');
+        expect(check, greaterThan(workflow.indexOf('--arch $arch --skip-build')),
+            reason: '$arch: after packaging');
+        expect(
+            check,
+            lessThan(workflow.indexOf('name: VapourBox-\${{ inputs.version }}-linux-$arch')),
+            reason: '$arch: before the upload');
+      }
+    });
+
+    test('the portability check reports a missing soname and a wrong ABI, not a driver',
+        () async {
+      final script = p.join(root, 'Scripts', 'check-linux-portability.py');
+      const probe = r'''
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("c", sys.argv[1])
+c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+out = "\n".join([
+  "== /pkg/vapourbox",
+  "\tlibgtk-3.so.0 => /lib64/libgtk-3.so.0 (0x7f00)",
+  "\tlibjpeg.so.8 => not found",
+  "\tlibva.so.2 => not found",
+  "== /pkg/lib/libmpv.so.1",
+  "/pkg/lib/libmpv.so.1: /lib64/libjpeg.so.8: version `LIBJPEG_8.0' not found"
+  " (required by /pkg/lib/libmpv.so.1)",
+  "== /pkg/lib/README.txt",
+  "\tnot a dynamic executable"])
+print(json.dumps(c.problems(out, ["libva*.so.*"])))
+''';
+      final python = Platform.isWindows ? 'python' : 'python3';
+      final r = await Process.run(python, ['-I', '-c', probe, script]);
+      expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+      expect(r.stdout.toString().trim(),
+          '["libmpv.so.1: version LIBJPEG_8.0 not found", "vapourbox: libjpeg.so.8 not found"]');
     });
 
     test('the exclude list keeps glibc, the GPU, ALSA and the JDK out, and not libmpv', () {

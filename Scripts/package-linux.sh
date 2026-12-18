@@ -115,13 +115,16 @@ cp -r "$FLUTTER_BUNDLE/"* "$PACKAGE_DIR/"
 
 # The timed preview's player links libmpv (task #169), which the machine may
 # not have (or have under another soname): copy it and what it needs, minus
-# what Flutter and the machine's drivers provide, into lib/. Needs patchelf.
+# what Flutter and the machine's drivers provide, into lib/; a library whose
+# soname differs between distributions is copied all the same (issue #329,
+# bundle-libs-always.txt). Needs patchelf.
 if ! command -v patchelf >/dev/null 2>&1; then
     echo "ERROR: patchelf not found (apt install patchelf)."
     exit 1
 fi
 python3 "$SCRIPT_DIR/bundle-linux-libs.py" "$PACKAGE_DIR" \
-    "$PROJECT_ROOT/packaging/linux/bundle-libs-exclude.txt"
+    "$PROJECT_ROOT/packaging/linux/bundle-libs-exclude.txt" \
+    "$PROJECT_ROOT/packaging/linux/bundle-libs-always.txt"
 
 STEP=$((STEP + 1))
 
