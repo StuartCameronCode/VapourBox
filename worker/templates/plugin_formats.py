@@ -636,3 +636,41 @@ def mvtools_blocks(clip, fn, *, min_cols=0, label=None):
     (mvtools_mask_cols() for QTGMC's internal Mask, task #79)."""
     return pad_around(clip, fn, min_rows=MVTOOLS_MIN_ROWS, min_cols=max(MVTOOLS_MIN_COLS, min_cols),
                       label=label or 'mvtools_blocks')
+
+
+def per_field(clip, fn, *, tff, label=None):
+    """fn run on each field of a still-interlaced [clip], never on the woven
+    frame (issue #330). Filtering a woven frame vertically, or across time,
+    mixes the two fields, which are 1/50 s (or 1/60) apart, so a moving edge
+    picks up the other field's picture.
+
+    The fields are split by parity: one clip of every top field, one of
+    every bottom field (SeparateFields, then SelectEvery). fn runs on each
+    and the two are woven back. Field k of either clip comes from frame k,
+    so a temporal filter sees only its own parity, at the clip's own rate:
+    its reach in source frames is what it was on the woven frame, and the
+    FrameMap radii need no change. A spatial filter gets exactly the result
+    of running it on every field in turn. fn must keep the frame count and
+    size (it may change the depth, as Deband's Working Depth does); it is
+    built twice (once a parity).
+
+    A 4:2:0 frame whose height is 2 mod 4 has fields with an odd number of
+    chroma rows, which SeparateFields refuses (task #57), so the frame is
+    padded to whole field chroma rows first (pad_around) and cropped back.
+    The fields reach fn unflagged (_FieldBased 0, as SeparateFields leaves
+    them); the woven result gets [clip]'s field order back ([tff])."""
+    name = label or 'per_field'
+
+    def split_run_weave(c):
+        fields = core.std.SeparateFields(core.std.SetFieldBased(c, 0), tff=tff)
+        first = fn(core.std.SelectEvery(fields, 2, 0))
+        second = fn(core.std.SelectEvery(fields, 2, 1))
+        for out in (first, second):
+            if (out.width, out.height) != (fields.width, fields.height):
+                raise vs.Error('%s: per_field needs fn to keep the field size (%dx%d in, %dx%d out)'
+                               % (name, fields.width, fields.height, out.width, out.height))
+        woven = core.std.DoubleWeave(core.std.Interleave([first, second]), tff=tff)[::2]
+        woven = core.std.RemoveFrameProps(woven, props='_Field')
+        return core.std.SetFieldBased(woven, 2 if tff else 1)
+
+    return pad_around(clip, split_run_weave, height_step=CHROMA, label=name)

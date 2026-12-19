@@ -1880,8 +1880,9 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('deblock: interlaced output is deblocked per field', () async {
-      // Deinterlacing off + a detected field order: every method runs between
-      // SeparateFields and DoubleWeave (docs/reports/2026-11-deblock-order).
+      // Deinterlacing off + a detected field order: every method runs on each
+      // field through plugin_formats.per_field (issue #330;
+      // docs/reports/2026-11-deblock-order).
       loadSchema('deblock');
       // mpeg2stinx is a cross-field filter and always takes the whole frame
       // (asserted in its own test below).
@@ -1892,10 +1893,11 @@ void main() {
           deblock: DeblockParameters(enabled: true, method: method),
         ).copyWith(detectedFieldOrder: FieldOrder.bottomFieldFirst);
         final script = await generateScriptViaWorker(job);
-        final split = script.indexOf('core.std.SeparateFields(clip, tff=False)');
-        final weave = script.indexOf('core.std.DoubleWeave(clip, tff=False)[::2]');
-        expect(split, greaterThan(0), reason: '$method: no field split');
-        expect(weave, greaterThan(split), reason: '$method: no weave after split');
+        final def = script.indexOf('def _per_field_deblock(clip):');
+        final run = script.indexOf(
+            "clip = _pf.per_field(clip, _per_field_deblock, tff=False, label='Deblock')");
+        expect(def, greaterThan(0), reason: '$method: not wrapped');
+        expect(run, greaterThan(def), reason: '$method: not run per field');
         final call = switch (method) {
           DeblockMethod.deblockQed => 'haf.Deblock_QED(',
           DeblockMethod.deblock => 'core.deblock.Deblock(',
@@ -1903,7 +1905,7 @@ void main() {
           DeblockMethod.mpeg2stinx => throw StateError('excluded above'),
         };
         final at = script.indexOf(call);
-        expect(at > split && at < weave, isTrue,
+        expect(at > def && at < run, isTrue,
             reason: '$method: the filter must run on the separated fields');
       }
       // Without a field order the source is treated as progressive.
@@ -1912,7 +1914,38 @@ void main() {
         deblock: const DeblockParameters(enabled: true),
       ));
       expect(progressive, contains('haf.Deblock_QED('));
-      expect(progressive, isNot(contains('core.std.SeparateFields(clip, tff=')));
+      expect(progressive, isNot(contains('per_field')));
+      print('  PASS');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('interlaced output: vertical passes run per field (issue #330)',
+        () async {
+      // Noise Reduction and Sharpen stand for the eight wrapped passes
+      // (test_279 covers them all): with Deinterlace off and a detected
+      // order, each pass's block becomes a function run per field; without
+      // an order the script has no trace of the wrapper.
+      loadSchema('noise_reduction');
+      loadSchema('sharpen');
+      final job = buildJob(
+        testName: 'per_field_nr_sharpen',
+        noiseReduction: const NoiseReductionParameters(enabled: true),
+        sharpen: const SharpenParameters(enabled: true),
+      );
+      final interlaced = await generateScriptViaWorker(
+          job.copyWith(detectedFieldOrder: FieldOrder.topFieldFirst));
+      for (final (fn, label) in [
+        ('noise_reduction', 'Noise Reduction'),
+        ('sharpen', 'Sharpen'),
+      ]) {
+        expect(interlaced, contains('def _per_field_$fn(clip):'));
+        expect(interlaced,
+            contains("clip = _pf.per_field(clip, _per_field_$fn, tff=True, label='$label')"));
+      }
+      // SMDegrain's own function, indented once more into the wrapper.
+      expect(interlaced, contains('\n        clip = haf.SMDegrain(\n'));
+      final progressive = await generateScriptViaWorker(job);
+      expect(progressive, contains('haf.SMDegrain('));
+      expect(progressive, isNot(contains('per_field')));
       print('  PASS');
     }, timeout: const Timeout(Duration(minutes: 2)));
 
@@ -1992,7 +2025,7 @@ void main() {
       expect(script, contains('_stx_tff = False'));
       expect(script,
           contains('clip = core.std.SetFieldBased(core.std.Merge(_stx_1, _stx_2), 0)'));
-      expect(script, isNot(contains('core.std.SeparateFields(clip, tff=')),
+      expect(script, isNot(contains('per_field')),
           reason: 'mpeg2stinx is a cross-field filter: never per field');
       print('  PASS');
     }, timeout: const Timeout(Duration(minutes: 2)));

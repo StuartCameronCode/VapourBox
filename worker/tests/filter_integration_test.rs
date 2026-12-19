@@ -6904,7 +6904,8 @@ fn test_182_preview_retime_padding() {
 /// the woven frame, for every method (docs/reports/2026-11-deblock-order:
 /// DCTFilter on the woven frame scored 1.5-3.7 dB below no filtering).
 /// Deinterlaced output, and a source with no detected field order, keep the
-/// whole-frame path. Both scripts, in the order split -> filter -> weave.
+/// whole-frame path. Both scripts: the pass is wrapped in
+/// plugin_formats.per_field() (issue #330), which splits, filters, weaves.
 #[test]
 fn test_183_deblock_per_field_when_still_interlaced() {
     create_output_dir();
@@ -6935,20 +6936,22 @@ fn test_183_deblock_per_field_when_still_interlaced() {
         ] {
             let (encode, preview) = generate_both_scripts(&job_for(method, false, Some(detected)));
             for (name, script) in [("encode", &encode), ("preview", &preview)] {
-                let split = script
-                    .find(&format!("clip = core.std.SeparateFields(clip, tff={tff})"))
-                    .unwrap_or_else(|| panic!("{method:?} {detected:?} {name}: no field split"));
+                // The whole pass, wrapped in plugin_formats.per_field() (issue
+                // #330): split -> filter -> weave, by parity.
+                let def = script
+                    .find("def _per_field_deblock(clip):\n")
+                    .unwrap_or_else(|| panic!("{method:?} {detected:?} {name}: not wrapped"));
                 let filter = script.find(call(method)).expect("deblock call");
-                let weave = script
-                    .find(&format!("clip = core.std.DoubleWeave(clip, tff={tff})[::2]"))
-                    .unwrap_or_else(|| panic!("{method:?} {detected:?} {name}: no weave"));
-                assert!(split < filter && filter < weave, "{method:?} {name}: wrong order");
-                // A 4:2:0 height 2 mod 4 can't be split into fields: the pass
-                // runs on a frame padded to whole field chroma rows (task #57).
+                let run = script
+                    .find(&format!("clip = _pf.per_field(clip, _per_field_deblock, tff={tff}, label='Deblock')"))
+                    .unwrap_or_else(|| panic!("{method:?} {detected:?} {name}: no per_field call"));
+                assert!(def < filter && filter < run, "{method:?} {name}: wrong order");
+                // The pass's own padding stays, indented into the function.
                 assert!(script.contains(
-                    "clip = _pf.pad_around(clip, _deblock_pass, height_step=_pf.CHROMA, field_based_only=True, label='Deblock')"
+                    "    clip = _pf.pad_around(clip, _deblock_pass, height_step=_pf.CHROMA, field_based_only=True, label='Deblock')"
                 ));
-                assert!(!script.contains("{{DEBLOCK"), "{method:?} {name}: placeholder left");
+                assert!(!script.contains("{{DEBLOCK") && !script.contains("{{#PER_FIELD") && !script.contains("{{/PER_FIELD"),
+                    "{method:?} {name}: placeholder left");
             }
         }
 
@@ -6960,7 +6963,7 @@ fn test_183_deblock_per_field_when_still_interlaced() {
             let (encode, preview) = generate_both_scripts(&job);
             for script in [&encode, &preview] {
                 assert!(script.contains(call(method)), "{method:?}: deblock missing");
-                assert!(!script.contains("core.std.SeparateFields(clip, tff="), "{method:?}: per-field on progressive");
+                assert!(!script.contains("per_field"), "{method:?}: per-field on progressive");
                 assert!(!script.contains("{{DEBLOCK"), "{method:?}: placeholder left");
             }
         }
@@ -7143,7 +7146,7 @@ fn test_203_deblock_mpeg2stinx() {
             assert!(script.contains(&format!("_stx_tff = {tff}")), "{name}: field order {tff}");
             assert!(script.contains("core.bwdif.Bwdif(c, field=_stx_field, edeint=_nnedi3(c, field=_stx_field))"));
             assert!(script.contains("clip = core.std.SetFieldBased(core.std.Merge(_stx_1, _stx_2), 0)"));
-            assert!(!script.contains("core.std.SeparateFields(clip, tff="), "{name}: mpeg2stinx must not run per field");
+            assert!(!script.contains("per_field"), "{name}: mpeg2stinx must not run per field");
             assert!(!script.contains("haf.Deblock_QED(") && !script.contains("core.dctf.DCTFilter("));
             assert!(!script.contains("{{DEBLOCK"), "{name}: placeholder left");
         }
@@ -9906,7 +9909,7 @@ fn test_258_field_splits_are_padded() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
-    assert!(sites >= 3, "the scan found only {sites} field splits");
+    assert!(sites >= 2, "the scan found only {sites} field splits");
 }
 
 #[test]
@@ -10895,6 +10898,8 @@ fn test_273_mctd_post_replaces_the_inert_sigma() {
     for (post, expected) in [(0.0, None), (6.0, Some("post=6.0,")), (2.5, Some("post=2.5,")),
                              (99.0, Some("post=16.0,")), (-1.0, None), (f64::NAN, None)] {
         let mut job = create_base_job("test_273_mctd_post");
+        // Progressive: an interlaced one runs the pass per field (test_279).
+        job.detected_field_order = None;
         let mut pipeline = ProcessingPipeline::default();
         pipeline.deinterlace.enabled = false;
         pipeline.noise_reduction.enabled = true;
@@ -11093,6 +11098,8 @@ fn test_278_zsmooth_chroma_denoise_runs_within_its_contract() {
     create_output_dir();
     let job_for = |method: ChromaDenoiseMethod| {
         let mut job = create_base_job("test_278_zsmooth_within");
+        // Progressive: an interlaced one runs the pass per field (test_279).
+        job.detected_field_order = None;
         job.qtgmc_parameters.enabled = false;
         job.processing_pipeline = Some(ProcessingPipeline {
             deinterlace: QTGMCParameters { enabled: false, ..Default::default() },
@@ -11134,4 +11141,144 @@ fn test_278_zsmooth_chroma_denoise_runs_within_its_contract() {
             "{key}'s contract must pad field-flagged frames to whole field chroma rows"
         );
     }
+}
+
+/// Issue #330: every pass that filters vertically or across time runs per
+/// field (plugin_formats.per_field) while the picture is still interlaced,
+/// in both scripts; a deinterlacing job, and one with no detected field
+/// order, keep every pass at the top level, with no trace of the wrapper.
+/// Sharpen runs after Rotate / Flip, so it follows the field order there:
+/// a quarter turn makes the picture progressive, a vertical flip swaps the
+/// order. Anti-aliasing marks the fields progressive inside the wrapper.
+#[test]
+fn test_279_vertical_passes_run_per_field_when_still_interlaced() {
+    create_output_dir();
+    let job_for = |deinterlace: bool, detected: Option<FieldOrder>, geometry: GeometryParameters| {
+        let mut job = create_base_job("test_279_per_field");
+        job.detected_field_order = detected;
+        job.qtgmc_parameters.enabled = deinterlace;
+        job.qtgmc_parameters.tff = Some(true);
+        job.processing_pipeline = Some(ProcessingPipeline {
+            deinterlace: job.qtgmc_parameters.clone(),
+            spotless: SpotLessParameters { enabled: true, ..Default::default() },
+            noise_reduction: NoiseReductionParameters { enabled: true, ..Default::default() },
+            chroma_denoise: ChromaDenoiseParameters { enabled: true, ..Default::default() },
+            dehalo: DehaloParameters { enabled: true, ..Default::default() },
+            deblock: DeblockParameters { enabled: true, ..Default::default() },
+            deband: DebandParameters { enabled: true, ..Default::default() },
+            anti_alias: AntiAliasParameters { enabled: true, ..Default::default() },
+            sharpen: SharpenParameters { enabled: true, ..Default::default() },
+            geometry,
+            ..ProcessingPipeline::default()
+        });
+        job
+    };
+    let passes = [
+        ("spotless", "SpotLess"),
+        ("noise_reduction", "Noise Reduction"),
+        ("chroma_denoise", "Chroma Denoise"),
+        ("dehalo", "Dehalo"),
+        ("deblock", "Deblock"),
+        ("deband", "Deband"),
+        ("anti_alias", "Anti-aliasing"),
+        ("sharpen", "Sharpen"),
+    ];
+    let no_tags = |script: &str| !script.contains("{{#PER_FIELD") && !script.contains("{{/PER_FIELD");
+
+    for (detected, tff) in [(FieldOrder::TopFieldFirst, "True"), (FieldOrder::BottomFieldFirst, "False")] {
+        let (encode, preview) = generate_both_scripts(&job_for(false, Some(detected), GeometryParameters::default()));
+        for (name, script) in [("encode", &encode), ("preview", &preview)] {
+            assert!(no_tags(script), "{name}: tag left");
+            let mut last = 0;
+            for (fn_name, label) in passes {
+                let def = script
+                    .find(&format!("def _per_field_{fn_name}(clip):\n"))
+                    .unwrap_or_else(|| panic!("{detected:?} {name}: {label} not wrapped"));
+                let call = script
+                    .find(&format!("clip = _pf.per_field(clip, _per_field_{fn_name}, tff={tff}, label='{label}')\n"))
+                    .unwrap_or_else(|| panic!("{detected:?} {name}: {label} not called per field"));
+                assert!(last < def && def < call, "{name}: {label} out of order");
+                // Every line of the body is indented into the function.
+                let body = &script[def..call];
+                assert!(body.contains("    return clip\n"), "{name}: {label} returns nothing");
+                for line in body.lines().skip(1) {
+                    assert!(line.is_empty() || line.starts_with("    ")
+                            || line.starts_with("# Still interlaced") || line.starts_with("# (issue #330"),
+                            "{name}: {label}: line at top level: {line:?}");
+                }
+                last = call;
+            }
+            // The fields daa sees are progressive.
+            let aa = &script[script.find("def _per_field_anti_alias(clip):").unwrap()..];
+            let aa = &aa[..aa.find("clip = _pf.per_field(").unwrap()];
+            assert!(aa.contains("    clip = core.std.SetFieldBased(clip, 0)\n"),
+                    "{name}: anti-aliasing must mark the fields progressive");
+            assert!(!aa.contains("SetFieldBased(clip, 1)") && !aa.contains("SetFieldBased(clip, 2)"));
+        }
+    }
+
+    // Deinterlaced, or nothing says it is interlaced: nothing wrapped.
+    for job in [
+        job_for(true, Some(FieldOrder::TopFieldFirst), GeometryParameters::default()),
+        job_for(false, None, GeometryParameters::default()),
+        job_for(false, Some(FieldOrder::Progressive), GeometryParameters::default()),
+    ] {
+        let (encode, preview) = generate_both_scripts(&job);
+        for script in [&encode, &preview] {
+            assert!(no_tags(script), "tag left");
+            assert!(!script.contains("per_field"), "wrapped a progressive picture");
+            assert!(script.contains("\nclip = _pf.pad_around(clip, _deblock_pass,"), "deblock not at top level");
+        }
+    }
+
+    // Sharpen follows the field order after Rotate / Flip; the rest don't.
+    let turned = GeometryParameters { enabled: true, rotation: Rotation::Cw90, ..Default::default() };
+    let (encode, preview) = generate_both_scripts(&job_for(false, Some(FieldOrder::TopFieldFirst), turned));
+    for script in [&encode, &preview] {
+        assert!(!script.contains("_per_field_sharpen"), "sharpen per field after a quarter turn");
+        assert!(script.contains("clip = _pf.per_field(clip, _per_field_noise_reduction, tff=True,"));
+    }
+    let flipped = GeometryParameters { enabled: true, flip_vertical: true, ..Default::default() };
+    let (encode, preview) = generate_both_scripts(&job_for(false, Some(FieldOrder::TopFieldFirst), flipped));
+    for script in [&encode, &preview] {
+        assert!(script.contains("clip = _pf.per_field(clip, _per_field_sharpen, tff=False, label='Sharpen')"));
+        assert!(script.contains("clip = _pf.per_field(clip, _per_field_noise_reduction, tff=True,"));
+    }
+
+    // Stabilize's pitch correction (before Rotate / Flip, after the other
+    // seven) clears _FieldBased: Sharpen takes whole frames, the rest don't.
+    // Weave alone leaves the picture interlaced.
+    for (pitch, sharpen_per_field) in [(PitchMode::Auto, false), (PitchMode::Off, true)] {
+        let mut stab = job_for(false, Some(FieldOrder::TopFieldFirst), GeometryParameters::default());
+        stab.processing_pipeline.as_mut().unwrap().stabilize =
+            StabilizeParameters { enabled: true, pitch_mode: pitch, ..Default::default() };
+        let (encode, preview) = generate_both_scripts(&stab);
+        for script in [&encode, &preview] {
+            assert_eq!(script.contains("_per_field_sharpen"), sharpen_per_field, "pitch {pitch:?}");
+            for before in ["spotless", "noise_reduction", "deblock", "anti_alias"] {
+                assert!(script.contains(&format!("clip = _pf.per_field(clip, _per_field_{before}, tff=True,")),
+                        "pitch {pitch:?}: {before} not per field");
+            }
+        }
+    }
+
+    // mpeg2stinx makes the picture progressive: Deblock itself and the passes
+    // after it (Deband, Anti-aliasing) take whole frames; those before don't.
+    let mut stinx = job_for(false, Some(FieldOrder::TopFieldFirst), GeometryParameters::default());
+    stinx.processing_pipeline.as_mut().unwrap().deblock.method = DeblockMethod::Mpeg2Stinx;
+    let (encode, preview) = generate_both_scripts(&stinx);
+    for script in [&encode, &preview] {
+        assert!(script.contains("clip = _pf.per_field(clip, _per_field_noise_reduction, tff=True,"));
+        for after in ["deblock", "deband", "anti_alias", "sharpen"] {
+            assert!(!script.contains(&format!("_per_field_{after}")), "{after} per field after mpeg2stinx");
+        }
+    }
+
+    // A parity of fields has one field a frame, so no pass reaches further.
+    let interlaced = job_for(false, Some(FieldOrder::TopFieldFirst), GeometryParameters::default());
+    let progressive = job_for(false, None, GeometryParameters::default());
+    assert_eq!(
+        interlaced.processing_pipeline.as_ref().unwrap().total_radius(),
+        progressive.processing_pipeline.as_ref().unwrap().total_radius(),
+    );
 }

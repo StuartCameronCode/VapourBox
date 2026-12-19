@@ -908,6 +908,7 @@ clip = _pf.run_within(clip, 'descratch.DeScratch', _descratch_pass, label='DeScr
 # PASS 4: SPOTLESS (temporal spot/dirt removal)
 # ============================================================================
 {{#SPOTLESS}}
+{{#PER_FIELD_SPOTLESS}}
 {{#SPOTLESS_CLASSIC}}
 def _spotless_classic(clip):
     import sys as _spotless_sys
@@ -956,6 +957,7 @@ clip = _remove_dirt(
     post_denoise={{RD_POST_DENOISE}},
 )
 {{/SPOTLESS_REMOVEDIRT}}
+{{/PER_FIELD_SPOTLESS}}
 {{/SPOTLESS}}
 
 {{#DESCALE}}
@@ -1013,6 +1015,7 @@ clip = core.std.CopyFrameProps(clip, _ds_src)
 # PASS 5: NOISE REDUCTION
 # ============================================================================
 {{#NOISE_REDUCTION}}
+{{#PER_FIELD_NOISE_REDUCTION}}
 {{#NR_POST_CONTRASHARP}}
 # ContraSharpening needs BOTH the pre- and post-denoise clip, so it cannot sit
 # in the linear pass chain like a Sharpen method — it has to bracket the
@@ -1408,12 +1411,14 @@ clip = _pf.run_within(clip, 'temporaldegrain2.TemporalDegrain2', _nr_td2_rows, l
 # No depth scaling needed: its only constant is derived from clip.format.
 clip = haf.ContraSharpening(clip, _nr_presharp_src, rep={{NR_POST_CONTRASHARP_REP}})
 {{/NR_POST_CONTRASHARP}}
+{{/PER_FIELD_NOISE_REDUCTION}}
 {{/NOISE_REDUCTION}}
 
 # ============================================================================
 # PASS 5b: CHROMA DENOISE (CCD - Camcorder Colour Denoise)
 # ============================================================================
 {{#CHROMA_DENOISE}}
+{{#PER_FIELD_CHROMA_DENOISE}}
 {{#CHROMA_DENOISE_CCD}}
 # CCD averages chroma over neighbours whose RGB distance is within `threshold`,
 # leaving luma untouched — the standard fix for the blotchy colour noise on VHS
@@ -1482,12 +1487,14 @@ def _cnr4(c):
     )
 clip = _pf.run_within(clip, 'zsmooth.Cnr4', _cnr4, label='Chroma Denoise')
 {{/CHROMA_DENOISE_CNR4}}
+{{/PER_FIELD_CHROMA_DENOISE}}
 {{/CHROMA_DENOISE}}
 
 # ============================================================================
 # PASS 4: DEHALO
 # ============================================================================
 {{#DEHALO}}
+{{#PER_FIELD_DEHALO}}
 
 {{#DEHALO_DEHALO_ALPHA}}
 # DeHalo_alpha - general purpose halo removal
@@ -1685,12 +1692,14 @@ if clip.format.num_planes > 1:
 else:
     clip = _vine_y
 {{/DEHALO_VINE}}
+{{/PER_FIELD_DEHALO}}
 {{/DEHALO}}
 
 # ============================================================================
 # PASS 5: DEBLOCK
 # ============================================================================
 {{#DEBLOCK}}
+{{#PER_FIELD_DEBLOCK}}
 {{#DEBLOCK_MPEG2STINX}}
 # mpeg2stinx: removes the comb-like noise a film DVD picks up when its
 # progressive frames were encoded as interlaced MPEG-2 (vs-jetpack's
@@ -1754,13 +1763,6 @@ def _stx_run(clip):
 
 
 def _deblock_pass(clip):
-{{#DEBLOCK_PER_FIELD}}
-    # The picture is still interlaced (deinterlacing is off), so each field is
-    # deblocked on its own. On the woven frame every method filters vertically
-    # across both fields, blending them on moving edges -- DCTFilter scored 1.5
-    # to 3.7 dB below no filtering at all (docs/reports/2026-11-deblock-order).
-    clip = core.std.SeparateFields(clip, tff={{DEBLOCK_TFF}})
-{{/DEBLOCK_PER_FIELD}}
 {{#DEBLOCK_QED}}
     # Deblock_QED - Quality Enhanced Deblocking
     def _deblock_qed(clip):
@@ -1816,9 +1818,6 @@ def _deblock_pass(clip):
 {{#DEBLOCK_MPEG2STINX}}
     clip = _stx_run(clip)
 {{/DEBLOCK_MPEG2STINX}}
-{{#DEBLOCK_PER_FIELD}}
-    clip = core.std.DoubleWeave(clip, tff={{DEBLOCK_TFF}})[::2]
-{{/DEBLOCK_PER_FIELD}}
     return clip
 
 
@@ -1827,12 +1826,14 @@ def _deblock_pass(clip):
 # plugins and mpeg2stinx's own field split refuse it field-flagged too (task
 # #57). It adds nothing to a frame that already fits.
 clip = _pf.pad_around(clip, _deblock_pass, height_step=_pf.CHROMA, field_based_only=True, label='Deblock')
+{{/PER_FIELD_DEBLOCK}}
 {{/DEBLOCK}}
 
 # ============================================================================
 # PASS 6: DEBAND (f3kdb)
 # ============================================================================
 {{#DEBAND}}
+{{#PER_FIELD_DEBAND}}
 # neo_f3kdb - remove banding artifacts
 clip = core.neo_f3kdb.Deband(
     clip,
@@ -1861,12 +1862,14 @@ clip = core.neo_f3kdb.Deband(
     output_depth={{DEBAND_OUTPUT_DEPTH}},
 {{/DEBAND_OUTPUT_DEPTH}}
 )
+{{/PER_FIELD_DEBAND}}
 {{/DEBAND}}
 
 # ============================================================================
 # PASS: ANTI-ALIASING
 # ============================================================================
 {{#ANTI_ALIAS}}
+{{#PER_FIELD_ANTI_ALIAS}}
 # znedi3's DOUBLE-RATE mode requires the _FieldBased frame property and fails
 # the whole job with "znedi3: _FieldBased" when it is absent. Measured against
 # the bundled plugin: field=3 errors with no property and is fine with either 0
@@ -1934,6 +1937,7 @@ def _aa_sangnom(clip):
 clip = _pf.run_within(clip, 'sangnom.SangNom', _aa_sangnom, label='Anti-aliasing')
 clip = core.std.SetFieldBased(clip, {{AA_FIELD_BASED_VALUE}})
 {{/AA_SANGNOM}}
+{{/PER_FIELD_ANTI_ALIAS}}
 {{/ANTI_ALIAS}}
 
 # ============================================================================
@@ -2941,6 +2945,7 @@ clip = _face_restore.restore_faces(
 # downscale and enlarges the sharpening halos on an upscale. It stays ahead of
 # the grain, which it would otherwise exaggerate.
 {{#SHARPEN}}
+{{#PER_FIELD_SHARPEN}}
 
 {{#SHARPEN_LSFMOD}}
 # LSFmod - Limited Sharpening with overshoot control
@@ -2996,6 +3001,7 @@ clip = core.warp.AWarpSharp2(
     depth={{SHARPEN_WARP_DEPTH}},
 )
 {{/SHARPEN_AWARPSHARP2}}
+{{/PER_FIELD_SHARPEN}}
 {{/SHARPEN}}
 
 # ============================================================================

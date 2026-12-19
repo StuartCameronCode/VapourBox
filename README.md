@@ -142,6 +142,8 @@ Most sources need only a few of these, and the presets pick them for you. Filter
 
 The order is designed so each step works on the right picture: damage and noise are removed first, the picture is framed and resized next, and only then sharpened and given grain. The frame rate is converted last, so every other filter works on real frames. Borders are added after everything else, so nothing touches them.
 
+With Deinterlace off, an interlaced source stays interlaced, and the filters that work up and down the picture or across frames (SpotLess, Noise Reduction, Chroma Denoise, Dehalo, Deblock, Deband, Anti-Aliasing and Sharpen) work on each field on its own, so the two moments in every frame are never blended together.
+
 Every filter explains in place what it does and when to use it. Where two filters work against each other — sharpening that brings back halos Dehalo removed, for instance — the app tells you.
 
 ## Details

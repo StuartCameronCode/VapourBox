@@ -1954,26 +1954,6 @@ impl ScriptGenerator {
             script = script.replace("{{#DEBLOCK}}", "");
             script = script.replace("{{/DEBLOCK}}", "");
 
-            // Still interlaced: deblock each field on its own, never the woven
-            // frame (docs/reports/2026-11-deblock-order). Deinterlaced output
-            // is progressive and keeps the whole-frame path. mpeg2stinx is a
-            // cross-field filter by design and always takes the whole frame.
-            let per_field = if deblock.method == DeblockMethod::Mpeg2Stinx {
-                None
-            } else {
-                Self::still_interlaced_tff(job, pipeline)
-            };
-            match per_field {
-                Some(tff) => {
-                    script = script.replace("{{#DEBLOCK_PER_FIELD}}", "");
-                    script = script.replace("{{/DEBLOCK_PER_FIELD}}", "");
-                    script = script.replace("{{DEBLOCK_TFF}}", if tff { "True" } else { "False" });
-                }
-                None => {
-                    script = remove_block("{{#DEBLOCK_PER_FIELD}}", "{{/DEBLOCK_PER_FIELD}}", script);
-                }
-            }
-
             match deblock.method {
                 DeblockMethod::Mpeg2Stinx => {
                     for other in ["DEBLOCK_QED", "DEBLOCK_SIMPLE", "DEBLOCK_DCTFILTER"] {
@@ -2070,7 +2050,12 @@ impl ScriptGenerator {
             // nothing was detected, the detected order otherwise. Uses its own
             // placeholder rather than {{FIELD_BASED}} so it does not depend on
             // the outer substitution having run first.
-            let aa_field_based = if pipeline.deinterlace.enabled {
+            //
+            // Inside the per-field wrapper (issue #330) each clip is one parity
+            // of fields, which is progressive: 0.
+            let aa_field_based = if pipeline.deinterlace.enabled
+                || Self::per_field_tff(job, pipeline, PerFieldPass::AntiAlias).is_some()
+            {
                 0
             } else {
                 Self::field_based_for(job, pipeline).unwrap_or(0)
@@ -3042,7 +3027,47 @@ impl ScriptGenerator {
             script = remove_block("{{#BORDERS}}", "{{/BORDERS}}", script);
         }
 
-        Self::substitute_preview_clip(script, job, pipeline)
+        let script = Self::substitute_preview_clip(script, job, pipeline);
+        Self::substitute_per_field(script, job, pipeline)
+    }
+
+    /// Whether `pass` runs per field (issue #330), and if so the field order:
+    /// the picture is still interlaced where the pass runs. Before Rotate /
+    /// Flip that is [`still_interlaced_tff`]; Sharpen runs after it, so it
+    /// reads [`field_order_at_framing`]. mpeg2stinx is a cross-field filter
+    /// by design and always takes the whole frame, and its output is
+    /// progressive, so the passes after Deblock (Deband, Anti-aliasing) run
+    /// whole frames after it. The one decision both the script
+    /// (`substitute_per_field`) and Anti-aliasing's field flag read.
+    ///
+    /// [`still_interlaced_tff`]: Self::still_interlaced_tff
+    /// [`field_order_at_framing`]: Self::field_order_at_framing
+    pub fn per_field_tff(job: &VideoJob, pipeline: &ProcessingPipeline, pass: PerFieldPass) -> Option<bool> {
+        let stinx = pipeline.deblock.enabled && pipeline.deblock.method == DeblockMethod::Mpeg2Stinx;
+        match pass {
+            PerFieldPass::Sharpen => Self::field_order_at_framing(job, pipeline),
+            PerFieldPass::Deblock if pipeline.deblock.method == DeblockMethod::Mpeg2Stinx => None,
+            PerFieldPass::Deband | PerFieldPass::AntiAlias if stinx => None,
+            _ => Self::still_interlaced_tff(job, pipeline),
+        }
+    }
+
+    /// Wrap each [`PerFieldPass`]'s block in `plugin_formats.per_field()`
+    /// when it runs on a still-interlaced picture (issue #330): the block,
+    /// already substituted, is indented into a function and called once a
+    /// parity of fields. Otherwise only its two tag lines go, so the script
+    /// is byte for byte what it was. Runs last, after every placeholder
+    /// inside the blocks is filled; a disabled pass took its tags with it.
+    fn substitute_per_field(mut script: String, job: &VideoJob, pipeline: &ProcessingPipeline) -> String {
+        for pass in PerFieldPass::ALL {
+            let tag = pass.tag();
+            let tff = Self::per_field_tff(job, pipeline, pass);
+            script = match tff {
+                Some(tff) => wrap_per_field(script, &tag, &pass.function_name(), pass.label(), tff),
+                None => keep_block_lines(&tag, script),
+            };
+        }
+        script
     }
 
     /// The timed preview's composite (task #169): the original beside the
@@ -3231,6 +3256,99 @@ fn keep_block_lines(name: &str, script: String) -> String {
         .replace(&format!("{}\n", end_tag), "")
         .replace(&start_tag, "")
         .replace(&end_tag, "")
+}
+
+/// The passes that run per field on a still-interlaced picture (issue #330),
+/// each a `{{#PER_FIELD_<NAME>}}` block inside its pass's block in the
+/// template. A pass that filters vertically or across time belongs here; one
+/// that is field-aware already (Edge Repair, DeScratch, every resize) or
+/// works per sample does not (CLAUDE.md, "Field Order").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PerFieldPass {
+    SpotLess,
+    NoiseReduction,
+    ChromaDenoise,
+    Dehalo,
+    Deblock,
+    Deband,
+    AntiAlias,
+    Sharpen,
+}
+
+impl PerFieldPass {
+    pub const ALL: [PerFieldPass; 8] = [
+        PerFieldPass::SpotLess,
+        PerFieldPass::NoiseReduction,
+        PerFieldPass::ChromaDenoise,
+        PerFieldPass::Dehalo,
+        PerFieldPass::Deblock,
+        PerFieldPass::Deband,
+        PerFieldPass::AntiAlias,
+        PerFieldPass::Sharpen,
+    ];
+
+    /// The pass's block name in the template (`{{#NAME}}`).
+    pub fn block(self) -> &'static str {
+        match self {
+            PerFieldPass::SpotLess => "SPOTLESS",
+            PerFieldPass::NoiseReduction => "NOISE_REDUCTION",
+            PerFieldPass::ChromaDenoise => "CHROMA_DENOISE",
+            PerFieldPass::Dehalo => "DEHALO",
+            PerFieldPass::Deblock => "DEBLOCK",
+            PerFieldPass::Deband => "DEBAND",
+            PerFieldPass::AntiAlias => "ANTI_ALIAS",
+            PerFieldPass::Sharpen => "SHARPEN",
+        }
+    }
+
+    /// The tag of its per-field block: `PER_FIELD_<block>`.
+    pub fn tag(self) -> String {
+        format!("PER_FIELD_{}", self.block())
+    }
+
+    /// The function its block becomes in a per-field script.
+    pub fn function_name(self) -> String {
+        format!("_per_field_{}", self.block().to_lowercase())
+    }
+
+    /// The pass's name, for per_field()'s errors.
+    pub fn label(self) -> &'static str {
+        match self {
+            PerFieldPass::SpotLess => "SpotLess",
+            PerFieldPass::NoiseReduction => "Noise Reduction",
+            PerFieldPass::ChromaDenoise => "Chroma Denoise",
+            PerFieldPass::Dehalo => "Dehalo",
+            PerFieldPass::Deblock => "Deblock",
+            PerFieldPass::Deband => "Deband",
+            PerFieldPass::AntiAlias => "Anti-aliasing",
+            PerFieldPass::Sharpen => "Sharpen",
+        }
+    }
+}
+
+/// The `{{#tag}}` … `{{/tag}}` block (tag lines of their own) turned into a
+/// function of `clip` run through `_pf.per_field()`: every line of the block
+/// indented four spaces (empty lines kept empty), `return clip` added. A
+/// block absent from the script (its pass is off) is left alone.
+fn wrap_per_field(script: String, tag: &str, function: &str, label: &str, tff: bool) -> String {
+    let start = format!("{{{{#{}}}}}\n", tag);
+    let end = format!("{{{{/{}}}}}\n", tag);
+    let Some(s) = script.find(&start) else { return script };
+    let Some(e_rel) = script[s + start.len()..].find(&end) else { return script };
+    let body_start = s + start.len();
+    let body_end = body_start + e_rel;
+    let body: String = script[body_start..body_end]
+        .split_inclusive('\n')
+        .map(|line| if line.trim().is_empty() { "\n".to_string() } else { format!("    {}", line) })
+        .collect();
+    let wrapped = format!(
+        "def {function}(clip):\n{body}    return clip\n\n\n\
+         # Still interlaced: the pass runs on each field, never the woven frame\n\
+         # (issue #330, plugin_formats.per_field).\n\
+         clip = _pf.per_field(clip, {function}, tff={tff}, label='{label}')\n",
+        tff = if tff { "True" } else { "False" },
+    );
+    format!("{}{}{}", &script[..s], wrapped, &script[body_end + end.len()..])
 }
 
 /// Remove a block from start tag to end tag (including the line).
