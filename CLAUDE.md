@@ -138,7 +138,7 @@ VapourBox/
 | `worker/src/pixel_format.rs` | Source `pix_fmt` → pipe format (see "Source Pixel Formats"); a format's chroma grid and a size's pad onto it (`chroma_grid`, `grid_pad`, task #97) |
 | `worker/templates/stabilize.py` | Stabilize pass: the weave (`Stab` measured at 16-bit) and the vertical pitch correction (see "Stabilize") |
 | `worker/templates/srestore.py` | The Unblend pass: VapourBox's windowed port of srestore (see "Unblend (SRestore)") |
-| `worker/templates/plugin_formats.py` | Each limited plugin's format `Contract` and `run_within()`, the one way a pass runs a plugin outside its formats; `pad_around()` / `read_padded()` for a frame size it refuses (see "High Bit Depth Sources"); `mvtools_blocks()` and `mvtools_flow_opt()` for MVTools' small-picture faults; `havsfunc_mask_any_depth()` for QTGMC's 8-bit-only Mask (task #89) |
+| `worker/templates/plugin_formats.py` | Each limited plugin's format `Contract` and `run_within()`, the one way a pass runs a plugin outside its formats; `pad_around()` / `read_padded()` for a frame size it refuses (see "High Bit Depth Sources"); `mvtools_blocks()` and `mvtools_flow_opt()` for MVTools' small-picture faults; `havsfunc_mask_any_depth()` for QTGMC's 8-bit-only Mask (task #89); `per_field()`, how a pass runs on each field of a still-interlaced picture (issue #330, see "Field Order") |
 | `Scripts/probe-plugin-formats.py` | Runs every plugin call the template makes at every format and size a pass can be handed; writes / checks `Tests/TestResources/plugin_format_table.json` (task #48) |
 | `worker/src/models/unblend_parameters.rs` | Unblend's parameters, srestore's ratio arithmetic (`srestore_ratio`) and the refusal wording |
 | `worker/src/cpu.rs` | The x86 deps CPU tier (`v3`/`v2`) — the single decision; see "CPU tiers" |
@@ -4274,12 +4274,35 @@ derivation both the encode and preview paths must use.
   by every later zimg resize (docs/reports/issue-33-soft-telecine-field-based).
 - Deinterlacing disabled → falls back to `job.detected_field_order` (zimg
   honours `_FieldBased` for chroma resampling too).
-- **A filter that works vertically must not run on a woven interlaced frame**:
-  it blends the two fields on every moving edge. `ScriptGenerator::still_interlaced_tff`
-  (deinterlacing off + a detected order) is the one test for "still
-  interlaced"; Deblock uses it to run every method per field
-  (`{{#DEBLOCK_PER_FIELD}}`) — DCTFilter on the woven frame scored 1.5–3.7 dB
-  *below no filtering* (docs/reports/2026-11-deblock-order).
+- **A filter that works vertically or across time must not run on a woven
+  interlaced frame** (issue #330): it mixes the two fields, which are 1/50 s
+  apart, on every moving edge. Every such pass runs through
+  `plugin_formats.per_field(clip, fn, tff=…)`: the fields split by parity
+  (a clip of top fields, one of bottom fields), `fn` on each, woven back,
+  the field flag restored; a frame 2 mod 4 high is padded first. Field k of
+  each clip is from frame k, so a temporal filter keeps its reach in source
+  frames: **no `FrameMap` radius changes**, and one mode serves spatial and
+  temporal filters. The script generator does the wrapping
+  (`substitute_per_field`, last of all): each pass's block carries
+  `{{#PER_FIELD_<BLOCK>}}` tag lines and becomes `def _per_field_<block>(clip)`
+  plus the `per_field` call when `ScriptGenerator::per_field_tff` says the
+  picture is still interlaced at that pass (`still_interlaced_tff`; Sharpen,
+  after Rotate / Flip, `field_order_at_framing`; Deblock's mpeg2stinx never,
+  it is a cross-field filter, and Deband and Anti-aliasing not after it, as
+  its output is progressive). Otherwise only the tag lines go, so every
+  other script is byte for byte what it was. Wrapped (`PerFieldPass`):
+  SpotLess, Noise Reduction, Chroma Denoise, Dehalo, Deblock, Deband,
+  Anti-aliasing (its fields marked `_FieldBased` 0) and Sharpen. **A new
+  pass that filters vertically or temporally gets the tags and a
+  `PerFieldPass` entry**; one that is field-aware already (Edge Repair's
+  `interlaced=-1`, DeScratch, every zimg resize) or works per sample does
+  not. A block wrapped this way must not define a name a later block reads.
+  Measured: SMDegrain on the woven frame left moving areas worse than the
+  noisy input (27.9 against 36.1 dB; per field 39.7), daa blended the fields
+  (leak 0.50, per field 0.00), and Deblock's DCTFilter scored 1.5–3.7 dB
+  below no filtering (docs/reports/issue-330-per-field-passes,
+  docs/reports/2026-11-deblock-order). `test_279`, `test_183`;
+  `integration_per_field_test.dart` (heavy).
 - **After Rotate / Flip, the field order is `ScriptGenerator::field_order_at_framing`**
   (task #56 F3): a quarter turn makes the picture progressive (its "fields"
   would be columns) and a vertical flip or half turn swaps TFF and BFF; the

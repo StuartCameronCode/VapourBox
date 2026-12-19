@@ -7966,3 +7966,36 @@ The player can only play what the file holds, so it waited there.
   That doubled reading is left as it is, unmeasured on a full encode.
 
 Report: [docs/reports/task-180-timed-preview-shortest-stall](reports/task-180-timed-preview-shortest-stall/index.html).
+
+### Filtering an interlaced picture per field (issue #330, 2026-12-19)
+
+With Deinterlace off the output stays interlaced, but only Deblock filtered
+each field on its own; every other pass that works vertically or across
+time ran on the woven frame, whose fields are 1/50 s apart.
+
+- **Measured on a 25i fixture with a 50p truth** (small_clip.mp4 woven
+  TFF), woven against per field, split into moving and static blocks:
+  SMDegrain (the default denoiser) on the woven frame left moving areas
+  *worse than the noisy input* (27.9 dB against 36.1 at σ 4; per field
+  39.7; at σ 8, 28.2 → 33.8). daa rebuilt and averaged the two fields into
+  one picture (half the other field in each, "leak" 0.50; per field 0.00).
+  CAS and LSFmod sharpened the comb as if it were detail. DFTTest and
+  NLMeans moved by under 0.1 dB, and static areas by under 0.2 dB for all.
+  No slower: each pass is built twice, each half on half the rows.
+- **One helper, `plugin_formats.per_field()`**: fields split by parity (a
+  clip of top fields, one of bottom fields), the pass on each, woven back.
+  Field k of each clip is from frame k, so a temporal filter compares only
+  fields of its own parity and keeps its reach in source frames: no
+  `FrameMap` radius or `pipe_cache_frames` changed. Running a temporal
+  filter on `SeparateFields`' alternating stream would compare fields half
+  a line apart.
+- **The generator wraps whole blocks** (`{{#PER_FIELD_<BLOCK>}}`,
+  `ScriptGenerator::substitute_per_field`), so no pass's template code
+  changed and every job that is not still interlaced keeps its script byte
+  for byte (checked against `main` with all eight passes on). Deblock's own
+  per-field path became the helper's.
+- Left on the woven frame by design: Edge Repair and DeScratch (already
+  field-aware), Chroma Fixes, Color Correction, Stabilize, Grain, the AI
+  passes. One synthetic clip, Apple M1, 8-bit.
+
+Report: [docs/reports/issue-330-per-field-passes](reports/issue-330-per-field-passes/index.html).

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Issue #330: filtering an interlaced picture per field</title>
+<style>
+:root { --bg:#fff; --fg:#1d1d1f; --muted:#666; --line:#ddd; --input:#f6f6f6; }
+@media (prefers-color-scheme: dark) { :root { --bg:#16171a; --fg:#e8e8ea; --muted:#9a9a9f; --line:#333; --input:#222327; } }
+body { background:var(--bg); color:var(--fg); font:15px/1.55 -apple-system,system-ui,sans-serif; max-width:1100px; margin:0 auto; padding:24px 16px 64px; }
+h1 { font-size:1.7em; margin-bottom:.2em } h2 { margin-top:2em; border-bottom:1px solid var(--line); padding-bottom:.2em }
+.meta, .cap { color:var(--muted) } .cap { font-size:.9em }
+table { border-collapse:collapse; margin:.6em 0 1em; font-size:.9em; display:block; overflow-x:auto }
+th, td { border:1px solid var(--line); padding:4px 8px; text-align:right; white-space:nowrap }
+td:first-child, th:first-child { text-align:left }
+code, pre { font-family:ui-monospace,Menlo,monospace; font-size:.9em } pre { background:var(--input); padding:10px; overflow-x:auto }
+.grid { display:flex; flex-wrap:wrap; gap:12px } figure { margin:0; width:480px } img { image-rendering:pixelated; max-width:100% }
+</style></head><body>
+<h1>Filtering an interlaced picture per field</h1>
+<p class="meta">Issue #330 (task #188) · 2026-12-19 · measured on Apple Silicon (macOS arm64), deps 1.18.0, one synthetic 25i clip</p>
+
+<h2>Summary</h2>
+<ul>
+<li><b>Decision: build it.</b> With Deinterlace off the output stays interlaced, but until now only Deblock filtered each field on
+its own; every other pass that filters vertically or across time ran on the woven frame, whose two fields are 1/50 s apart.
+Those passes now run through one helper, <code>plugin_formats.per_field()</code>, whenever the picture is still interlaced at
+the pass. Every other job's script is byte for byte what it was.</li>
+<li><b>SMDegrain (Noise Reduction's default method) on the woven frame made moving areas worse than the noisy input</b>:
+27.9 dB against the input's 36.1 at noise σ 4, where per field it reaches 39.7 (+11.7 dB); at σ 8, 28.2 → 33.8 (+5.6).
+Static areas: within 0.2 dB, per field slightly ahead.</li>
+<li><b>Anti-aliasing (daa) on the woven frame is a deinterlacer</b>: it rebuilds each field from its own lines and averages
+the two, so half of the other field's picture goes into each (leak 0.50 on moving areas; per field 0.00). The crop shows
+the comb gone: the two moments are blended into one.</li>
+<li><b>CAS and LSFmod sharpen the comb itself</b> on the woven frame (leak −0.13 / −0.03: they push each field away from
+the other); per field −0.005. DeHalo_alpha leaks 0.020 against 0.006.</li>
+<li><b>DFTTest and NLMeans barely care</b> (within 0.1 dB either way): neither uses motion vectors, and at these settings
+their vertical reach is small.</li>
+<li><b>No slower</b>: each pass is built twice, once per field parity, but each half has half the rows. SMDegrain 44 fps
+either way at 720x576; the per-run timings below are single runs and noisy.</li>
+</ul>
+
+<h2>What changed</h2>
+<p><code>per_field(clip, fn, tff=…)</code> separates the fields, splits them into a clip of every top field and a clip of every
+bottom field, runs <code>fn</code> on each, interleaves and weaves them back, and restores the field order flag. Field
+<i>k</i> of either clip comes from frame <i>k</i>, so a temporal filter sees only fields of its own parity, at the clip's
+own rate: its reach in source frames is what it was on the woven frame, and the preview window
+(<code>FrameMap</code> radii, <code>pipe_cache_frames</code>) needed no change. A spatial filter gets exactly what running it
+on every field in turn gives, so one mode serves both and there is no "temporal" flag. A 4:2:0 frame whose height is 2 mod
+4 (720x486) is padded to whole field chroma rows first (task #57's <code>pad_around</code>).</p>
+<p>The script generator wraps a pass's whole block in a function and calls it through <code>per_field</code>, from
+<code>{{#PER_FIELD_&lt;PASS&gt;}}</code> tag lines in the template, only when the picture is still interlaced at the pass
+(<code>ScriptGenerator::per_field_tff</code>): Deinterlace off and a detected field order, and for Sharpen, which runs after
+Rotate / Flip, the field order there. Wrapped: SpotLess, Noise Reduction, Chroma Denoise, Dehalo, Deblock (its own
+per-field path is now the helper's), Deband, Anti-aliasing and Sharpen. Deblock's mpeg2stinx stays whole-frame (it is a
+cross-field filter), and as its output is progressive, Deband and Anti-aliasing after it do too. Anti-aliasing marks the fields progressive inside the wrapper. Otherwise the tag lines are removed
+whole, so the script is unchanged: checked byte for byte against <code>main</code> for deinterlacing, progressive and
+undetected jobs with all eight passes on.</p>
+
+<h2>Method</h2>
+<p><b>Fixture</b> (<code>scripts/make_fixtures.sh</code>): 120 frames of <code>Tests/TestResources/small_clip.mp4</code>
+(frames 1400–1519) taken as 50 Hz field-time samples, scaled to 720x576 (the 50p truth), and woven into 60 TFF frames
+(25i), each field the matching rows of one truth frame: the deblock-order report's "film" fixture. Denoisers get Gaussian
+noise added to the woven clip (<code>grain.Add</code>, fixed seed, σ 4 and 8 in luma); the other filters run on the clean
+clip. <b>Variants</b> (<code>scripts/probe.py</code>): each filter on the woven, field-flagged clip (today) and through
+<code>plugin_formats.per_field</code>, the app's settings where it has them (SMDegrain tr 2 / thSAD 300 / thSADC 150 /
+RefineMotion / prefilter 2 / thSCD1 400; DFTTest σ 8 / tbsize 3 / sbsize 16; vszip NLMeans d 1 / a 2 / s 4 / h 1.2;
+LSFmod strength 100; CAS 0.5; daa; DeHalo_alpha's defaults).</p>
+<p><b>Regions</b>: 16x16 blocks whose two truth frames (the frame's two field times) differ by a mean absolute difference
+above 4 (moving, 26% of the picture) or below 1 (static, 52%). Those are where a woven filter can and cannot mix two
+moments. <b>PSNR</b> (denoisers): luma, output against the clean woven truth. <b>Leak</b>: the least-squares slope of each
+field's change (output − input) onto the other field interpolated to its rows minus the input: how much of the other field
+a filter put into this one. 0 is none, 0.5 is an even blend.</p>
+<p class="cap">What the metrics can't tell you: PSNR rewards softness, so it is reported for denoisers only. The leak is
+indicative: a filter that smooths a field vertically also moves it toward the average of its own rows, which looks like the
+other field wherever the picture is smooth, hence the non-zero static values for both variants; read it on the moving
+rows. One clip, upscaled from 320x240 (soft), noise added synthetically, one machine; NLMeans at h 1.2 does nothing at σ 8
+(both variants equal the input). The truth is synthetic interlacing of progressive frames, which a real camera matches
+only roughly (a camera's field is not exactly every other row of a progressive picture).</p>
+
+<h2>Denoisers (PSNR, dB, luma)</h2>
+<table><tr><th>Filter</th><th>Noise σ</th><th>Region</th><th>Input</th><th>Woven (today)</th><th>Per field</th><th>Leak woven</th><th>Leak per field</th></tr><tr><td>SMDegrain</td><td>4</td><td>moving</td><td>36.07</td><td>27.95</td><td><b>39.67</b> (+11.72)</td><td>0.2491</td><td>0.0086</td></tr><tr><td>SMDegrain</td><td>4</td><td>static</td><td>36.09</td><td>42.43</td><td><b>42.64</b> (+0.21)</td><td>0.4921</td><td>0.4764</td></tr><tr><td>SMDegrain</td><td>8</td><td>moving</td><td>30.08</td><td>28.23</td><td><b>33.81</b> (+5.58)</td><td>0.2182</td><td>0.0218</td></tr><tr><td>SMDegrain</td><td>8</td><td>static</td><td>30.15</td><td>36.11</td><td><b>36.14</b> (+0.03)</td><td>0.4435</td><td>0.4101</td></tr><tr><td>DFTTest</td><td>4</td><td>moving</td><td>36.07</td><td>38.89</td><td><b>38.96</b> (+0.07)</td><td>0.0055</td><td>0.005</td></tr><tr><td>DFTTest</td><td>4</td><td>static</td><td>36.09</td><td>39.92</td><td><b>39.91</b> (-0.01)</td><td>0.25</td><td>0.2476</td></tr><tr><td>DFTTest</td><td>8</td><td>moving</td><td>30.08</td><td>30.96</td><td><b>30.98</b> (+0.02)</td><td>0.0058</td><td>0.0054</td></tr><tr><td>DFTTest</td><td>8</td><td>static</td><td>30.15</td><td>31.2</td><td><b>31.2</b> (+0.00)</td><td>0.0776</td><td>0.0773</td></tr><tr><td>NLMeans</td><td>4</td><td>moving</td><td>36.07</td><td>36.24</td><td><b>36.32</b> (+0.08)</td><td>0.0004</td><td>0.0006</td></tr><tr><td>NLMeans</td><td>4</td><td>static</td><td>36.09</td><td>38.93</td><td><b>38.85</b> (-0.08)</td><td>0.2461</td><td>0.2364</td></tr><tr><td>NLMeans</td><td>8</td><td>moving</td><td>30.08</td><td>30.08</td><td><b>30.08</b> (+0.00)</td><td>0.0</td><td>0.0</td></tr><tr><td>NLMeans</td><td>8</td><td>static</td><td>30.15</td><td>30.15</td><td><b>30.15</b> (+0.00)</td><td>0.0006</td><td>0.0006</td></tr></table>
+
+<h2>Sharpeners, anti-aliasing and dehalo</h2>
+<table><tr><th>Filter</th><th>Region</th><th>Leak woven</th><th>Leak per field</th><th>Mean |woven − per field|</th></tr><tr><td>LSFmod</td><td>moving</td><td>-0.0274</td><td>-0.0048</td><td>1.192</td></tr><tr><td>LSFmod</td><td>static</td><td>-0.0534</td><td>-0.1626</td><td>0.03</td></tr><tr><td>CAS</td><td>moving</td><td>-0.1343</td><td>-0.0054</td><td>3.609</td></tr><tr><td>CAS</td><td>static</td><td>-0.2075</td><td>-0.1422</td><td>0.055</td></tr><tr><td>daa</td><td>moving</td><td>0.5027</td><td>-0.0043</td><td>11.779</td></tr><tr><td>daa</td><td>static</td><td>0.3478</td><td>0.1103</td><td>0.203</td></tr><tr><td>DeHalo_alpha</td><td>moving</td><td>0.0201</td><td>0.0059</td><td>0.597</td></tr><tr><td>DeHalo_alpha</td><td>static</td><td>0.3665</td><td>0.2107</td><td>0.042</td></tr></table>
+<p class="cap">The difference column is the mean absolute difference between the two variants' outputs, in 8-bit levels.</p>
+
+<h2>Speed (single runs, 60 frames, Apple M1)</h2>
+<table><tr><th>Filter</th><th>Noise σ</th><th>fps woven</th><th>fps per field</th></tr><tr><td>SMDegrain</td><td>4</td><td>44.3</td><td>43.7</td></tr><tr><td>SMDegrain</td><td>8</td><td>33.3</td><td>34.1</td></tr><tr><td>DFTTest</td><td>4</td><td>44.7</td><td>48.0</td></tr><tr><td>DFTTest</td><td>8</td><td>50.9</td><td>50.3</td></tr><tr><td>NLMeans</td><td>4</td><td>136.6</td><td>138.3</td></tr><tr><td>NLMeans</td><td>8</td><td>139.0</td><td>136.5</td></tr><tr><td>LSFmod</td><td>0</td><td>286.1</td><td>993.5</td></tr><tr><td>CAS</td><td>0</td><td>2264.9</td><td>2017.6</td></tr><tr><td>daa</td><td>0</td><td>274.8</td><td>175.5</td></tr><tr><td>DeHalo_alpha</td><td>0</td><td>474.0</td><td>734.5</td></tr></table>
+
+<h2>Pictures</h2>
+<p>Frame 30, a 160x96 crop around the strongest motion between the two fields, luma, shown 3x with nearest neighbour so
+each line is visible. An interlaced frame with motion looks combed; that is the correct picture here, each field showing its
+own moment. Click for full size.</p>
+<div class="grid">
+<figure><a href="img/truth.png"><img src="img/truth.png" width="480" height="288" alt="truth"></a><figcaption class="cap">Truth: the clean woven frame. Each field is its own moment, so moving edges comb.</figcaption></figure>
+<figure><a href="img/daa_0_woven.png"><img src="img/daa_0_woven.png" width="480" height="288" alt="daa_0_woven"></a><figcaption class="cap">daa on the woven frame (today): the comb is gone because the two fields were blended into one picture.</figcaption></figure>
+<figure><a href="img/daa_0_field.png"><img src="img/daa_0_field.png" width="480" height="288" alt="daa_0_field"></a><figcaption class="cap">daa per field: both moments kept, each field anti-aliased on its own.</figcaption></figure>
+<figure><a href="img/SMDegrain_8_input.png"><img src="img/SMDegrain_8_input.png" width="480" height="288" alt="SMDegrain_8_input"></a><figcaption class="cap">Noise σ 8 added to the woven frame: the input to SMDegrain.</figcaption></figure>
+<figure><a href="img/SMDegrain_8_woven.png"><img src="img/SMDegrain_8_woven.png" width="480" height="288" alt="SMDegrain_8_woven"></a><figcaption class="cap">SMDegrain on the woven frame: the field lines smeared into each other on the moving shape; 28.2 dB on moving areas, below the noisy input.</figcaption></figure>
+<figure><a href="img/SMDegrain_8_field.png"><img src="img/SMDegrain_8_field.png" width="480" height="288" alt="SMDegrain_8_field"></a><figcaption class="cap">SMDegrain per field: the noise is gone and the two fields stay distinct (33.8 dB).</figcaption></figure>
+<figure><a href="img/CAS_0_woven.png"><img src="img/CAS_0_woven.png" width="480" height="288" alt="CAS_0_woven"></a><figcaption class="cap">CAS on the woven frame: the comb is sharpened as if it were detail.</figcaption></figure>
+<figure><a href="img/CAS_0_field.png"><img src="img/CAS_0_field.png" width="480" height="288" alt="CAS_0_field"></a><figcaption class="cap">CAS per field.</figcaption></figure>
+</div>
+
+<h2>Not tested</h2>
+<ul>
+<li>A real camera's interlaced footage with a ground truth (none exists); <code>interlaced_test.avi</code> ran through the
+generated script (all eight passes, 720x480 and 720x486) to check it runs, flags the output TFF and keeps the frame count,
+not scored. The format sweep's smoke rows ran every pass, method and format variant with a TFF row (102 of 102).</li>
+<li>Every Noise Reduction method one by one (MCTD, TD2, BM3D, KNLMeans, MCDegrainSharp, mClean): the format sweep's TFF rows
+run each through the helper; only the methods above were measured for quality.</li>
+<li>x86, 10-bit and higher (the sweep covers that they run and keep their depth).</li>
+<li>Passes left on the woven frame by design: Edge Repair (<code>interlaced=-1</code>), DeScratch (its own field handling),
+Chroma Fixes (Bifrost has its own <code>interlaced</code>; the others are per-sample or field-contracted), Color
+Correction, Stabilize, Grain, the AI passes.</li>
+</ul>
+
+<h2>Decisions</h2>
+<ul>
+<li><b>Split by parity, not one field stream</b>: running a temporal filter on <code>SeparateFields</code>'s alternating
+stream would compare a top field with a bottom one (half a line apart). Parity clips keep the radii unchanged too.</li>
+<li><b>Wrap whole blocks in the generator, not each call in the template</b>: no pass's code changes, and a job that is not
+interlaced keeps its script byte for byte.</li>
+<li><b>Deblock's own per-field path is folded in</b>: the same fields, one route.</li>
+</ul>
+
+<h2>Reproduce</h2>
+<pre>SCRATCH=/some/scratch docs/reports/issue-330-per-field-passes/scripts/make_fixtures.sh
+SCRATCH=/some/scratch NUMPY_SITE=&lt;a Python 3.12 site-packages with NumPy, e.g. the ai-runtime add-on's&gt; \
+  docs/reports/issue-330-per-field-passes/scripts/run.sh
+SCRATCH=/some/scratch NUMPY_SITE=… docs/reports/issue-330-per-field-passes/scripts/images.sh</pre>
+<p class="cap">Needs <code>deps/macos-arm64</code> in the repo. <code>results.csv</code> is the run shown here.</p>
+</body></html>
