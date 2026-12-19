@@ -272,35 +272,6 @@ class _RowAction extends StatelessWidget {
       );
 }
 
-/// A subtitle row's burn-in switch: a button at the row's end, so it can't
-/// be read as the row's result. Off: "Burn in"; on: "Burning in", which
-/// stops it.
-class _BurnButton extends StatelessWidget {
-  const _BurnButton({super.key, required this.burnt, required this.onPressed});
-
-  final bool burnt;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final style = ButtonStyle(
-      visualDensity: VisualDensity.compact,
-      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
-      minimumSize: const WidgetStatePropertyAll(Size(0, 28)),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    );
-    const icon = Icon(Icons.local_fire_department_outlined, size: 16);
-    return Tooltip(
-      message: burnt
-          ? 'Burnt into this video\u2019s picture. Click to stop burning it in.'
-          : 'Burn this track into this video\u2019s picture (it can\u2019t then be switched off).',
-      child: burnt
-          ? FilledButton.tonalIcon(onPressed: onPressed, style: style, icon: icon, label: const Text('Burning in'))
-          : OutlinedButton.icon(onPressed: onPressed, style: style, icon: icon, label: const Text('Burn in')),
-    );
-  }
-}
-
 class _SubtitleSection extends StatelessWidget {
   const _SubtitleSection({required this.model, required this.selection, required this.settings});
 
@@ -355,9 +326,6 @@ class _SubtitleSection extends StatelessWidget {
               fate: subtitleTrackFate(subs[k], k, selection, settings),
               onKept: (v) => vm.setSubtitleTrackKept(k, v),
               burnt: burnt == 's:$k',
-              canBurn: isTextSubtitle(subs[k].codec),
-              onBurn: (on) => vm.setBurnInTrack(on ? 's:$k' : 'none'),
-              burnKey: ValueKey('subtitle-burn-$k'),
             ),
           if (generating)
             _SubtitleRow(
@@ -370,9 +338,6 @@ class _SubtitleSection extends StatelessWidget {
               fate: generatedSubtitleFate(selection, settings),
               onKept: vm.setGeneratedSubtitlesKept,
               burnt: burnt == 'generated',
-              canBurn: true,
-              onBurn: (on) => vm.setBurnInTrack(on ? 'generated' : 'none'),
-              burnKey: const ValueKey('subtitle-burn-generated'),
             ),
           if (burnt == 'file')
             Text('A subtitle file is burnt in (Output \u2192 Subtitles).', style: muted),
@@ -399,12 +364,8 @@ class _SubtitleRow extends StatelessWidget {
     required this.fate,
     required this.onKept,
     required this.burnt,
-    required this.canBurn,
-    required this.onBurn,
-    this.burnKey,
   });
 
-  final Key? burnKey;
   final String title;
   final String? subtitle;
   final String detail;
@@ -413,8 +374,6 @@ class _SubtitleRow extends StatelessWidget {
   final String fate;
   final ValueChanged<bool> onKept;
   final bool burnt;
-  final bool canBurn;
-  final ValueChanged<bool> onBurn;
 
   @override
   Widget build(BuildContext context) {
@@ -458,10 +417,6 @@ class _SubtitleRow extends StatelessWidget {
               ],
             ),
           ),
-          if (canBurn) ...[
-            const SizedBox(width: 4),
-            _BurnButton(key: burnKey, burnt: burnt, onPressed: () => onBurn(!burnt)),
-          ],
         ],
       ),
     );

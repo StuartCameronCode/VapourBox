@@ -131,19 +131,16 @@ void main() {
     expect(find.textContaining('an image track'), findsOneWidget);
   });
 
-  testWidgets('burning in a track for this video', (tester) async {
+  testWidgets('a row says when Output \u2192 Subtitles burns it in; no row has a burn button', (tester) async {
     add('/e1.mkv');
     await pump(tester);
+    expect(find.text('Burn in'), findsNothing);
     expect(find.text('\u00b7 burnt into the picture'), findsNothing);
-    expect(find.text('Burning in'), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('subtitle-burn-0')));
+    vm.updateEncodingSettings(
+        vm.encodingSettings.copyWith(burnIn: BurnInChoice.sourceLanguage, burnInLanguage: 'eng'));
     await tester.pump();
-    expect(vm.trackSelection.burnInTrack, 's:0');
     expect(find.text('\u00b7 burnt into the picture'), findsOneWidget);
-    expect(find.text('Burning in'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('burn-in-reset')));
-    await tester.pump();
-    expect(vm.trackSelection.burnInTrack, isNull);
+    expect(find.byKey(const ValueKey('burn-in-reset')), findsNothing);
   });
 
   test('a track burnt in for one video makes a subtitle-only job encode', () {

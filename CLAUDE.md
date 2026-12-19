@@ -3791,8 +3791,11 @@ tracks** (task #185's second design, `.agentbob` artefact
   `subtitle_delivery::extract_args`, timed as the encode (the input seek,
   `SEEKED_SUBTITLE_BSF`, `-t`). Burning a source track extracts it to a
   scratch .srt and burns that. The burn language takes a forced text track
-  first, matching B and T spellings (`same_language`); per video,
-  `VideoJob.burnInTrack` (`generated`, `s:N`, `none`) wins. **Anything
+  first, matching B and T spellings (`same_language`); on the wire
+  a per-video `VideoJob.burnInTrack` (`generated`, `s:N`, `none`) wins,
+  but the panel no longer sets one (the user's decision: rarely used,
+  and Output → Subtitles chooses the track); it only shows which row is
+  burnt in, and offers to clear an override an earlier build set. **Anything
   burnt in needs the picture encoded**: a job is subtitle-only only when
   that video burns nothing (`MainViewModel._subtitleOnlyFor`), and the
   worker runs the whole job when a subtitle-only job's plan burns.
