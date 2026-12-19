@@ -92,10 +92,14 @@ Where an AppImage can't be mounted, use the `.tar.gz` of the same build: extract
 
 ## Output formats
 
+All of these are set in the **Output** stage at the end of the filter list. **Settings** keeps what belongs to your computer: General, Input, Add-ons and Changes.
+
 | | |
 |---|---|
 | **Video** | H.264, H.265, AV1 (SVT-AV1, in MP4 or MKV, 8- or 10-bit 4:2:0; other formats are converted to fit, field by field), ProRes (Proxy to 4444 XQ), uncompressed 10-bit 4:2:2 (v210, for Premiere and Resolve: MOV is the container to choose), FFV1, HuffYUV or FFVHuff (lossless); hardware encoding via VideoToolbox, NVENC, Quick Sync or AMF. ProRes and v210 store their own colour format (10-bit 4:2:2, or 4:4:4 for ProRes 4444), converted field by field from an interlaced source. A picture left interlaced is flagged with its field order by ProRes, v210, FFV1, HuffYUV and FFVHuff in MOV and MKV (in AVI only FFV1 keeps it), and H.264 codes it as interlaced (in 4:2:0 only at a height that is a multiple of 4: a 720x486 picture is coded progressive, and the job log says how to keep the fields); H.265, AV1 and the hardware encoders cannot, and the job log says so |
-| **Audio** | Passthrough; AAC, MP3, AC-3, Opus, FLAC or uncompressed PCM (Opus can't go into AVI or MOV, nor FLAC into MOV); or none |
+| **Audio** | **Copy when possible** (each track the container can hold is copied as it is, any other converted), **Convert all**, or **No audio**. Converted tracks, and a restored one, use one codec: **Automatic** (lossless where the container holds it: FLAC in MKV, PCM in AVI and beside ProRes or v210, AAC in MP4 and MOV), or AAC, MP3, AC-3, Opus, FLAC or uncompressed PCM (Opus can't go into AVI or MOV, nor FLAC into MOV) |
+| **Subtitles** | Every kept subtitle track, the source's and the generated one alike, goes **in the video**, into **.srt files** beside it (`Film.eng.srt`; text tracks only), **both**, or **none**. MP4 and MOV hold text tracks only, AVI none (its text tracks become .srt files). **Burn into the picture**: the generated subtitles, a source track in a chosen language (its forced track first), or a subtitle file |
+| **Tracks** | Every audio and subtitle track is kept by default. **Track selection** (first in Audio & Subtitles) leaves out the ones you don't want, per video, and shows what happens to each: copied, converted (a TrueHD track MP4 can't hold is converted while the AAC beside it is copied), restored, burnt in or written as an .srt file. Any audio track can be copied or converted on its own. Matching videos in the queue (episodes of one series) take the same choice in one click. Generated subtitles (Subtitle generation) are added after the kept tracks, tagged with their language |
 | **Containers** | MKV, MP4, MOV, AVI |
 | **Reads** | `.dv` · `.mts` `.m2ts` · `.vob` `.m2v` `.mpg` `.mpeg` · `.mxf` · `.avi` `.mov` `.mp4` `.mkv` `.ts` `.wmv` `.webm` `.flv`, DVD discs and `VIDEO_TS` folders |
 | **Source formats** | 4:1:1 (NTSC DV), 4:1:0, 4:4:0 (some JPEG/MJPEG cameras), 4:2:0/4:2:2/4:4:4 up to 16-bit, RGB, grayscale |
@@ -134,7 +138,7 @@ Most sources need only a few of these, and the presets pick them for you. Filter
 | 23 | **Film Grain** | Grain added back after denoising, so the picture doesn't look plastic |
 | 24 | **Frame Rate** | PAL ↔ NTSC and other rate changes, or any custom rate, by motion interpolation, RIFE, or frame repetition |
 | 25 | **Audio Restoration** | A dead channel, mono sound whose two channels are out of step, hum, rumble, clicks, clipping, hiss, sound out of sync or drifting, uneven loudness; noise under speech and music with UVR-DeNoise-Lite; speech enhancement with DeepFilterNet; sound that starts before the picture (broadcast captures) |
-| 26 | **Subtitles** | Speech-to-text with Whisper AI, from the restored sound |
+| 26 | **Subtitle generation** | Speech-to-text with Whisper AI, from the restored sound |
 
 The order is designed so each step works on the right picture: damage and noise are removed first, the picture is framed and resized next, and only then sharpened and given grain. The frame rate is converted last, so every other filter works on real frames. Borders are added after everything else, so nothing touches them.
 

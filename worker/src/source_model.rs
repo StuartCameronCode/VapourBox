@@ -52,7 +52,10 @@ impl SourceIdentity {
 }
 
 /// One audio stream, as the app lists and the encode maps them.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// The descriptive fields (task #185, Track selection) are additive: a model
+/// written before them still reads, with them absent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioStreamFacts {
     pub index: u32,
@@ -62,6 +65,42 @@ pub struct AudioStreamFacts {
     pub channel_layout: Option<String>,
     pub bit_rate: Option<u64>,
     pub start_time: Option<f64>,
+    /// ffprobe's `profile` ("LC", "DTS-HD MA"), when it states one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// The `language` tag (ISO 639-2, e.g. "eng"), when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// The `title` tag ("Director commentary"), when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The `default` disposition.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
+    /// The `forced` disposition.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forced: bool,
+    /// The `comment` disposition (a commentary track).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub comment: bool,
+}
+
+/// One subtitle stream, as Track selection lists them (task #185).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleStreamFacts {
+    pub index: u32,
+    pub codec: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forced: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hearing_impaired: bool,
 }
 
 /// The Dolby Vision configuration record of the video stream.
@@ -178,6 +217,10 @@ pub struct SourceModel {
     pub duration: Option<f64>,
     pub video: VideoFacts,
     pub audio_streams: Vec<AudioStreamFacts>,
+    /// Every subtitle stream, in `s:N` order (task #185). Absent in a model
+    /// written before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subtitle_streams: Vec<SubtitleStreamFacts>,
     /// The timestamp-reset scan (`source_continuity`), `None` if it failed
     /// or was deferred.
     pub continuity: Option<ContinuityScan>,
@@ -632,6 +675,48 @@ fn uint(v: Option<&serde_json::Value>) -> Option<u64> {
     v.and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
 }
 
+/// A stream's tag, case-insensitively (Matroska writes `LANGUAGE` in some
+/// muxers), trimmed; `None` when absent or empty.
+fn stream_tag(stream: &serde_json::Value, name: &str) -> Option<String> {
+    let tags = stream.get("tags")?.as_object()?;
+    tags.iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .and_then(|(_, v)| v.as_str())
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// Whether a stream's `disposition` sets `name`.
+fn disposition(stream: &serde_json::Value, name: &str) -> bool {
+    stream.get("disposition").and_then(|d| d.get(name)).and_then(|v| v.as_u64()) == Some(1)
+}
+
+/// ffprobe's `profile`, unless it is its "unknown" placeholder.
+fn stream_profile(stream: &serde_json::Value) -> Option<String> {
+    stream
+        .get("profile")
+        .and_then(|v| v.as_str())
+        .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("unknown"))
+        .map(str::to_string)
+}
+
+/// The subtitle streams of an ffprobe `streams` list, in `s:N` order.
+fn subtitle_streams_from(streams: &[&serde_json::Value]) -> Vec<SubtitleStreamFacts> {
+    streams
+        .iter()
+        .filter(|s| s.get("codec_type").and_then(|t| t.as_str()) == Some("subtitle"))
+        .map(|s| SubtitleStreamFacts {
+            index: uint(s.get("index")).unwrap_or(0) as u32,
+            codec: s.get("codec_name").and_then(|v| v.as_str()).map(str::to_string),
+            language: stream_tag(s, "language"),
+            title: stream_tag(s, "title"),
+            default: disposition(s, "default"),
+            forced: disposition(s, "forced"),
+            hearing_impaired: disposition(s, "hearing_impaired"),
+        })
+        .collect()
+}
+
 /// Probe `input` into a [`SourceModel`]. `Err` only when ffprobe cannot
 /// read the file or it has no video stream; every later step that fails
 /// leaves its field at the value that means "decode as before".
@@ -846,8 +931,15 @@ pub fn probe_source_with(
             channel_layout: s.get("channel_layout").and_then(|v| v.as_str()).map(str::to_string),
             bit_rate: uint(s.get("bit_rate")),
             start_time: num_str(s.get("start_time")),
+            profile: stream_profile(s),
+            language: stream_tag(s, "language"),
+            title: stream_tag(s, "title"),
+            default: disposition(s, "default"),
+            forced: disposition(s, "forced"),
+            comment: disposition(s, "comment"),
         })
         .collect();
+    let subtitle_streams = subtitle_streams_from(&streams);
 
     Ok(SourceModel {
         schema: SOURCE_MODEL_SCHEMA,
@@ -891,6 +983,7 @@ pub fn probe_source_with(
             ),
         },
         audio_streams,
+        subtitle_streams,
         continuity,
         continuity_deferred,
     })
@@ -963,6 +1056,7 @@ pub(crate) fn sample_model() -> SourceModel {
             grid_pad: None,
         },
         audio_streams: vec![],
+        subtitle_streams: vec![],
         continuity: None,
         continuity_deferred: false,
     }
@@ -972,6 +1066,39 @@ pub(crate) fn sample_model() -> SourceModel {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Task #185: what Track selection shows of each stream, from ffprobe's
+    /// tags and dispositions; an older model without them still reads.
+    #[test]
+    fn stream_descriptions_come_from_tags_and_dispositions() {
+        let streams = [
+            json!({"index": 0, "codec_type": "video"}),
+            json!({"index": 3, "codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle",
+                   "tags": {"LANGUAGE": "eng", "title": " Forced "},
+                   "disposition": {"default": 0, "forced": 1, "hearing_impaired": 1}}),
+            json!({"index": 4, "codec_type": "subtitle", "codec_name": "subrip", "tags": {"language": ""}}),
+        ];
+        let refs: Vec<&serde_json::Value> = streams.iter().collect();
+        let subs = subtitle_streams_from(&refs);
+        assert_eq!(subs.len(), 2);
+        assert_eq!(subs[0].language.as_deref(), Some("eng"));
+        assert_eq!(subs[0].title.as_deref(), Some("Forced"));
+        assert!(subs[0].forced && subs[0].hearing_impaired && !subs[0].default);
+        assert_eq!(subs[1].language, None);
+        assert_eq!(stream_profile(&json!({"profile": "unknown"})), None);
+        assert_eq!(stream_profile(&json!({"profile": "DTS-HD MA"})).as_deref(), Some("DTS-HD MA"));
+        assert!(disposition(&json!({"disposition": {"comment": 1}}), "comment"));
+
+        let old: AudioStreamFacts = serde_json::from_value(json!({
+            "index": 1, "codec": "aac", "sampleRate": 48000, "channels": 2,
+            "channelLayout": "stereo", "bitRate": null, "startTime": 0.0
+        })).unwrap();
+        assert_eq!(old.language, None);
+        assert!(!old.default);
+        // Unset descriptions stay off the wire.
+        let wire = serde_json::to_value(&old).unwrap();
+        assert!(wire.get("language").is_none() && wire.get("default").is_none());
+    }
 
     fn resource(name: &str) -> serde_json::Value {
         let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

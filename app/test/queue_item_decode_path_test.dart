@@ -19,14 +19,14 @@ const _userFileReads = <String, Map<String, String>>{
     'item.inputPath,': 'the source _prepareContinuity scans and copies',
     'final model = await _probeSource(item, item.inputPath, deferScan: true);':
         'the user\'s file is probed for its reset scan; the decoded file is probed again if it differs',
-    'item.outputPath = _generateOutputPath(item.inputPath);': 'output naming',
+    'item.outputPath = _generateOutputPath(item.inputPath, item: item);': 'output naming',
     'inputPath: item.inputPath,': 'the failure log goes beside the user\'s file',
   },
   'lib/views/queue_panel.dart': {
     "_InfoRow(label: 'Path', value: item.inputPath),": 'display',
     'onPressed: () => FileReveal.instance.reveal(item.inputPath),': 'Show in Folder',
   },
-  'lib/views/settings/settings_dialog.dart': {
+  'lib/views/output_settings/output_settings_panel.dart': {
     'if (viewModel.inputPath != null) ...[': 'whether a video is selected',
   },
   'lib/views/pass_settings/pass_settings_inline.dart': {

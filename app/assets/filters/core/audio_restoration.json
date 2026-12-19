@@ -391,7 +391,7 @@
       "step": 1,
       "ui": {
         "label": "Audio stream to restore",
-        "description": "0 is the first audio stream. The others are kept as they are, after the restored one.",
+        "description": "0 is the first audio stream. With a video selected this lists its tracks. The others follow the restored one, kept, left out, copied or converted as Track selection says.",
         "widget": "number"
       }
     }

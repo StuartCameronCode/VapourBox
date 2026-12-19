@@ -76,6 +76,12 @@ fn create_base_job(output_name: &str) -> VideoJob {
         source: None,
         preview_clip: false,
         preview_delivered_codec: None,
+        dropped_audio_streams: vec![],
+        dropped_subtitle_streams: vec![],
+        audio_stream_modes: vec![],
+        burn_in_track: None,
+        drop_generated_subtitles: false,
+        subtitle_plan: Default::default(),
     }
 }
 
@@ -1298,6 +1304,12 @@ fn create_ivtc_base_job(output_name: &str) -> VideoJob {
         source: None,
         preview_clip: false,
         preview_delivered_codec: None,
+        dropped_audio_streams: vec![],
+        dropped_subtitle_streams: vec![],
+        audio_stream_modes: vec![],
+        burn_in_track: None,
+        drop_generated_subtitles: false,
+        subtitle_plan: Default::default(),
     }
 }
 

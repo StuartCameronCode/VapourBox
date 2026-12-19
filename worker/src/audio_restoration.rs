@@ -695,7 +695,7 @@ pub fn late_sound_actions(job: &VideoJob, track: Option<&RestoredTrack>) -> Vec<
     }
     let late = job.late_sound_secs();
     let custom = custom_args_own_audio(&settings.custom_ffmpeg_args);
-    copied_streams(track, late.len() as u32)
+    carried_streams(job, track, late.len() as u32)
         .into_iter()
         .filter(|(_, k)| late[*k as usize] > 0.0)
         .map(|(j, k)| LateSound {
@@ -703,7 +703,7 @@ pub fn late_sound_actions(job: &VideoJob, track: Option<&RestoredTrack>) -> Vec<
             stream: k,
             lead: late[k as usize],
             padded: !custom
-                && match settings.audio_mode {
+                && match job.audio_mode_of(k) {
                     AudioMode::Convert => true,
                     _ => exact_pcm_codec(job, k).is_some(),
                 },
@@ -723,11 +723,12 @@ fn exact_pcm_codec(job: &VideoJob, k: u32) -> Option<&'static str> {
 /// [`SoundCut`] already re-writes it) with [`LATE_PCM_PAD`]. Empty for every
 /// other job.
 pub fn late_pcm_pad_args(job: &VideoJob, track: Option<&RestoredTrack>, cut: Option<&SoundCut>) -> Vec<String> {
-    if job.encoding_settings.audio_mode != AudioMode::Passthrough {
+    if job.encoding_settings.audio_mode == AudioMode::None {
         return Vec::new();
     }
     let mut args = Vec::new();
-    for l in late_sound_actions(job, track).into_iter().filter(|l| l.padded) {
+    let copies = |l: &LateSound| job.audio_mode_of(l.stream) == AudioMode::Passthrough;
+    for l in late_sound_actions(job, track).into_iter().filter(|l| l.padded && copies(l)) {
         let Some(codec) = exact_pcm_codec(job, l.stream) else { continue };
         let rewritten = cut.is_some_and(|c| matches!(c.streams.get(l.stream as usize), Some(CutStream::Exact(_))));
         if !rewritten {
@@ -787,7 +788,7 @@ pub fn late_sound_notes(job: &VideoJob, track: Option<&RestoredTrack>) -> Vec<(L
 /// limit), and only the restored track is new audio, rendered already padded.
 pub fn encode_audio_filter(job: &VideoJob, track: Option<&RestoredTrack>) -> (Vec<String>, Option<&'static str>) {
     let settings = &job.encoding_settings;
-    if settings.audio_mode != AudioMode::Convert {
+    if !job.converts_audio() {
         return (Vec::new(), None);
     }
     if custom_args_own_audio(&settings.custom_ffmpeg_args) {
@@ -799,7 +800,22 @@ pub fn encode_audio_filter(job: &VideoJob, track: Option<&RestoredTrack>) -> (Ve
             ),
         );
     }
-    let padded = late_sound_actions(job, track).iter().any(|l| l.padded);
+    let late = late_sound_actions(job, track);
+    if job.mixes_audio_modes() {
+        // Copy and Convert in one job (task #185): ffmpeg refuses a filter on
+        // a copied stream, so each converted one gets its own.
+        let mut args = Vec::new();
+        for o in output_audio(job, track, audio_stream_count(job, track).unwrap_or(0)) {
+            if o.action != StreamAction::Convert {
+                continue;
+            }
+            let padded = !o.restored && late.iter().any(|l| l.output == o.output && l.padded);
+            let filter = if padded { ENCODE_GAP_FILL_PADDED } else { ENCODE_GAP_FILL };
+            args.extend([format!("-filter:a:{}", o.output), filter.into()]);
+        }
+        return (args, None);
+    }
+    let padded = late.iter().any(|l| l.padded);
     let filter = if padded { ENCODE_GAP_FILL_PADDED } else { ENCODE_GAP_FILL };
     (vec!["-af".into(), filter.into()], None)
 }
@@ -1507,39 +1523,26 @@ pub fn encode_sound_start(job: &VideoJob, priming: Option<&EncoderPriming>) -> f
 /// cut for AVI ([`needs_sound_cut`]): every copied stream is then mapped on
 /// its own, a PCM one from the sound's usual input (seeked to the in-point),
 /// a compressed one from the packet input, every one's tags named.
+///
+/// Track selection (task #185): a stream the job leaves out is not mapped,
+/// and when copied and converted streams are read from different inputs
+/// (`convert_input`, only into AVI with an [`EncoderPriming`]) each converted
+/// stream is mapped from there. A job that keeps every stream in one mode
+/// maps exactly as before.
 pub fn encode_map_args(
-    settings: &EncodingSettings,
+    job: &VideoJob,
     track: Option<&RestoredTrack>,
     track_input: usize,
     sound: Option<(usize, u32)>,
     cut: Option<(&SoundCut, usize)>,
+    convert_input: Option<usize>,
 ) -> Vec<String> {
-    if settings.audio_mode == AudioMode::None {
+    if job.encoding_settings.audio_mode == AudioMode::None {
         return Vec::new();
     }
     let from = sound.map_or(1, |(input, _)| input);
-    if let Some((c, packet_input)) = cut {
-        let mut args = Vec::new();
-        if track.is_some() {
-            args.extend(["-map".into(), format!("{track_input}:a:0")]);
-        }
-        let streams = copied_streams(track, c.streams.len() as u32);
-        for (_, k) in &streams {
-            let input = match c.streams.get(*k as usize) {
-                Some(CutStream::Packet) => packet_input,
-                _ => from,
-            };
-            args.extend(["-map".into(), format!("{input}:a:{k}")]);
-        }
-        if let Some(t) = track {
-            args.extend(["-map_metadata:s:a:0".into(), format!("1:s:a:{}", t.stream)]);
-        }
-        for (j, k) in &streams {
-            args.extend([format!("-map_metadata:s:a:{j}"), format!("1:s:a:{k}")]);
-        }
-        return args;
-    }
-    let Some(t) = track else {
+    let selects = job.selects_audio_streams();
+    if cut.is_none() && track.is_none() && !selects {
         let mut args = vec!["-map".into(), format!("{from}:a?")];
         if let Some((_, streams)) = sound {
             for k in 0..streams {
@@ -1547,17 +1550,33 @@ pub fn encode_map_args(
             }
         }
         return args;
-    };
-    let mut args = vec!["-map".into(), format!("{track_input}:a:0")];
-    let others: Vec<u32> = (0..t.source_streams).filter(|k| *k != t.stream).collect();
-    for k in &others {
-        args.extend(["-map".into(), format!("{from}:a:{k}")]);
+    }
+    let count = cut
+        .map(|(c, _)| c.streams.len() as u32)
+        .or(track.map(|t| t.source_streams))
+        .or(sound.map(|(_, n)| n))
+        .or_else(|| job.source_audio_stream_count())
+        .unwrap_or(0);
+    let plan = output_audio(job, track, count);
+    let mut args = Vec::new();
+    if track.is_some() {
+        args.extend(["-map".into(), format!("{track_input}:a:0")]);
+    }
+    for o in plan.iter().filter(|o| !o.restored) {
+        let k = o.source;
+        let input = match (o.action, convert_input, cut) {
+            (StreamAction::Convert, Some(ci), _) => ci,
+            (StreamAction::Copy, _, Some((c, packet_input))) if c.streams.get(k as usize) == Some(&CutStream::Packet) => {
+                packet_input
+            }
+            _ => from,
+        };
+        args.extend(["-map".into(), format!("{input}:a:{k}")]);
     }
     // Tags per output stream. Naming one stream's switches off ffmpeg's own
     // copying for the rest, so every audio stream is named.
-    args.extend(["-map_metadata:s:a:0".into(), format!("1:s:a:{}", t.stream)]);
-    for (j, k) in others.iter().enumerate() {
-        args.extend([format!("-map_metadata:s:a:{}", j + 1), format!("1:s:a:{k}")]);
+    for o in &plan {
+        args.extend([format!("-map_metadata:s:a:{}", o.output), format!("1:s:a:{}", o.source)]);
     }
     args
 }
@@ -1573,7 +1592,11 @@ pub fn encode_map_args(
 /// is re-written in its own codec instead (`-c:a:N`, bit-identical, cut to the
 /// sample), and `-copypriorss:a 0` drops a compressed stream's packets before
 /// its seek.
-pub fn encode_codec_args(settings: &EncodingSettings, track: Option<&RestoredTrack>, cut: Option<&SoundCut>) -> Vec<String> {
+pub fn encode_codec_args(job: &VideoJob, track: Option<&RestoredTrack>, cut: Option<&SoundCut>) -> Vec<String> {
+    let settings = &job.encoding_settings;
+    if job.mixes_audio_modes() {
+        return mixed_codec_args(job, track, cut);
+    }
     let mut args = Vec::new();
     match settings.audio_mode {
         AudioMode::Passthrough => {
@@ -1587,7 +1610,7 @@ pub fn encode_codec_args(settings: &EncodingSettings, track: Option<&RestoredTra
             }
             if let Some(c) = cut {
                 let mut packets = false;
-                for (j, k) in copied_streams(track, c.streams.len() as u32) {
+                for (j, k) in copied_streams(job, track, c.streams.len() as u32) {
                     match c.streams.get(k as usize) {
                         Some(CutStream::Exact(codec)) => args.extend([format!("-c:a:{j}"), (*codec).to_string()]),
                         Some(CutStream::Packet) => packets = true,
@@ -1599,13 +1622,56 @@ pub fn encode_codec_args(settings: &EncodingSettings, track: Option<&RestoredTra
                 }
             }
         }
-        AudioMode::Convert => {
-            args.extend(["-c:a".into(), settings.audio_codec.ffmpeg_name().into()]);
-            if !settings.audio_codec.is_lossless() {
-                args.extend(["-b:a".into(), format!("{}k", settings.audio_quality.bitrate())]);
-            }
-        }
+        AudioMode::Convert => args.extend(convert_codec_args(settings, None)),
         AudioMode::None => args.push("-an".into()),
+    }
+    args
+}
+
+/// The Convert codec and its bitrate, for every stream (`index` `None`) or
+/// output stream `index`.
+pub fn convert_codec_args(settings: &EncodingSettings, index: Option<u32>) -> Vec<String> {
+    let spec = |opt: &str| index.map_or_else(|| opt.to_string(), |j| format!("{opt}:{j}"));
+    let mut args = vec![spec("-c:a"), settings.audio_codec.ffmpeg_name().into()];
+    if !settings.audio_codec.is_lossless() {
+        args.extend([spec("-b:a"), format!("{}k", settings.audio_quality.bitrate())]);
+    }
+    args
+}
+
+/// [`encode_codec_args`] for a job whose streams mix Copy and Convert (task
+/// #185): every output stream named. A converted stream gets the Convert
+/// codec; a copied one is copied, or re-written in its own PCM codec under a
+/// [`SoundCut`]; the restored track is encoded as its own mode says (the
+/// Convert codec, or `restored_passthrough_codec`).
+fn mixed_codec_args(job: &VideoJob, track: Option<&RestoredTrack>, cut: Option<&SoundCut>) -> Vec<String> {
+    let settings = &job.encoding_settings;
+    let count = cut.map(|c| c.streams.len() as u32).or_else(|| audio_stream_count(job, track)).unwrap_or(0);
+    let mut args = Vec::new();
+    let mut packets = false;
+    for o in output_audio(job, track, count) {
+        let j = o.output;
+        match (o.restored, o.action) {
+            (_, StreamAction::Convert) => args.extend(convert_codec_args(settings, Some(j))),
+            (true, StreamAction::Copy) => {
+                let codec = restored_passthrough_codec(settings.container, settings.codec);
+                args.extend([format!("-c:a:{j}"), codec.ffmpeg_name().into()]);
+                if codec.takes_bitrate() {
+                    args.extend([format!("-b:a:{j}"), format!("{}k", settings.audio_quality.bitrate())]);
+                }
+            }
+            (false, StreamAction::Copy) => match cut.and_then(|c| c.streams.get(o.source as usize)) {
+                Some(CutStream::Exact(codec)) => args.extend([format!("-c:a:{j}"), (*codec).to_string()]),
+                Some(CutStream::Packet) => {
+                    packets = true;
+                    args.extend([format!("-c:a:{j}"), "copy".into()]);
+                }
+                None => args.extend([format!("-c:a:{j}"), "copy".into()]),
+            },
+        }
+    }
+    if packets {
+        args.extend(["-copypriorss:a".into(), "0".into()]);
     }
     args
 }
@@ -1713,14 +1779,21 @@ impl Drop for SoundSidecar {
 /// track), and that sound's seek would fail (`VideoJob::sound_seek`). The
 /// seek is the encoder's own, which an [`EncoderPriming`] moves later: an
 /// untrimmed delayed AVI converted into AVI seeks its sound by the priming.
+///
+/// A job mixing Copy and Convert (task #185) reads its copied streams at the
+/// sound's start and its converted ones later by the priming; either seek
+/// failing asks for the copy, which both then read.
 pub fn needs_sound_sidecar(job: &VideoJob, track: Option<&RestoredTrack>, priming: Option<&EncoderPriming>) -> bool {
-    job.encoding_settings.audio_mode != AudioMode::None
-        && job.source_has_audio != Some(false)
-        && track.map_or(true, |t| t.source_streams > 1)
-        && matches!(
-            job.sound_seek(encode_sound_start(job, priming)),
-            crate::source_decode::SoundSeek::Skip(_)
-        )
+    let skips = |p: Option<&EncoderPriming>| {
+        matches!(job.sound_seek(encode_sound_start(job, p)), crate::source_decode::SoundSeek::Skip(_))
+    };
+    let seeks_fail = if job.mixes_audio_modes() {
+        (carries_source_sound(job, track, Some(StreamAction::Copy)) && skips(None))
+            || (carries_source_sound(job, track, Some(StreamAction::Convert)) && skips(priming))
+    } else {
+        carries_source_sound(job, track, None) && skips(priming)
+    };
+    job.encoding_settings.audio_mode != AudioMode::None && job.source_has_audio != Some(false) && seeks_fail
 }
 
 /// The ffmpeg arguments that copy every audio stream of `source` into the NUT
@@ -1737,16 +1810,83 @@ pub fn sound_copy_args(source: &str, end: Option<f64>, out: &Path) -> Vec<String
     args
 }
 
+/// What the encode does with one output audio stream (task #185).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamAction {
+    /// Copied as it is (Passthrough); the restored track is then encoded
+    /// as `restored_passthrough_codec`.
+    Copy,
+    /// Encoded with the Convert codec and quality.
+    Convert,
+}
+
+/// One output audio stream of the encode, in output order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputAudio {
+    /// The output audio index.
+    pub output: u32,
+    /// The source audio stream it comes from (or replaces, when restored).
+    pub source: u32,
+    /// The rendered track (always output 0).
+    pub restored: bool,
+    pub action: StreamAction,
+}
+
+/// The one per-stream audio plan of the encode (Track selection, task #185):
+/// the rendered track first, when there is one, then every source stream the
+/// output keeps, in order, each copied or converted ([`VideoJob::audio_mode_of`]).
+/// Empty when the job writes no audio. `streams` is the source's count.
+pub fn output_audio(job: &VideoJob, track: Option<&RestoredTrack>, streams: u32) -> Vec<OutputAudio> {
+    if job.encoding_settings.audio_mode == AudioMode::None {
+        return Vec::new();
+    }
+    let action = |k: u32| match job.audio_mode_of(k) {
+        AudioMode::Convert => StreamAction::Convert,
+        _ => StreamAction::Copy,
+    };
+    let mut out = Vec::new();
+    if let Some(t) = track {
+        out.push(OutputAudio { output: 0, source: t.stream, restored: true, action: action(t.stream) });
+    }
+    for k in (0..streams).filter(|k| track.map_or(true, |t| t.stream != *k) && job.keeps_audio_stream(*k)) {
+        out.push(OutputAudio { output: out.len() as u32, source: k, restored: false, action: action(k) });
+    }
+    out
+}
+
+/// How many audio streams the source has: the rendered track's count, else
+/// the source model's.
+pub fn audio_stream_count(job: &VideoJob, track: Option<&RestoredTrack>) -> Option<u32> {
+    track.map(|t| t.source_streams).or_else(|| job.source_audio_stream_count())
+}
+
 /// The output audio index and source audio stream of each stream the encode
-/// copies from the source, in output order: every source stream, or, beside
-/// a rendered track (output 0), the others.
-pub fn copied_streams(track: Option<&RestoredTrack>, streams: u32) -> Vec<(u32, u32)> {
-    let first = u32::from(track.is_some());
-    (0..streams)
-        .filter(|k| track.map_or(true, |t| t.stream != *k))
-        .enumerate()
-        .map(|(j, k)| (first + j as u32, k))
+/// carries from the source, in output order: every kept source stream, or,
+/// beside a rendered track (output 0), the others.
+pub fn carried_streams(job: &VideoJob, track: Option<&RestoredTrack>, streams: u32) -> Vec<(u32, u32)> {
+    output_audio(job, track, streams).into_iter().filter(|o| !o.restored).map(|o| (o.output, o.source)).collect()
+}
+
+/// [`carried_streams`] that the encode copies.
+pub fn copied_streams(job: &VideoJob, track: Option<&RestoredTrack>, streams: u32) -> Vec<(u32, u32)> {
+    output_audio(job, track, streams)
+        .into_iter()
+        .filter(|o| !o.restored && o.action == StreamAction::Copy)
+        .map(|o| (o.output, o.source))
         .collect()
+}
+
+/// Whether the encode carries any source stream (copied, or converted when
+/// `convert`) beside a rendered track. Without a stream count (no model) it
+/// answers as before Track selection: yes, unless the rendered track is the
+/// only stream.
+pub fn carries_source_sound(job: &VideoJob, track: Option<&RestoredTrack>, action: Option<StreamAction>) -> bool {
+    match audio_stream_count(job, track) {
+        Some(n) => output_audio(job, track, n)
+            .iter()
+            .any(|o| !o.restored && action.map_or(true, |a| o.action == a)),
+        None => track.map_or(true, |t| t.source_streams > 1),
+    }
 }
 
 /// PCM codecs that AVI holds and that decode and encode back bit for bit:
@@ -1829,11 +1969,18 @@ impl SoundCut {
 /// (a trim, or `startWithPicture` on a late video). Every other job keeps its
 /// arguments byte for byte.
 pub fn needs_sound_cut(job: &VideoJob, track: Option<&RestoredTrack>) -> bool {
-    job.encoding_settings.audio_mode == AudioMode::Passthrough
+    copies_into_avi(job, track) && job.source_audio_start() > 0.0
+}
+
+/// The clauses [`needs_sound_cut`] and [`may_cut_sound_head`] share: some
+/// source stream is copied (Passthrough, or its own Copy under Track
+/// selection) into a container that cannot store a stream's start.
+fn copies_into_avi(job: &VideoJob, track: Option<&RestoredTrack>) -> bool {
+    job.encoding_settings.audio_mode != AudioMode::None
+        && (job.encoding_settings.audio_mode == AudioMode::Passthrough || job.mixes_audio_modes())
         && !job.encoding_settings.container.stores_stream_start()
         && job.source_has_audio != Some(false)
-        && track.map_or(true, |t| t.source_streams > 1)
-        && job.source_audio_start() > 0.0
+        && carries_source_sound(job, track, Some(StreamAction::Copy))
 }
 
 /// Whether an untrimmed copy into AVI may need its head cut (task #43): the
@@ -1845,11 +1992,7 @@ pub fn needs_sound_cut(job: &VideoJob, track: Option<&RestoredTrack>) -> bool {
 /// (−18.6 ms, docs/reports/2026-11-avi-copy-priming). The probe decides
 /// ([`SoundCut::starts_early`]); [`sound_cut_applies`] is the decision.
 pub fn may_cut_sound_head(job: &VideoJob, track: Option<&RestoredTrack>) -> bool {
-    job.encoding_settings.audio_mode == AudioMode::Passthrough
-        && !job.encoding_settings.container.stores_stream_start()
-        && job.source_has_audio != Some(false)
-        && track.map_or(true, |t| t.source_streams > 1)
-        && job.source_audio_start() <= 0.0
+    copies_into_avi(job, track) && job.source_audio_start() <= 0.0
 }
 
 /// Whether the encode applies `cut`: a seeked copy into AVI
@@ -1859,7 +2002,7 @@ pub fn may_cut_sound_head(job: &VideoJob, track: Option<&RestoredTrack>) -> bool
 pub fn sound_cut_applies(job: &VideoJob, track: Option<&RestoredTrack>, cut: &SoundCut) -> bool {
     needs_sound_cut(job, track)
         || (may_cut_sound_head(job, track)
-            && cut.starts_early(&copied_streams(track, cut.streams.len() as u32)))
+            && cut.starts_early(&copied_streams(job, track, cut.streams.len() as u32)))
 }
 
 /// ffprobe's arguments (before the input) for [`sound_cut_from_probe`]: each
@@ -1968,10 +2111,39 @@ pub const ENCODER_PRIMING_OUTPUT_ARGS: [&str; 2] = ["-avoid_negative_ts", "disab
 /// codec is not part of the decision: the probe measures it, and an encoder
 /// with no priming (FLAC, PCM) measures none and changes nothing. Never with
 /// a [`SoundCut`], which is Passthrough only.
+///
+/// Under Track selection (task #185) it asks whether any stream converts;
+/// in a job mixing the two only the converted streams are read late (from
+/// an input of their own, `pipeline_executor::convert_input_args`).
 pub fn needs_priming_shift(job: &VideoJob) -> bool {
-    job.encoding_settings.audio_mode == AudioMode::Convert
+    job.converts_audio()
         && !job.encoding_settings.container.stores_stream_start()
         && job.source_has_audio != Some(false)
+}
+
+/// The priming the rendered track's input is read late by: the encode's,
+/// unless the job mixes modes and the track is copied (task #185), whose
+/// Passthrough codec (24-bit PCM into AVI) has none.
+pub fn restored_input_priming<'a>(
+    job: &VideoJob,
+    track: Option<&RestoredTrack>,
+    priming: Option<&'a EncoderPriming>,
+) -> Option<&'a EncoderPriming> {
+    match track {
+        Some(t) if job.mixes_audio_modes() && job.audio_mode_of(t.stream) != AudioMode::Convert => None,
+        _ => priming,
+    }
+}
+
+/// The priming the source's sound input (input 1, or the sound copy) is
+/// read late by: the encode's, unless the job mixes modes, where that input
+/// carries the copied streams and the converted ones have their own.
+pub fn copy_input_priming<'a>(job: &VideoJob, priming: Option<&'a EncoderPriming>) -> Option<&'a EncoderPriming> {
+    if job.mixes_audio_modes() {
+        None
+    } else {
+        priming
+    }
 }
 
 /// ffmpeg's arguments for [`priming_from_probe`]: a fifth of a second of
@@ -2375,7 +2547,7 @@ impl AudioRestorer {
             // the copy is right as it is, its arguments unchanged.
             return None;
         }
-        let copied = copied_streams(track, cut.streams.len() as u32);
+        let copied = copied_streams(job, track, cut.streams.len() as u32);
         if !seeked {
             self.log(LogLevel::Info,
                 "The source's compressed sound starts with its encoder's start-up (priming) before the first picture, \
@@ -2427,7 +2599,7 @@ impl AudioRestorer {
                 return None;
             }
         };
-        let args = priming_probe_args(&encode_codec_args(settings, None, None), rate);
+        let args = priming_probe_args(&convert_codec_args(settings, None), rate);
         self.log(LogLevel::Debug, &format!("ffmpeg (encoder start-up): {args:?}"));
         let ffmpeg = match self.deps.ffmpeg_path() {
             Ok(p) => p,
@@ -3881,6 +4053,11 @@ mod tests {
     }
 
     /// A job with `s` as its settings, from a plain on-time source.
+    /// A job carrying `s`, for the functions that read a job's audio plan.
+    fn job_of(s: &EncodingSettings) -> VideoJob {
+        job_with_settings(s.clone())
+    }
+
     fn job_with_settings(s: EncodingSettings) -> VideoJob {
         let mut job = delayed_avi(None);
         job.decoder_delay_frames = None;
@@ -3932,10 +4109,15 @@ mod tests {
                 channel_layout: None,
                 bit_rate: None,
                 start_time: a["startTime"].as_f64(),
+                ..Default::default()
             })
             .collect();
         let streams = m.audio_streams.len() as u32;
         job.source = Some(m);
+        // Track selection (task #185), normalised as `run_worker` does.
+        job.dropped_audio_streams = serde_json::from_value(c["droppedAudioStreams"].clone()).unwrap_or_default();
+        job.audio_stream_modes = serde_json::from_value(c["audioStreamModes"].clone()).unwrap_or_default();
+        job.apply_track_selection();
         let track = c["restoredStream"]
             .as_u64()
             .map(|k| RestoredTrack { path: "r.wav".into(), stream: k as u32, source_streams: streams });
@@ -3974,15 +4156,26 @@ mod tests {
             // What each action does to the encode's arguments.
             let convert_pads = job.encoding_settings.audio_mode == AudioMode::Convert && want.iter().any(|a| a.2);
             let (af, _) = encode_audio_filter(&job, track.as_ref());
-            if job.encoding_settings.audio_mode == AudioMode::Convert && !custom_args_own_audio(&job.encoding_settings.custom_ffmpeg_args) {
+            if job.mixes_audio_modes() {
+                // Track selection (task #185): each converted stream filtered
+                // on its own, padded where it is late.
+                for (j, k, padded) in &want {
+                    if job.audio_mode_of(*k) == AudioMode::Convert {
+                        let f = if *padded { ENCODE_GAP_FILL_PADDED } else { ENCODE_GAP_FILL };
+                        assert!(af.windows(2).any(|w| w[0] == format!("-filter:a:{j}") && w[1] == f), "{name}: {af:?}");
+                    }
+                }
+            } else if job.encoding_settings.audio_mode == AudioMode::Convert
+                && !custom_args_own_audio(&job.encoding_settings.custom_ffmpeg_args)
+            {
                 let f = if convert_pads { ENCODE_GAP_FILL_PADDED } else { ENCODE_GAP_FILL };
                 assert_eq!(af, ["-af", f], "{name}");
             }
             let pcm = late_pcm_pad_args(&job, track.as_ref(), None);
             let mut expected = Vec::new();
-            if job.encoding_settings.audio_mode == AudioMode::Passthrough {
+            if job.encoding_settings.audio_mode != AudioMode::None {
                 for (j, k, padded) in &want {
-                    if *padded {
+                    if *padded && job.audio_mode_of(*k) == AudioMode::Passthrough {
                         let codec = c["audioStreams"][*k as usize]["codec"].as_str().unwrap();
                         expected.extend([format!("-c:a:{j}"), codec.to_string(), format!("-filter:a:{j}"), LATE_PCM_PAD.to_string()]);
                     }
@@ -4045,6 +4238,7 @@ mod tests {
                                 channel_layout: None,
                                 bit_rate: None,
                                 start_time: *t,
+                                ..Default::default()
                             })
                             .collect();
                         job.source = Some(m);
@@ -4084,17 +4278,17 @@ mod tests {
     #[test]
     fn encoder_maps_the_restored_track_first_and_keeps_the_others() {
         let s = settings(AudioMode::Passthrough, ContainerFormat::Mkv);
-        assert_eq!(encode_map_args(&s, None, 3, None, None), vec!["-map", "1:a?"]);
+        assert_eq!(encode_map_args(&job_of(&s), None, 3, None, None, None), vec!["-map", "1:a?"]);
         let t = RestoredTrack { path: "r.wav".into(), stream: 1, source_streams: 3 };
         assert_eq!(
-            encode_map_args(&s, Some(&t), 3, None, None),
+            encode_map_args(&job_of(&s), Some(&t), 3, None, None, None),
             vec![
                 "-map", "3:a:0", "-map", "1:a:0", "-map", "1:a:2",
                 "-map_metadata:s:a:0", "1:s:a:1", "-map_metadata:s:a:1", "1:s:a:0",
                 "-map_metadata:s:a:2", "1:s:a:2",
             ]
         );
-        assert!(encode_map_args(&settings(AudioMode::None, ContainerFormat::Mkv), Some(&t), 3, None, None).is_empty());
+        assert!(encode_map_args(&job_of(&settings(AudioMode::None, ContainerFormat::Mkv)), Some(&t), 3, None, None, None).is_empty());
         assert_eq!(encode_input_args(Some(&t), None), vec!["-i", "r.wav"]);
         assert!(encode_input_args(None, None).is_empty());
     }
@@ -4105,15 +4299,15 @@ mod tests {
     fn encoder_maps_the_sound_copy_with_the_sources_tags() {
         let s = settings(AudioMode::Passthrough, ContainerFormat::Mkv);
         assert_eq!(
-            encode_map_args(&s, None, 3, Some((3, 2)), None),
+            encode_map_args(&job_of(&s), None, 3, Some((3, 2)), None, None),
             vec!["-map", "3:a?", "-map_metadata:s:a:0", "1:s:a:0", "-map_metadata:s:a:1", "1:s:a:1"]
         );
         let t = RestoredTrack { path: "r.wav".into(), stream: 0, source_streams: 2 };
         assert_eq!(
-            encode_map_args(&s, Some(&t), 3, Some((4, 2)), None),
+            encode_map_args(&job_of(&s), Some(&t), 3, Some((4, 2)), None, None),
             vec!["-map", "3:a:0", "-map", "4:a:1", "-map_metadata:s:a:0", "1:s:a:0", "-map_metadata:s:a:1", "1:s:a:1"]
         );
-        assert!(encode_map_args(&settings(AudioMode::None, ContainerFormat::Mkv), None, 3, Some((3, 1)), None).is_empty());
+        assert!(encode_map_args(&job_of(&settings(AudioMode::None, ContainerFormat::Mkv)), None, 3, Some((3, 1)), None, None).is_empty());
     }
 
     fn delayed_avi(start_frame: Option<i32>) -> VideoJob {
@@ -4224,7 +4418,7 @@ mod tests {
     fn the_priming_probe_uses_the_jobs_encoder() {
         let mut s = settings(AudioMode::Convert, ContainerFormat::Avi);
         s.audio_codec = AudioCodec::Aac;
-        let args = priming_probe_args(&encode_codec_args(&s, None, None), 44100).join(" ");
+        let args = priming_probe_args(&encode_codec_args(&job_of(&s), None, None), 44100).join(" ");
         assert!(args.contains("-f lavfi -i anullsrc=r=44100:cl=stereo -t 0.2 -c:a aac -b:a "), "{args}");
         assert!(args.ends_with("-f framecrc -"), "{args}");
         let t = RestoredTrack { path: "r.wav".into(), stream: 0, source_streams: 1 };
@@ -4384,8 +4578,8 @@ mod tests {
         let two = r#"{"packets":[{"stream_index":1,"pts_time":"-0.021000","duration_time":"0.021000"},{"stream_index":2,"pts_time":"0.000000","duration_time":"0.021000"}],"streams":[{"index":1,"codec_name":"aac","time_base":"1/1000"},{"index":2,"codec_name":"flac","time_base":"1/1000"}],"format":{"start_time":"0.000000"}}"#;
         let c = sound_cut_from_probe(two).unwrap();
         let t = RestoredTrack { path: "r.wav".into(), stream: 0, source_streams: 2 };
-        assert!(!c.starts_early(&copied_streams(Some(&t), 2)));
-        assert!(c.starts_early(&copied_streams(None, 2)));
+        assert!(!c.starts_early(&copied_streams(&job_of(&settings(AudioMode::Passthrough, ContainerFormat::Avi)), Some(&t), 2)));
+        assert!(c.starts_early(&copied_streams(&job_of(&settings(AudioMode::Passthrough, ContainerFormat::Avi)), None, 2)));
     }
 
     /// Task #43: an untrimmed Passthrough into AVI may need its head cut;
@@ -4421,26 +4615,26 @@ mod tests {
         let s = settings(AudioMode::Passthrough, ContainerFormat::Avi);
         let pcm = SoundCut { streams: vec![CutStream::Exact("pcm_s16le")], half_packet: 0.0, half_any_packet: 0.0, head_before_start: vec![] };
         assert_eq!(
-            encode_map_args(&s, None, 3, None, Some((&pcm, 3))),
+            encode_map_args(&job_of(&s), None, 3, None, Some((&pcm, 3)), None),
             vec!["-map", "1:a:0", "-map_metadata:s:a:0", "1:s:a:0"]
         );
-        assert_eq!(encode_codec_args(&s, None, Some(&pcm)), vec!["-c:a", "copy", "-c:a:0", "pcm_s16le"]);
+        assert_eq!(encode_codec_args(&job_of(&s), None, Some(&pcm)), vec!["-c:a", "copy", "-c:a:0", "pcm_s16le"]);
 
         let ac3 = SoundCut { streams: vec![CutStream::Packet], half_packet: 0.016, half_any_packet: 0.016, head_before_start: vec![] };
         assert_eq!(
-            encode_map_args(&s, None, 3, None, Some((&ac3, 3))),
+            encode_map_args(&job_of(&s), None, 3, None, Some((&ac3, 3)), None),
             vec!["-map", "3:a:0", "-map_metadata:s:a:0", "1:s:a:0"]
         );
-        assert_eq!(encode_codec_args(&s, None, Some(&ac3)), vec!["-c:a", "copy", "-copypriorss:a", "0"]);
+        assert_eq!(encode_codec_args(&job_of(&s), None, Some(&ac3)), vec!["-c:a", "copy", "-copypriorss:a", "0"]);
 
         // Mixed, from the sound copy (input 3) with the packet input at 4.
         let mixed = SoundCut { streams: vec![CutStream::Exact("pcm_s24le"), CutStream::Packet], half_packet: 0.012, half_any_packet: 0.012, head_before_start: vec![] };
         assert_eq!(
-            encode_map_args(&s, None, 3, Some((3, 2)), Some((&mixed, 4))),
+            encode_map_args(&job_of(&s), None, 3, Some((3, 2)), Some((&mixed, 4)), None),
             vec!["-map", "3:a:0", "-map", "4:a:1", "-map_metadata:s:a:0", "1:s:a:0", "-map_metadata:s:a:1", "1:s:a:1"]
         );
         assert_eq!(
-            encode_codec_args(&s, None, Some(&mixed)),
+            encode_codec_args(&job_of(&s), None, Some(&mixed)),
             vec!["-c:a", "copy", "-c:a:0", "pcm_s24le", "-copypriorss:a", "0"]
         );
 
@@ -4453,7 +4647,7 @@ mod tests {
         };
         let t = RestoredTrack { path: "r.wav".into(), stream: 1, source_streams: 3 };
         assert_eq!(
-            encode_map_args(&s, Some(&t), 3, None, Some((&three, 4))),
+            encode_map_args(&job_of(&s), Some(&t), 3, None, Some((&three, 4)), None),
             vec![
                 "-map", "3:a:0", "-map", "4:a:0", "-map", "1:a:2",
                 "-map_metadata:s:a:0", "1:s:a:1", "-map_metadata:s:a:1", "1:s:a:0",
@@ -4461,14 +4655,14 @@ mod tests {
             ]
         );
         assert_eq!(
-            encode_codec_args(&s, Some(&t), Some(&three)),
+            encode_codec_args(&job_of(&s), Some(&t), Some(&three)),
             vec!["-c:a", "copy", "-c:a:0", "pcm_s24le", "-c:a:2", "pcm_u8", "-copypriorss:a", "0"]
         );
-        assert_eq!(copied_streams(Some(&t), 3), vec![(1, 0), (2, 2)]);
-        assert_eq!(copied_streams(None, 2), vec![(0, 0), (1, 1)]);
+        assert_eq!(copied_streams(&job_of(&settings(AudioMode::Passthrough, ContainerFormat::Avi)), Some(&t), 3), vec![(1, 0), (2, 2)]);
+        assert_eq!(copied_streams(&job_of(&settings(AudioMode::Passthrough, ContainerFormat::Avi)), None, 2), vec![(0, 0), (1, 1)]);
         // Convert / None ignore a cut.
-        assert_eq!(encode_codec_args(&settings(AudioMode::None, ContainerFormat::Avi), None, Some(&mixed)), vec!["-an"]);
-        assert!(encode_map_args(&settings(AudioMode::None, ContainerFormat::Avi), None, 3, None, Some((&mixed, 3))).is_empty());
+        assert_eq!(encode_codec_args(&job_of(&settings(AudioMode::None, ContainerFormat::Avi)), None, Some(&mixed)), vec!["-an"]);
+        assert!(encode_map_args(&job_of(&settings(AudioMode::None, ContainerFormat::Avi)), None, 3, None, Some((&mixed, 3)), None).is_empty());
     }
 
     #[test]
@@ -4521,48 +4715,48 @@ mod tests {
     fn passthrough_copies_the_others_and_encodes_the_restored_track() {
         let t = RestoredTrack { path: "r.wav".into(), stream: 0, source_streams: 2 };
         assert_eq!(
-            encode_codec_args(&settings(AudioMode::Passthrough, ContainerFormat::Mkv), Some(&t), None),
+            encode_codec_args(&job_of(&settings(AudioMode::Passthrough, ContainerFormat::Mkv)), Some(&t), None),
             vec!["-c:a", "copy", "-c:a:0", "flac"]
         );
         assert_eq!(
-            encode_codec_args(&settings(AudioMode::Passthrough, ContainerFormat::Mp4), Some(&t), None),
+            encode_codec_args(&job_of(&settings(AudioMode::Passthrough, ContainerFormat::Mp4)), Some(&t), None),
             vec!["-c:a", "copy", "-c:a:0", "aac", "-b:a:0", "192k"]
         );
         // AVI, beside a codec that is not an intermediate: 24-bit PCM too.
         assert_eq!(
-            encode_codec_args(&settings(AudioMode::Passthrough, ContainerFormat::Avi), Some(&t), None),
+            encode_codec_args(&job_of(&settings(AudioMode::Passthrough, ContainerFormat::Avi)), Some(&t), None),
             vec!["-c:a", "copy", "-c:a:0", "pcm_s24le"]
         );
         for codec in [VideoCodec::FFV1, VideoCodec::Huffyuv, VideoCodec::Ffvhuff, VideoCodec::H264] {
             let mut avi = settings(AudioMode::Passthrough, ContainerFormat::Avi);
             avi.codec = codec;
-            assert_eq!(encode_codec_args(&avi, Some(&t), None), vec!["-c:a", "copy", "-c:a:0", "pcm_s24le"], "{codec:?}");
+            assert_eq!(encode_codec_args(&job_of(&avi), Some(&t), None), vec!["-c:a", "copy", "-c:a:0", "pcm_s24le"], "{codec:?}");
         }
         // Beside ProRes in MOV: 24-bit PCM, with no bitrate.
         let mut prores = settings(AudioMode::Passthrough, ContainerFormat::Mov);
         prores.codec = VideoCodec::ProResHQ;
-        assert_eq!(encode_codec_args(&prores, Some(&t), None), vec!["-c:a", "copy", "-c:a:0", "pcm_s24le"]);
+        assert_eq!(encode_codec_args(&job_of(&prores), Some(&t), None), vec!["-c:a", "copy", "-c:a:0", "pcm_s24le"]);
         // Beside v210, in each of its containers.
         for container in [ContainerFormat::Mov, ContainerFormat::Mkv, ContainerFormat::Avi] {
             let mut v210 = settings(AudioMode::Passthrough, container);
             v210.codec = VideoCodec::V210;
-            assert_eq!(encode_codec_args(&v210, Some(&t), None), vec!["-c:a", "copy", "-c:a:0", "pcm_s24le"], "{container:?}");
+            assert_eq!(encode_codec_args(&job_of(&v210), Some(&t), None), vec!["-c:a", "copy", "-c:a:0", "pcm_s24le"], "{container:?}");
         }
         // Convert → PCM is the user's choice and stays 16-bit, in AVI too.
         let mut convert_pcm = settings(AudioMode::Convert, ContainerFormat::Mov);
         convert_pcm.codec = VideoCodec::ProResHQ;
         convert_pcm.audio_codec = AudioCodec::Pcm;
-        assert_eq!(encode_codec_args(&convert_pcm, Some(&t), None), vec!["-c:a", "pcm_s16le"]);
+        assert_eq!(encode_codec_args(&job_of(&convert_pcm), Some(&t), None), vec!["-c:a", "pcm_s16le"]);
         let mut convert_avi = settings(AudioMode::Convert, ContainerFormat::Avi);
         convert_avi.codec = VideoCodec::FFV1;
         convert_avi.audio_codec = AudioCodec::Pcm;
-        assert_eq!(encode_codec_args(&convert_avi, Some(&t), None), vec!["-c:a", "pcm_s16le"]);
+        assert_eq!(encode_codec_args(&job_of(&convert_avi), Some(&t), None), vec!["-c:a", "pcm_s16le"]);
         // Without a track, exactly what the encoder always did.
-        assert_eq!(encode_codec_args(&settings(AudioMode::Passthrough, ContainerFormat::Mp4), None, None), vec!["-c:a", "copy"]);
+        assert_eq!(encode_codec_args(&job_of(&settings(AudioMode::Passthrough, ContainerFormat::Mp4)), None, None), vec!["-c:a", "copy"]);
         let mut convert = settings(AudioMode::Convert, ContainerFormat::Mp4);
         convert.audio_codec = AudioCodec::Opus;
-        assert_eq!(encode_codec_args(&convert, Some(&t), None), vec!["-c:a", "libopus", "-b:a", "192k"]);
-        assert_eq!(encode_codec_args(&settings(AudioMode::None, ContainerFormat::Mp4), None, None), vec!["-an"]);
+        assert_eq!(encode_codec_args(&job_of(&convert), Some(&t), None), vec!["-c:a", "libopus", "-b:a", "192k"]);
+        assert_eq!(encode_codec_args(&job_of(&settings(AudioMode::None, ContainerFormat::Mp4)), None, None), vec!["-an"]);
     }
 
     #[test]

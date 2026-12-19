@@ -11,12 +11,15 @@
 // Run with: flutter test test/pass_list_stages_test.dart
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vapourbox/models/output_part.dart';
+import 'package:vapourbox/models/panel_row.dart';
 import 'package:vapourbox/models/processing_pipeline.dart';
 import 'package:vapourbox/views/pass_list/pass_list_panel.dart';
 
 void main() {
   final flattened = [
-    for (final stage in PassListPanel.stages) ...stage.passes,
+    for (final stage in PassListPanel.stages)
+      for (final r in stage.rows.whereType<PassRow>()) r.pass,
   ];
 
   test('every pass appears in a stage', () {
@@ -184,11 +187,29 @@ void main() {
     }
   });
 
-  test('every stage has a title and at least one pass', () {
+  test('every stage has a title and at least one row', () {
     for (final stage in PassListPanel.stages) {
       expect(stage.title.trim(), isNotEmpty);
-      expect(stage.passes, isNotEmpty,
-          reason: 'an empty stage renders a header over nothing');
+      expect(stage.rows, isNotEmpty, reason: 'an empty stage renders a header over nothing');
     }
+  });
+
+  test('Output is the last stage, one row per part, no passes (task #185)', () {
+    final output = PassListPanel.stages.last;
+    expect(output.title, 'Output');
+    expect(output.rows.whereType<PassRow>(), isEmpty);
+    expect([for (final r in output.rows.cast<SectionRow>()) r.section.outputPart], OutputPart.values);
+  });
+
+  test('Track selection is the first row of Audio & Subtitles (task #185)', () {
+    final stage = PassListPanel.stages.firstWhere((s) => s.title == 'Audio & Subtitles');
+    expect(stage.rows.first, const SectionRow(PanelSection.trackSelection));
+    final sections = [
+      for (final s in PassListPanel.stages)
+        for (final r in s.rows.whereType<SectionRow>()) r.section,
+    ];
+    expect(sections.toSet(), PanelSection.values.toSet(),
+        reason: 'a PanelSection missing from stages does not render');
+    expect(sections.length, PanelSection.values.length);
   });
 }

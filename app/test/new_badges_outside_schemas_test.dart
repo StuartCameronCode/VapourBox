@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vapourbox/models/output_part.dart';
 import 'package:vapourbox/models/video_job.dart';
 import 'package:vapourbox/services/advanced_mode_service.dart';
 import 'package:vapourbox/services/coreml_cache_service.dart';
@@ -22,6 +23,7 @@ import 'package:vapourbox/services/stall_timeout_service.dart';
 import 'package:vapourbox/services/theme_service.dart';
 import 'package:vapourbox/services/whats_new_service.dart';
 import 'package:vapourbox/viewmodels/main_viewmodel.dart';
+import 'package:vapourbox/views/output_settings/output_settings_panel.dart';
 import 'package:vapourbox/views/settings/addons_settings_tab.dart';
 import 'package:vapourbox/views/settings/settings_dialog.dart';
 import 'package:vapourbox/widgets/before_after_comparison.dart';
@@ -109,13 +111,15 @@ void main() {
   });
 
   group('which badges show', () {
-    test('upgrading from 1.7.0 to 1.8.0 badges AV1, v210, the Output tab and Settings', () async {
+    test('upgrading from 1.7.0 to 1.8.0 badges AV1, v210 and the Output stage', () async {
       await _launch('1.8.0', lastRun: '1.7.0');
       expect(VideoCodec.values.where((c) => service.isNew(c.sinceAppVersion)).toSet(),
           {VideoCodec.av1, VideoCodec.v210});
       expect(service.isNew(ComparisonViewMode.sinceAppVersion), isTrue);
-      expect(SettingsDialog.isOutputTabNew, isTrue);
-      expect(SettingsDialog.hasNew, isTrue);
+      // A new codec badges the Output stage and its Video codec row, no
+      // longer Settings (task #185: Settings → Output moved to the pass list).
+      expect(OutputPart.isCodecNew, isTrue);
+      expect(OutputPart.isStageNew, isTrue);
     });
 
     // A fresh install of a version no stamp is newer than (the Stalled Jobs
@@ -124,14 +128,15 @@ void main() {
       await _launch(_newestStamp);
       expect(VideoCodec.values.where((c) => service.isNew(c.sinceAppVersion)), isEmpty);
       expect(service.isNew(ComparisonViewMode.sinceAppVersion), isFalse);
-      expect(SettingsDialog.isOutputTabNew, isFalse);
+      expect(OutputPart.isCodecNew, isFalse);
+      expect(OutputPart.isStageNew, isFalse);
       expect(SettingsDialog.isGeneralTabNew, isFalse);
       expect(SettingsDialog.hasNew, isFalse);
     });
 
     test('the next feature release clears them', () async {
       await _launch('1.9.0', lastRun: '1.8.0');
-      expect(SettingsDialog.isOutputTabNew, isFalse);
+      expect(OutputPart.isCodecNew, isFalse);
       expect(service.isNew(ComparisonViewMode.sinceAppVersion), isFalse);
       // Only the newer Stalled Jobs stamp (and Add-ons, if stamped later) may
       // still badge Settings.
@@ -144,54 +149,38 @@ void main() {
       await _launch('1.10.0', lastRun: '1.9.0');
       expect(SettingsDialog.isGeneralTabNew, isTrue);
       expect(SettingsDialog.hasNew, isTrue);
-      expect(SettingsDialog.isOutputTabNew, isFalse);
+      expect(OutputPart.isCodecNew, isFalse);
 
       await _launch('1.11.0', lastRun: '1.10.0');
       expect(SettingsDialog.isGeneralTabNew, isFalse);
       expect(SettingsDialog.hasNew, isFalse);
+      // The Output stage is new in 1.11.0 (task #185), so users find where
+      // Settings → Output went.
+      expect(OutputPart.isStageNew, isTrue);
+      expect(OutputPart.isCodecNew, isFalse);
     });
   });
 
   // The tabs share the dialog's width equally; the badge is overlaid so it
   // takes none. Flutter reports a RenderFlex overflow as a test failure.
-  testWidgets('the Output tab label fits its tab with the NEW badge on', (tester) async {
-    await _launch('1.8.0', lastRun: '1.7.0');
-    for (final width in [600.0, 480.0]) {
-      await tester.binding.setSurfaceSize(Size(width, 200));
-      await tester.pumpWidget(const MaterialApp(
-        home: DefaultTabController(
-          length: 5,
-          child: Scaffold(
-            appBar: _TabsBar(),
-          ),
-        ),
-      ));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull, reason: 'overflow at $width px');
-      expect(find.text('NEW'), findsOneWidget);
-      expect(find.byType(NewBadge), findsNothing, reason: 'overlaid, not set beside');
-    }
-    await tester.binding.setSurfaceSize(null);
-  });
-
   testWidgets('the General tab label fits its tab with the NEW badge on', (tester) async {
     await _launch('1.10.0', lastRun: '1.9.0');
     for (final width in [600.0, 480.0]) {
       await tester.binding.setSurfaceSize(Size(width, 200));
       await tester.pumpWidget(const MaterialApp(
         home: DefaultTabController(
-          length: 5,
+          length: 4,
           child: Scaffold(appBar: _TabsBar(general: GeneralTabLabel())),
         ),
       ));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: 'overflow at $width px');
-      expect(find.text('NEW'), findsOneWidget, reason: 'General only, not Output');
+      expect(find.text('NEW'), findsOneWidget, reason: 'General only');
     }
     await tester.binding.setSurfaceSize(null);
   });
 
-  group('the Output tab', () {
+  group('the Output stage\'s Video codec row', () {
     Future<void> pumpOutputTab(WidgetTester tester, MainViewModel vm) async {
       await tester.binding.setSurfaceSize(const Size(900, 4000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -202,20 +191,16 @@ void main() {
           ChangeNotifierProvider<AdvancedModeService>.value(
               value: AdvancedModeService.instance),
         ],
-        child: const MaterialApp(home: Scaffold(body: SettingsDialog())),
+        child: const MaterialApp(
+            home: Scaffold(
+                body: SingleChildScrollView(
+                    child: OutputSettingsPanel(part: OutputPart.videoCodec)))),
       ));
-      await tester.pump();
-      await tester.tap(find.text('Output'));
       await tester.pumpAndSettle();
     }
 
-    // The dialog is at most 700 px tall and the tab a lazy ListView: scroll
-    // each row into view before looking at it.
-    Future<void> reveal(WidgetTester tester, Finder finder) => tester.scrollUntilVisible(
-        finder, 200,
-        scrollable: find
-            .descendant(of: find.byType(ListView), matching: find.byType(Scrollable))
-            .first);
+    Future<void> reveal(WidgetTester tester, Finder finder) =>
+        tester.scrollUntilVisible(finder, 200, scrollable: find.byType(Scrollable).first);
 
     Finder radioRow(String name) => find.ancestor(
         of: find.text(name), matching: find.byType(RadioListTile<VideoCodec>));
@@ -303,7 +288,7 @@ void main() {
 
 /// The newest stamp outside the schemas: launching it as a fresh install
 /// must badge nothing.
-const _newestStamp = '1.10.0';
+const _newestStamp = '1.11.0';
 
 class _TabsBar extends StatelessWidget implements PreferredSizeWidget {
   const _TabsBar({this.general = const Text('General')});
@@ -318,7 +303,6 @@ class _TabsBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) => AppBar(
         bottom: TabBar(tabs: [
           Tab(child: general),
-          const Tab(child: OutputTabLabel()),
           const Tab(text: 'Input'),
           const Tab(text: 'Add-ons'),
           const Tab(text: 'Changes'),

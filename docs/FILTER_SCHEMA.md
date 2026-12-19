@@ -265,13 +265,14 @@ hard-coded stamp, read through the same `WhatsNewService.isNew`:
 |---|---|---|
 | a Settings tab | `static const sinceAppVersion` on the tab (`AddonsSettingsTab`) | its tab label |
 | a panel control | `static const sinceAppVersion` on the widget (`CropDetectPanel`) | the control |
-| a codec | `VideoCodec.sinceAppVersion` (`app/lib/models/video_job.dart`) | its radio in Settings → Output |
+| a codec | `VideoCodec.sinceAppVersion` (`app/lib/models/video_job.dart`) | its radio in Output → Video codec |
 | the preview's Original / Split / Processed control | `ComparisonViewMode.sinceAppVersion` | the control |
 
 The same leading rule applies: a new codec badges its radio, the Video Codec
-heading and the Output tab (`SettingsDialog.isOutputTabNew`), and any new tab
+heading, the Output stage's Video codec row and the stage header
+(`OutputPart.isCodecNew`, `OutputPart.isStageNew`), and any new Settings tab
 content badges the toolbar's Settings button (`SettingsDialog.hasNew`). Add a
-new kind of Settings item to those two getters, or nothing leads to it. The
+new kind of item to the getter of the place it appears, or nothing leads to it. The
 rules below hold for these stamps too. `new_badges_outside_schemas_test.dart`
 pins them and checks the badges.
 

@@ -5,11 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import '../models/encoding_settings.dart';
 import '../models/processing_preset.dart';
 import '../models/progress_info.dart';
 import '../models/queue_item.dart';
-import '../services/audio_compatibility_service.dart';
 import '../services/overwrite_behavior_service.dart';
 import '../services/preset_service.dart';
 import '../services/theme_service.dart';
@@ -21,7 +19,6 @@ import 'keyboard_shortcuts_dialog.dart';
 import 'video_file_picker.dart';
 import '../viewmodels/main_viewmodel.dart';
 import '../services/disc_detector.dart';
-import 'audio_compatibility_dialog.dart';
 import 'coreml_cache_limit_notice.dart';
 import 'drop_zone.dart';
 import 'dvd_title_picker.dart';
@@ -535,32 +532,6 @@ class MainWindow extends StatelessWidget {
       first: const QueuePanel(),
       second: Column(
         children: [
-          // Output settings row
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.2),
-                ),
-              ),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Output: ${viewModel.encodingSettings.codec.displayName} → ${viewModel.encodingSettings.container.name.toUpperCase()}',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-                TextButton(
-                  onPressed: () => _showSettings(context, viewModel),
-                  child: const Text('Edit'),
-                ),
-              ],
-            ),
-          ),
-
           // Scrollable pass list — each pass expands inline to show its settings
           const Expanded(
             child: SingleChildScrollView(
@@ -1322,70 +1293,8 @@ class MainWindow extends StatelessWidget {
       viewModel.updateEncodingSettings(settings.copyWith(audioCodec: fallback));
     }
 
-    // Only check audio compatibility if audio passthrough is enabled
-    if (viewModel.encodingSettings.audioMode != AudioMode.passthrough) {
-      viewModel.startProcessing();
-      return;
-    }
-
-    // Check audio compatibility
-    final service = AudioCompatibilityService();
-    final compatibility = await service.checkCompatibility(
-      inputPath: viewModel.decodePath!,
-      outputContainer: viewModel.encodingSettings.container,
-      audioMode: viewModel.encodingSettings.audioMode,
-      videoCodec: viewModel.encodingSettings.codec,
-    );
-
-    // If compatible or no audio, proceed directly
-    if (compatibility.isCompatible) {
-      viewModel.startProcessing();
-      return;
-    }
-
-    // Show dialog for user to choose
-    if (!context.mounted) return;
-
-    final result = await AudioCompatibilityDialog.show(
-      context: context,
-      compatibility: compatibility,
-    );
-
-    if (result == null || result.choice == AudioCompatibilityChoice.cancel) {
-      // User cancelled
-      return;
-    }
-
-    switch (result.choice) {
-      case AudioCompatibilityChoice.reencode:
-        // Update settings to re-encode audio
-        viewModel.updateEncodingSettings(
-          viewModel.encodingSettings.copyWith(
-            audioMode: AudioMode.convert,
-            audioCodec: AudioCodec.values.firstWhere(
-              (c) => c.value == compatibility.suggestedCodec,
-              orElse: () => AudioCodec.aac,
-            ),
-          ),
-        );
-        break;
-
-      case AudioCompatibilityChoice.changeContainer:
-        // Update settings to use compatible container
-        if (result.newContainer != null) {
-          viewModel.updateEncodingSettings(
-            viewModel.encodingSettings.copyWith(
-              container: result.newContainer,
-            ),
-          );
-        }
-        break;
-
-      case AudioCompatibilityChoice.cancel:
-        return;
-    }
-
-    // Start processing with updated settings
+    // A track the container can't take a copy of is converted by the
+    // worker (Copy when possible, task #185): nothing to ask.
     viewModel.startProcessing();
   }
 

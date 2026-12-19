@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vapourbox/models/encoding_settings.dart';
 import 'package:vapourbox/models/late_sound.dart';
+import 'package:vapourbox/models/track_selection.dart';
 import 'package:vapourbox/models/source_model.dart';
 import 'package:vapourbox/models/video_job.dart';
 import 'package:vapourbox/viewmodels/main_viewmodel.dart';
@@ -51,18 +52,28 @@ void main() {
       final settings = _settings(c);
       final start = c['startFrame'] as int?;
       final restored = c['restoredStream'] as int?;
+      // Track selection (task #185).
+      final selection = TrackSelection(
+        droppedAudio: {for (final k in (c['droppedAudioStreams'] as List? ?? const [])) k as int},
+        audioModes: {
+          for (final m in (c['audioStreamModes'] as List? ?? const []).cast<Map<String, dynamic>>())
+            m['stream'] as int: AudioMode.values.firstWhere((v) => v.value == m['mode']),
+        },
+      );
       final late = lateSoundSecs(model, settings, startFrame: start);
       final want = [for (final x in c['late'] as List) (x as num).toDouble()];
       expect(late, hasLength(want.length));
       for (var i = 0; i < want.length; i++) {
         expect(late[i], closeTo(want[i], 1e-9), reason: 'stream $i');
       }
-      final actions = lateSoundActions(model, settings, startFrame: start, restoredStream: restored);
+      final actions =
+          lateSoundActions(model, settings, startFrame: start, restoredStream: restored, selection: selection);
       expect(
         [for (final a in actions) [a.output, a.stream, a.padded]],
         [for (final a in (c['actions'] as List).cast<Map<String, dynamic>>()) [a['output'], a['stream'], a['padded']]],
       );
-      final warning = lateSoundWarning(model, settings, startFrame: start, restoredStream: restored);
+      final warning =
+          lateSoundWarning(model, settings, startFrame: start, restoredStream: restored, selection: selection);
       expect(warning != null, actions.any((a) => !a.padded), reason: '$warning');
     });
   }

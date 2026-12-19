@@ -20,10 +20,11 @@ import '../models/qtgmc_parameters.dart';
 import '../models/queue_item.dart';
 import '../models/source_model.dart';
 import '../models/late_sound.dart';
+import '../models/panel_row.dart';
+import '../models/track_selection.dart';
 import '../models/processing_pipeline.dart';
 import '../models/frame_rate_parameters.dart';
 import '../models/unblend_parameters.dart';
-import '../models/subtitle_parameters.dart';
 import '../models/video_job.dart';
 import '../models/processing_preset.dart';
 import '../services/coreml_cache_service.dart';
@@ -111,11 +112,12 @@ class MainViewModel extends ChangeNotifier {
   // Processing pipeline
   ProcessingPipeline _processingPipeline = const ProcessingPipeline();
   final void Function(ProcessingPipeline pipeline) _prepareAiModels;
-  /// Pass whose settings are expanded inline in the pass list, or null when
-  /// every pass is collapsed. Starts collapsed, and collapses again whenever a
-  /// preset or source auto-configuration rewrites the pipeline, so the list
-  /// opens as a plain checklist of what's switched on.
-  PassType? _selectedPass;
+  /// Row whose settings are expanded inline in the pass list (a pass or a
+  /// section such as Track selection), or null when every row is collapsed.
+  /// Starts collapsed, and collapses again whenever a preset or source
+  /// auto-configuration rewrites the pipeline, so the list opens as a plain
+  /// checklist of what's switched on.
+  PanelRow? _expandedRow;
   bool _advancedMode = false;
 
   // Scan-type auto-configuration of the deinterlace pipeline runs ONCE, for the
@@ -276,8 +278,9 @@ class MainViewModel extends ChangeNotifier {
       item?.sourceModel,
       _encodingSettings,
       startFrame: item?.inPointFrame,
-      restoredStream: audio.hasEffect ? audio.streamIndex : null,
+      restoredStream: restoredAudioStream,
       startWithPicture: audio.enabled && audio.startWithPicture,
+      selection: item?.trackSelection ?? TrackSelection.all,
     );
   }
 
@@ -330,7 +333,14 @@ class MainViewModel extends ChangeNotifier {
   bool get autoFieldOrder => _autoFieldOrder;
   FieldOrder get manualFieldOrder => _manualFieldOrder;
   ProcessingPipeline get processingPipeline => _processingPipeline;
-  PassType? get selectedPass => _selectedPass;
+  PanelRow? get expandedRow => _expandedRow;
+
+  /// The expanded row's pass, or null when none is expanded or the
+  /// expanded row is a section.
+  PassType? get selectedPass => switch (_expandedRow) {
+        PassRow(:final pass) => pass,
+        _ => null,
+      };
   bool get advancedMode => _advancedMode;
 
   /// Whether a usable OpenCL device was detected (gates the QTGMC OpenCL
@@ -1581,7 +1591,7 @@ class MainViewModel extends ChangeNotifier {
         // Auto-config has now been applied; later dropped files won't re-trigger
         // it and clobber the user's configuration (issue #12).
         _scanTypeAutoApplied = true;
-        _selectedPass = null;
+        _expandedRow = null;
         // Sync dynamic params cache and notify UI immediately
         _dynamicParams.remove('deinterlace');
         // Deinterlace toggle changes subtitle-only detection and output extension
@@ -2325,9 +2335,120 @@ class MainViewModel extends ChangeNotifier {
 
   /// Expands a pass's settings inline, collapsing whichever was open. Selecting
   /// the pass that is already expanded collapses it.
-  void selectPass(PassType pass) {
-    _selectedPass = _selectedPass == pass ? null : pass;
+  void selectPass(PassType pass) => toggleRow(PassRow(pass));
+
+  /// Expands [row] (a pass or a section), collapsing whichever was open;
+  /// the row already expanded collapses.
+  void toggleRow(PanelRow row) {
+    _expandedRow = _expandedRow == row ? null : row;
     notifyListeners();
+  }
+
+
+  // ============================================================================
+  // TRACK SELECTION (task #185)
+  // ============================================================================
+
+  /// The selected video's track selection.
+  TrackSelection get trackSelection => selectedItem?.trackSelection ?? TrackSelection.all;
+
+  /// The audio stream Audio Restoration renders, or null when the pass does
+  /// nothing (the worker's `VideoJob::restored_audio_stream`).
+  int? get restoredAudioStream {
+    final audio = _processingPipeline.audio;
+    return audio.hasEffect ? audio.streamIndex : null;
+  }
+
+  void _setTrackSelection(TrackSelection selection) {
+    final item = selectedItem;
+    if (item == null || item.trackSelection == selection) return;
+    item.trackSelection = selection;
+    notifyListeners();
+  }
+
+  /// Keeps or leaves out the selected video's audio track [k]. The restored
+  /// track is always kept.
+  void setAudioTrackKept(int k, bool kept) {
+    if (!kept && k == restoredAudioStream) return;
+    _setTrackSelection(trackSelection.withAudioKept(k, kept));
+  }
+
+  /// Keeps or leaves out the selected video's subtitle track [k].
+  void setSubtitleTrackKept(int k, bool kept) =>
+      _setTrackSelection(trackSelection.withSubtitleKept(k, kept));
+
+  /// Keeps or leaves out every audio track (the restored one stays).
+  void setAllAudioTracksKept(bool kept) {
+    final count = selectedItem?.sourceModel?.audioStreams.length ?? 0;
+    var next = trackSelection.withAllAudioKept(kept, count);
+    final restored = restoredAudioStream;
+    if (!kept && restored != null) next = next.withAudioKept(restored, true);
+    _setTrackSelection(next);
+  }
+
+  /// Keeps or leaves out every subtitle track.
+  void setAllSubtitleTracksKept(bool kept) => _setTrackSelection(trackSelection
+      .withAllSubtitlesKept(kept, selectedItem?.sourceModel?.subtitleStreams.length ?? 0));
+
+  /// Copies or converts audio track [k] ([AudioMode.passthrough] or
+  /// [AudioMode.convert]); null goes back to Output → Audio's choice.
+  void setAudioTrackMode(int k, AudioMode? mode) =>
+      _setTrackSelection(trackSelection.withAudioMode(k, mode));
+
+  /// Keeps or leaves out the generated subtitles (Subtitle generation).
+  void setGeneratedSubtitlesKept(bool kept) => _setTrackSelection(trackSelection.withGeneratedKept(kept));
+
+  /// This video's burn-in: `generated`, `s:N`, `none`, or null to follow
+  /// Output → Subtitles.
+  void setBurnInTrack(String? track) => _setTrackSelection(trackSelection.withBurnIn(track));
+
+  /// What is burnt into the selected video's picture ([burntInTrack]).
+  String? get selectedBurntInTrack => burntInTrack(selectedItem?.sourceModel, trackSelection, _encodingSettings,
+      generating: _processingPipeline.subtitles.enabled);
+
+  /// The Track selection row's summary ("All tracks kept", "Audio 1 of 2
+  /// · Subtitles 0 of 3").
+  String get trackSelectionSummary => describeTrackSelection(
+      selectedItem?.sourceModel, trackSelection, _encodingSettings,
+      restoredStream: restoredAudioStream);
+
+  /// The other queued videos with the selected one's tracks
+  /// ([TrackSignature]), which "Apply to N other videos" changes: not the
+  /// selected one, and not one that is processing or done.
+  List<QueueItem> get trackSelectionMatches {
+    final model = selectedItem?.sourceModel;
+    if (model == null) return const [];
+    final signature = TrackSignature(model);
+    if (!signature.hasTracks) return const [];
+    final selectedId = selectedItem!.id;
+    return [
+      for (final q in _queue)
+        if (q.id != selectedId &&
+            q.status != QueueItemStatus.processing &&
+            q.status != QueueItemStatus.completed &&
+            q.sourceModel != null &&
+            TrackSignature(q.sourceModel!) == signature)
+          q,
+    ];
+  }
+
+  /// Gives every [trackSelectionMatches] video the selected one's track
+  /// selection; returns how many changed.
+  int applyTrackSelectionToMatching() {
+    final selection = trackSelection;
+    final matches = trackSelectionMatches;
+    for (final q in matches) {
+      q.trackSelection = selection;
+    }
+    if (matches.isNotEmpty) {
+      _logMessages.add(LogMessage(
+        level: LogLevel.info,
+        message: 'Track selection applied to ${matches.length} other '
+            '${matches.length == 1 ? 'video' : 'videos'} with the same tracks.',
+      ));
+      notifyListeners();
+    }
+    return matches.length;
   }
 
   /// Sets the advanced mode.
@@ -2527,14 +2648,17 @@ class MainViewModel extends ChangeNotifier {
       inputColorPrimaries: item.videoInfo?.colorPrimaries,
       inputColorTransfer: item.videoInfo?.colorTransfer,
       inputColorRange: item.videoInfo?.colorRange,
-      // Burn-in is per job by design: a path held in settings would apply one
-      // file's subtitles to every video in a batch.
-      burnInSubtitlePath: previewClip ||
-              _processingPipeline.subtitles.burnInPath.trim().isEmpty
-          ? null
-          : _processingPipeline.subtitles.burnInPath.trim(),
+      // Burn-in and where subtitles go are Output → Subtitles' (the
+      // worker decides from them, task #185); a video's own choice below.
       // Per video, never per preset: a factor log belongs to one film.
       pitchFactorsPath: item.pitchFactorsPath,
+      // Track selection (task #185): per video too. The worker normalises it
+      // and is the one decision of what each stream becomes.
+      droppedAudioStreams: item.trackSelection.droppedAudioWire,
+      droppedSubtitleStreams: item.trackSelection.droppedSubtitlesWire,
+      audioStreamModes: item.trackSelection.audioModesWire(_encodingSettings.audioMode),
+      burnInTrack: item.trackSelection.burnInTrack,
+      dropGeneratedSubtitles: item.trackSelection.dropGenerated ? true : null,
       // Per machine, never per preset (issue #314).
       stallTimeoutSecs: _stallTimeoutSecs(),
       previewClip: previewClip,
@@ -2620,12 +2744,11 @@ class MainViewModel extends ChangeNotifier {
     // Subtitle-only mode: no video processing passes enabled, only subtitles
     // Audio restoration needs the full job (it renders the output's
     // soundtrack), so it rules out subtitle-only mode.
-    final isSubtitleOnly = _processingPipeline.isSubtitleOnly;
-    _lastJobSubtitleOnly = isSubtitleOnly &&
-        _processingPipeline.subtitles.output == SubtitleOutput.srtFile;
+    final isSubtitleOnly = _subtitleOnlyFor(item);
+    _lastJobSubtitleOnly = isSubtitleOnly && !_encodingSettings.subtitleDelivery.putsInVideo;
 
     // Ensure output path matches current settings (guards against stale extensions)
-    item.outputPath = _generateOutputPath(item.inputPath);
+    item.outputPath = _generateOutputPath(item.inputPath, item: item);
 
     // Build job configuration
     final job = encodeJobFor(
@@ -3032,7 +3155,20 @@ class MainViewModel extends ChangeNotifier {
   String _getOutputExtension() => '.${_encodingSettings.container.extension}';
 
   /// Generates the output path based on encoding settings and input path.
-  String _generateOutputPath(String inputPath) {
+  /// Whether a job only transcribes and writes no picture: only Subtitle
+  /// generation on, and nothing burnt in (task #185).
+  /// Per video: this one's own burn-in choice (Track selection) counts too.
+  bool _subtitleOnlyFor(QueueItem? item) {
+    if (!_processingPipeline.isSubtitleOnly) return false;
+    if (item == null) return _encodingSettings.burnIn == BurnInChoice.off;
+    return burntInTrack(item.sourceModel, item.trackSelection, _encodingSettings, generating: true) == null;
+  }
+
+  /// Whether the selected video's job would be subtitle-only (tests).
+  @visibleForTesting
+  bool get debugSelectedJobSubtitleOnly => _subtitleOnlyFor(selectedItem);
+
+  String _generateOutputPath(String inputPath, {QueueItem? item}) {
     final inputFile = File(inputPath);
     final inputBaseName = path.basenameWithoutExtension(inputPath);
 
@@ -3043,8 +3179,7 @@ class MainViewModel extends ChangeNotifier {
     final outputFilename = _encodingSettings.generateOutputFilename(inputBaseName);
 
     // Subtitle-only with SRT output: use .srt extension
-    final isSubtitleOnly = _processingPipeline.isSubtitleOnly;
-    if (isSubtitleOnly && _processingPipeline.subtitles.output == SubtitleOutput.srtFile) {
+    if (_subtitleOnlyFor(item) && !_encodingSettings.subtitleDelivery.putsInVideo) {
       return path.join(outputDir, '$outputFilename.srt');
     }
 
@@ -3059,7 +3194,7 @@ class MainViewModel extends ChangeNotifier {
   /// Regenerates the output paths for all queue items when settings change.
   void _regenerateOutputPath() {
     for (final item in _queue) {
-      item.outputPath = _generateOutputPath(item.inputPath);
+      item.outputPath = _generateOutputPath(item.inputPath, item: item);
     }
   }
 
@@ -3288,7 +3423,7 @@ class MainViewModel extends ChangeNotifier {
             .copyWith(outputDirectory: _encodingSettings.outputDirectory)
         : preset.encodingSettings;
     _saveEncodingSettings(_encodingSettings);
-    _selectedPass = null;
+    _expandedRow = null;
 
     // Clear dynamic params cache to force refresh
     _dynamicParams.clear();

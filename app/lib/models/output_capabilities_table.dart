@@ -14,6 +14,7 @@ const outputContainerTraits = <String, Map<String, Object>>{
     "restoredPassthrough": "aac",
     "subtitles": "movText",
     "isoMedia": true,
+    "languageTags": "iso639",
   },
   "mov": {
     "storesStreamStart": true,
@@ -23,6 +24,7 @@ const outputContainerTraits = <String, Map<String, Object>>{
     "restoredPassthrough": "aac",
     "subtitles": "movText",
     "isoMedia": true,
+    "languageTags": "quicktime",
   },
   "mkv": {
     "storesStreamStart": true,
@@ -32,6 +34,7 @@ const outputContainerTraits = <String, Map<String, Object>>{
     "restoredPassthrough": "flac",
     "subtitles": "copy",
     "isoMedia": false,
+    "languageTags": "iso639",
   },
   "avi": {
     "storesStreamStart": false,
@@ -41,6 +44,7 @@ const outputContainerTraits = <String, Map<String, Object>>{
     "restoredPassthrough": "pcm_s24le",
     "subtitles": "none",
     "isoMedia": false,
+    "languageTags": "iso639",
   },
 };
 
@@ -148,13 +152,13 @@ const outputAudioConvertRows = <(String, String), (bool, String?)>{
   ("ac3", "mkv"): (true, null),
   ("ac3", "avi"): (true, null),
   ("flac", "mp4"): (true, null),
-  ("flac", "mov"): (false, "FLAC audio can't be stored in MOV files. Choose AAC, MP3, AC-3 or PCM in Settings → Audio, or save as MP4, MKV or AVI."),
+  ("flac", "mov"): (false, "FLAC audio can't be stored in MOV files. Choose AAC, MP3, AC-3 or PCM in Output → Audio, or save as MP4, MKV or AVI."),
   ("flac", "mkv"): (true, null),
   ("flac", "avi"): (true, null),
   ("libopus", "mp4"): (true, null),
-  ("libopus", "mov"): (false, "Opus audio can't be stored in MOV files. Choose AAC, MP3, AC-3 or PCM in Settings → Audio, or save as MP4 or MKV."),
+  ("libopus", "mov"): (false, "Opus audio can't be stored in MOV files. Choose AAC, MP3, AC-3 or PCM in Output → Audio, or save as MP4 or MKV."),
   ("libopus", "mkv"): (true, null),
-  ("libopus", "avi"): (false, "Opus audio can't be stored in AVI files. Choose AAC, MP3, AC-3, FLAC or PCM in Settings → Audio, or save as MP4 or MKV."),
+  ("libopus", "avi"): (false, "Opus audio can't be stored in AVI files. Choose AAC, MP3, AC-3, FLAC or PCM in Output → Audio, or save as MP4 or MKV."),
   ("pcm_s16le", "mp4"): (true, null),
   ("pcm_s16le", "mov"): (true, null),
   ("pcm_s16le", "mkv"): (true, null),
@@ -238,4 +242,4 @@ const outputAudioCopy = <String, Set<String>>{
 
 /// The copy refusal, with `{codec}`, `{container}` and `{containers}`.
 const outputAudioCopyMessage =
-    "{codec} audio can't be copied into {container} files. Choose Convert in Settings → Audio, or save as {containers}.";
+    "{codec} audio can't be copied into {container} files. Choose Convert in Output → Audio, or save as {containers}.";

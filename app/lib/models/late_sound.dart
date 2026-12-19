@@ -12,6 +12,7 @@ library;
 
 import 'encoding_settings.dart';
 import 'source_model.dart';
+import 'track_selection.dart';
 
 /// How late a sound must start after its picture to count, seconds
 /// (`audio_restoration::LATE_SOUND_MIN_SECS`).
@@ -78,12 +79,15 @@ List<double> lateSoundSecs(
 /// container that cannot store where a stream starts (AVI), and whether it
 /// pads each (`audio_restoration::late_sound_actions`). [restoredStream] is
 /// the stream Audio Restoration renders (already padded), null when none.
+/// [selection] is Track selection (task #185): a stream left out is not
+/// carried, and each stream is padded by its own mode.
 List<LateSound> lateSoundActions(
   SourceModel model,
   EncodingSettings settings, {
   int? startFrame,
   int? restoredStream,
   bool startWithPicture = false,
+  TrackSelection selection = TrackSelection.all,
 }) {
   if (settings.container.storesStreamStart || settings.audioMode == AudioMode.none || !model.hasAudio) {
     return const [];
@@ -94,11 +98,12 @@ List<LateSound> lateSoundActions(
   final out = <LateSound>[];
   var j = restoredStream != null ? 1 : 0;
   for (var k = 0; k < late.length; k++) {
-    if (k == restoredStream) continue;
+    if (k == restoredStream || !selection.keepsAudio(k)) continue;
     final output = j++;
     if (late[k] <= 0) continue;
     final padded = !custom &&
-        (settings.audioMode == AudioMode.convert || _exactPcmCodecs.contains(streams[k].codec));
+        (selection.audioModeOf(k, settings.audioMode) == AudioMode.convert ||
+            _exactPcmCodecs.contains(streams[k].codec));
     out.add(LateSound(output: output, stream: k, lead: late[k], padded: padded));
   }
   return out;
@@ -135,10 +140,14 @@ String? lateSoundWarning(
   int? startFrame,
   int? restoredStream,
   bool startWithPicture = false,
+  TrackSelection selection = TrackSelection.all,
 }) {
   if (model == null) return null;
   final early = lateSoundActions(model, settings,
-          startFrame: startFrame, restoredStream: restoredStream, startWithPicture: startWithPicture)
+          startFrame: startFrame,
+          restoredStream: restoredStream,
+          startWithPicture: startWithPicture,
+          selection: selection)
       .where((l) => !l.padded)
       .toList();
   if (early.isEmpty) return null;

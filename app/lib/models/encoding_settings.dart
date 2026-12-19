@@ -9,12 +9,13 @@ part 'encoding_settings.g.dart';
 /// Audio handling mode for output.
 @JsonEnum(valueField: 'value')
 enum AudioMode {
-  /// Copy audio stream without re-encoding.
-  passthrough('passthrough', 'Passthrough'),
-  /// Re-encode audio with selected codec and quality.
-  convert('convert', 'Convert'),
+  /// Copy every track the container can hold; convert the rest (task #185:
+  /// the worker converts a track it can't copy rather than refusing).
+  passthrough('passthrough', 'Copy when possible'),
+  /// Re-encode every track with the codec for converted tracks.
+  convert('convert', 'Convert all'),
   /// No audio in output.
-  none('none', 'None');
+  none('none', 'No audio');
 
   const AudioMode(this.value, this.displayName);
 
@@ -174,6 +175,40 @@ enum ChromaSubsampling {
   String get displayName => blurb == null ? label : '$label ($blurb)';
 }
 
+/// Where the output's subtitle tracks go (Output → Subtitles, task #185):
+/// every kept source track and the generated one alike. Twin of the
+/// worker's `SubtitleDelivery`.
+@JsonEnum(valueField: 'value')
+enum SubtitleDelivery {
+  inVideo('inVideo', 'In the video'),
+  srtFiles('srtFiles', '.srt files'),
+  both('both', 'Both'),
+  none('none', 'None');
+
+  const SubtitleDelivery(this.value, this.displayName);
+
+  final String value;
+  final String displayName;
+
+  bool get putsInVideo => this == SubtitleDelivery.inVideo || this == SubtitleDelivery.both;
+  bool get writesSrtFiles => this == SubtitleDelivery.srtFiles || this == SubtitleDelivery.both;
+}
+
+/// Which subtitles are drawn into the picture (task #185). Twin of the
+/// worker's `BurnInChoice`.
+@JsonEnum(valueField: 'value')
+enum BurnInChoice {
+  off('off', 'Off'),
+  generated('generated', 'Generated subtitles'),
+  sourceLanguage('sourceLanguage', 'Source track in a language'),
+  file('file', 'A subtitle file');
+
+  const BurnInChoice(this.value, this.displayName);
+
+  final String value;
+  final String displayName;
+}
+
 /// Video encoding settings for FFmpeg output.
 @JsonSerializable()
 class EncodingSettings {
@@ -189,8 +224,28 @@ class EncodingSettings {
   /// Audio handling mode.
   final AudioMode audioMode;
 
-  /// Audio codec for re-encoding (when audioMode == convert).
+  /// Audio codec for converted tracks, the restored one included, unless
+  /// [audioCodecAuto].
   final AudioCodec audioCodec;
+
+  /// The codec for converted tracks is Automatic (task #185): lossless
+  /// where the container holds it. See [convertedCodecName].
+  final bool audioCodecAuto;
+
+  /// Always 2: the worker reads settings without it as an older app's.
+  final int trackSettingsVersion;
+
+  /// Where every kept subtitle track goes (task #185).
+  final SubtitleDelivery subtitleDelivery;
+
+  /// Which subtitles are burnt into the picture (task #185).
+  final BurnInChoice burnIn;
+
+  /// [BurnInChoice.sourceLanguage]'s language, as sources tag it ("eng").
+  final String? burnInLanguage;
+
+  /// [BurnInChoice.file]'s subtitle file.
+  final String? burnInFile;
 
   /// Audio quality preset (when audioMode == convert and codec is lossy).
   final AudioQuality audioQuality;
@@ -240,6 +295,12 @@ class EncodingSettings {
     this.videoBitrateKbps,
     this.audioMode = AudioMode.passthrough,
     this.audioCodec = AudioCodec.aac,
+    this.audioCodecAuto = true,
+    this.trackSettingsVersion = 2,
+    this.subtitleDelivery = SubtitleDelivery.inVideo,
+    this.burnIn = BurnInChoice.off,
+    this.burnInLanguage,
+    this.burnInFile,
     this.audioQuality = AudioQuality.high,
     this.chromaSubsampling = ChromaSubsampling.original,
     this.proresVendorApl0 = false,
@@ -274,6 +335,13 @@ class EncodingSettings {
         'pcm_s16le': 'pcm_s16le',
       };
       json['audioCodec'] = codecMap[oldCodec] ?? 'aac';
+    }
+    // Settings from before task #185: Passthrough encoded a restored track
+    // with the per-container codec, which Automatic names; Convert used the
+    // chosen codec.
+    if (!json.containsKey('trackSettingsVersion')) {
+      json['audioCodecAuto'] = (json['audioMode'] as String? ?? 'passthrough') != 'convert';
+      json['trackSettingsVersion'] = 2;
     }
     // Backward compatibility: convert old audioBitrate to audioQuality
     if (json.containsKey('audioBitrate') && !json.containsKey('audioQuality')) {
@@ -314,7 +382,37 @@ class EncodingSettings {
             ? codec
             : newContainer.supportedCodecs.first,
         container: newContainer,
-      ).copyWith(audioCodec: audioCodec.fallbackFor(newContainer));
+      ).copyWith(audioCodec: audioCodec.fallbackFor(newContainer), audioCodecAuto: audioCodecAuto);
+
+  /// What a converted track is encoded as: the chosen codec, or under
+  /// [audioCodecAuto] FLAC in MKV, AAC in MP4/MOV and PCM in AVI and beside
+  /// an editing intermediate. A [restored] track under Automatic is 24-bit
+  /// PCM where a source track would be 16-bit. Twin of the worker's
+  /// `auto_convert_codec` / `restored_passthrough_codec`.
+  String convertedCodecName({bool restored = false}) {
+    if (!audioCodecAuto) {
+      return '${audioCodec.shortName}${audioCodec.isLossless ? '' : ' ${audioQuality.bitrate} kb/s'}';
+    }
+    final intermediate = codec.isProRes || codec.isUncompressed;
+    final name = intermediate ? 'pcm_s24le' : container.restoredPassthrough;
+    return switch (name) {
+      'flac' => 'FLAC',
+      'aac' => 'AAC ${audioQuality.bitrate} kb/s',
+      _ => restored ? 'PCM 24-bit' : 'PCM',
+    };
+  }
+
+  /// One line for Output → Subtitles' row: "In the video", ".srt files ·
+  /// burn in English".
+  String get subtitleSummary {
+    final burn = switch (burnIn) {
+      BurnInChoice.off => null,
+      BurnInChoice.generated => 'burn in the generated subtitles',
+      BurnInChoice.sourceLanguage => 'burn in ${burnInLanguage ?? 'a language'}',
+      BurnInChoice.file => 'burn in a file',
+    };
+    return [subtitleDelivery.displayName, if (burn != null) burn].join(' · ');
+  }
 
   /// Why this job's video can't be written, or null (task #49): a pair the
   /// worker refuses (FFmpeg can't write it, or AV1 in AVI). Only a preset or
@@ -328,7 +426,7 @@ class EncodingSettings {
   /// Why this job's audio can't be written, or null (task #39): only a
   /// Convert codec the container can't hold. Twin of the worker's
   /// `EncodingSettings::audio_container_problem`, which refuses such a job.
-  String? get audioContainerProblem => audioMode == AudioMode.convert
+  String? get audioContainerProblem => audioMode == AudioMode.convert && !audioCodecAuto
       ? audioCodec.containerProblem(container)
       : null;
 
@@ -413,6 +511,11 @@ class EncodingSettings {
     int? videoBitrateKbps,
     AudioMode? audioMode,
     AudioCodec? audioCodec,
+    bool? audioCodecAuto,
+    SubtitleDelivery? subtitleDelivery,
+    BurnInChoice? burnIn,
+    String? burnInLanguage,
+    String? burnInFile,
     AudioQuality? audioQuality,
     ChromaSubsampling? chromaSubsampling,
     bool? proresVendorApl0,
@@ -449,6 +552,13 @@ class EncodingSettings {
       videoBitrateKbps: videoBitrateKbps ?? this.videoBitrateKbps,
       audioMode: effectiveAudioMode,
       audioCodec: audioCodec ?? this.audioCodec,
+      // Naming a codec chooses it, unless Automatic is named too.
+      audioCodecAuto: audioCodecAuto ?? (audioCodec != null ? false : this.audioCodecAuto),
+      trackSettingsVersion: trackSettingsVersion,
+      subtitleDelivery: subtitleDelivery ?? this.subtitleDelivery,
+      burnIn: burnIn ?? this.burnIn,
+      burnInLanguage: burnInLanguage ?? this.burnInLanguage,
+      burnInFile: burnInFile ?? this.burnInFile,
       audioQuality: audioQuality ?? this.audioQuality,
       chromaSubsampling: chromaSubsampling ?? this.chromaSubsampling,
       proresVendorApl0: proresVendorApl0 ?? this.proresVendorApl0,

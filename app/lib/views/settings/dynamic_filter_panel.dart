@@ -202,11 +202,18 @@ class DynamicFilterPanelCompact extends StatelessWidget {
   final DynamicParameters params;
   final ValueChanged<DynamicParameters> onChanged;
 
+  /// A control drawn in place of a parameter's schema widget, built from its
+  /// value and setter: for a choice only the selected video can list (Audio
+  /// Restoration's stream, task #185). The parameter's place, visibility and
+  /// value are the schema's as ever.
+  final Map<String, Widget Function(Object? value, ValueChanged<Object?> onChanged)> overrides;
+
   const DynamicFilterPanelCompact({
     super.key,
     required this.schema,
     required this.params,
     required this.onChanged,
+    this.overrides = const {},
   });
 
   @override
@@ -481,6 +488,13 @@ class DynamicFilterPanelCompact extends StatelessWidget {
         ? params.values[paramId]
         : (params.values[paramId] ?? param.defaultValue);
 
+    final override = overrides[paramId];
+    if (override != null) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: override(value, (newValue) => onChanged(params.withValue(paramId, newValue))),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: ParameterWidgetFactory.buildOptional(

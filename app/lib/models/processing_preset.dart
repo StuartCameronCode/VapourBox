@@ -85,8 +85,42 @@ class ProcessingPreset {
   })  : id = id ?? const Uuid().v4(),
         createdAt = createdAt ?? DateTime.now();
 
-  factory ProcessingPreset.fromJson(Map<String, dynamic> json) =>
-      _$ProcessingPresetFromJson(json);
+  factory ProcessingPreset.fromJson(Map<String, dynamic> json) {
+    final settings = json['encodingSettings'];
+    final pipeline = json['pipeline'];
+    if (settings is Map<String, dynamic> &&
+        !settings.containsKey('trackSettingsVersion') &&
+        pipeline is Map<String, dynamic>) {
+      json['encodingSettings'] = {...settings, ...legacySubtitleDelivery(pipeline['subtitles'])};
+    }
+    return _$ProcessingPresetFromJson(json);
+  }
+
+  /// A preset saved before task #185 delivered only the generated subtitles,
+  /// from the Subtitles pass's output, and kept the source's tracks in the
+  /// video in every mode. As Output → Subtitles: a generated .srt alone
+  /// becomes Both (source tracks stay in the video and also get files), a
+  /// burn-in burns in the generated subtitles, and a file to burn in is
+  /// [BurnInChoice.file]. Twin of the worker's `legacy_delivery`.
+  static Map<String, dynamic> legacySubtitleDelivery(Object? subtitles) {
+    if (subtitles is! Map || subtitles['enabled'] != true) return const {};
+    final burnPath = (subtitles['burnInPath'] as String? ?? '').trim();
+    final output = subtitles['output'] as String? ?? 'srt_file';
+    final delivery = switch (output) {
+      'embed' || 'burn_in' => SubtitleDelivery.inVideo,
+      _ => SubtitleDelivery.both,
+    };
+    final burn = burnPath.isNotEmpty
+        ? BurnInChoice.file
+        : (output == 'burn_in' || output == 'burn_in_and_srt')
+            ? BurnInChoice.generated
+            : BurnInChoice.off;
+    return {
+      'subtitleDelivery': delivery.value,
+      'burnIn': burn.value,
+      if (burnPath.isNotEmpty) 'burnInFile': burnPath,
+    };
+  }
   Map<String, dynamic> toJson() => _$ProcessingPresetToJson(this);
 
   ProcessingPreset copyWith({
@@ -556,6 +590,7 @@ class ProcessingPreset {
         chromaSubsampling: ChromaSubsampling.yuv420,
         audioMode: AudioMode.convert,
         audioCodec: AudioCodec.aac,
+        audioCodecAuto: false,
       ),
       isBuiltIn: true,
       category: PresetCategory.source,

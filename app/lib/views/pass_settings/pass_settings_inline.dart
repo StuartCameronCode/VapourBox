@@ -10,7 +10,9 @@ import '../../models/filter_registry.dart';
 import '../../models/filter_schema.dart';
 import '../../models/pass_advice.dart';
 import '../../models/processing_pipeline.dart';
+import '../../models/source_model.dart';
 import '../../models/strength_advice.dart';
+import '../../models/track_selection.dart';
 import '../../models/unblend_parameters.dart';
 import '../../models/gpu_plugin_status.dart';
 import '../../services/addon_service.dart';
@@ -150,6 +152,15 @@ class PassSettingsInline extends StatelessWidget {
               params: params,
               onChanged: (newParams) {
                 _handleParamChange(context, viewModel, filterId, params, newParams);
+              },
+              overrides: {
+                if (filterId == 'audio_restoration' &&
+                    (viewModel.selectedItem?.sourceModel?.audioStreams.isNotEmpty ?? false))
+                  'streamIndex': (value, onChanged) => _RestoredStreamDropdown(
+                        streams: viewModel.selectedItem!.sourceModel!.audioStreams,
+                        value: (value as num?)?.toInt() ?? 0,
+                        onChanged: onChanged,
+                      ),
               },
             ),
             _buildPitchFactorFile(viewModel, filterId, params),
@@ -1019,6 +1030,56 @@ class _PitchFactorFileRowState extends State<_PitchFactorFileRow> {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Audio Restoration's "Audio stream to restore" as the selected video's
+/// tracks (task #185), in Track selection's words; the schema's number field
+/// when there is no video. A stream past the video's last keeps its number.
+class _RestoredStreamDropdown extends StatelessWidget {
+  const _RestoredStreamDropdown({required this.streams, required this.value, required this.onChanged});
+
+  final List<SourceAudioStream> streams;
+  final int value;
+  final ValueChanged<Object?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    String label(int k) {
+      final s = streams[k];
+      return [
+        '${k + 1}',
+        languageName(s.language),
+        if (s.title != null) s.title!,
+        describeAudio(s),
+      ].join(' \u00b7 ');
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Audio track to restore', style: theme.textTheme.bodyMedium),
+        const SizedBox(height: 4),
+        DropdownButton<int>(
+          isExpanded: true,
+          isDense: true,
+          value: value,
+          items: [
+            for (var k = 0; k < streams.length; k++)
+              DropdownMenuItem(value: k, child: Text(label(k), overflow: TextOverflow.ellipsis)),
+            if (value >= streams.length)
+              DropdownMenuItem(value: value, child: Text('Stream $value (not in this video)')),
+          ],
+          onChanged: (k) {
+            if (k != null) onChanged(k);
+          },
+        ),
+        const SizedBox(height: 4),
+        Text('The other tracks are kept as Track selection says, after the restored one.',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      ],
     );
   }
 }

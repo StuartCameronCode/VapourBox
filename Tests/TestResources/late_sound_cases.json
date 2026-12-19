@@ -1,5 +1,5 @@
 {
-  "_comment": "Task #162: a sound that starts after its picture. Each case is a job (25 fps; videoStartOffset and containerStart as the source model has them; startFrame the in-point; audioStreams the model's codec and startTime; restoredStream the stream Audio Restoration renders, if any) and what the encode does: late = VideoJob::late_sound_secs, per source stream; actions = audio_restoration::late_sound_actions (output index, source stream, padded). Read by worker/src/audio_restoration.rs (late_sound_cases_match_the_shared_table) and app/test/late_sound_warning_test.dart, so the app's warning and the worker's decision agree.",
+  "_comment": "Task #162: a sound that starts after its picture. Each case is a job (25 fps; videoStartOffset and containerStart as the source model has them; startFrame the in-point; audioStreams the model's codec and startTime; restoredStream the stream Audio Restoration renders, if any; droppedAudioStreams and audioStreamModes Track selection, task #185) and what the encode does: late = VideoJob::late_sound_secs, per source stream; actions = audio_restoration::late_sound_actions (output index, source stream, padded). Read by worker/src/audio_restoration.rs (late_sound_cases_match_the_shared_table) and app/test/late_sound_warning_test.dart, so the app's warning and the worker's decision agree.",
   "minSecs": 0.0005,
   "cases": [
     {"name": "avi passthrough aac late", "container": "avi", "audioMode": "passthrough", "containerStart": 0.0, "videoStartOffset": 0.0, "startFrame": null,
@@ -58,6 +58,19 @@
      "late": [0.0], "actions": []},
     {"name": "no sound in the output", "container": "avi", "audioMode": "none", "containerStart": 0.0, "videoStartOffset": 0.0, "startFrame": null,
      "audioStreams": [{"codec": "aac", "startTime": 0.5}],
-     "late": [0.5], "actions": []}
+     "late": [0.5], "actions": []},
+    {"name": "track selection leaves a late stream out", "container": "avi", "audioMode": "passthrough", "containerStart": 0.0, "videoStartOffset": 0.0, "startFrame": null,
+     "droppedAudioStreams": [0],
+     "audioStreams": [{"codec": "aac", "startTime": 0.5}, {"codec": "ac3", "startTime": 0.2}],
+     "late": [0.5, 0.2], "actions": [{"output": 0, "stream": 1, "padded": false}]},
+    {"name": "track selection converts one late stream", "container": "avi", "audioMode": "passthrough", "containerStart": 0.0, "videoStartOffset": 0.0, "startFrame": null,
+     "audioStreamModes": [{"stream": 1, "mode": "convert"}],
+     "audioStreams": [{"codec": "aac", "startTime": 0.5}, {"codec": "ac3", "startTime": 0.2}],
+     "late": [0.5, 0.2], "actions": [{"output": 0, "stream": 0, "padded": false}, {"output": 1, "stream": 1, "padded": true}]},
+    {"name": "track selection copies one late stream of a convert", "container": "avi", "audioMode": "convert", "containerStart": 0.0, "videoStartOffset": 0.0, "startFrame": null,
+     "droppedAudioStreams": [2],
+     "audioStreamModes": [{"stream": 0, "mode": "passthrough"}],
+     "audioStreams": [{"codec": "aac", "startTime": 0.5}, {"codec": "ac3", "startTime": 0.2}, {"codec": "mp3", "startTime": 0.1}],
+     "late": [0.5, 0.2, 0.1], "actions": [{"output": 0, "stream": 0, "padded": false}, {"output": 1, "stream": 1, "padded": true}]}
   ]
 }

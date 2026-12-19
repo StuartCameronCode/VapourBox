@@ -64,6 +64,16 @@ pub enum SubtitleForm {
     None,
 }
 
+/// How the container stores a stream's language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LanguageTags {
+    /// The ISO 639-2 code as given (Matroska, MP4, AVI).
+    Iso639,
+    /// MOV's Macintosh language codes ([`quicktime_language`]).
+    Quicktime,
+}
+
 /// One container's row of the table.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -81,6 +91,7 @@ pub struct ContainerTraits {
     pub subtitles: SubtitleForm,
     /// An ISO base media file (MP4/MOV): `+faststart` and `hvc1` apply.
     pub iso_media: bool,
+    pub language_tags: LanguageTags,
 }
 
 /// One video codec × container row.
@@ -170,6 +181,54 @@ impl ContainerFormat {
     pub fn is_iso_media(&self) -> bool {
         self.traits().iso_media
     }
+
+    /// A stream's `language` tag (ISO 639-2, either form) as this container
+    /// stores it: unchanged, or respelled for MOV; `None` when the container
+    /// can't store that language (task #185).
+    pub fn stored_language(&self, code: &str) -> Option<String> {
+        match self.traits().language_tags {
+            LanguageTags::Iso639 => Some(code.to_string()),
+            LanguageTags::Quicktime => quicktime_language(code).map(str::to_string),
+        }
+    }
+}
+
+/// An ISO 639-2 code (bibliographic or terminology) in the spelling FFmpeg's
+/// MOV muxer stores (task #185). MOV keeps a language only as one of the old
+/// Macintosh language codes, which FFmpeg looks up by name in a table of its
+/// own: mostly the bibliographic codes, but `fra`, `ces`, `ron`, `slk`, the
+/// non-ISO `sve` for Swedish and `iri` for Irish; any other spelling is
+/// silently dropped. `fre` (Matroska's French) was lost. `None`: no Macintosh
+/// code (measured with FFmpeg 9.0); an unlisted code is passed through.
+pub fn quicktime_language(code: &str) -> Option<&str> {
+    Some(match code {
+        // A spelling MOV's table doesn't use, respelled.
+        "fre" => "fra",
+        "cze" => "ces",
+        "rum" => "ron",
+        "slo" => "slk",
+        "swe" => "sve",
+        "gle" => "iri",
+        "sqi" => "alb",
+        "hye" => "arm",
+        "eus" => "baq",
+        "mya" => "bur",
+        "zho" => "chi",
+        "nld" => "dut",
+        "kat" => "geo",
+        "deu" => "ger",
+        "ell" => "gre",
+        "isl" => "ice",
+        "mkd" => "mac",
+        "msa" => "may",
+        "fas" => "per",
+        "bod" => "tib",
+        "cym" => "wel",
+        // No Macintosh code at all.
+        "afr" | "bak" | "bre" | "bos" | "fao" | "glg" | "hau" | "haw" | "hrv" | "hat" | "ltz" | "lin"
+        | "nno" | "oci" | "pan" | "sna" | "srp" | "sun" | "yor" | "mao" | "mri" | "und" => return None,
+        other => other,
+    })
 }
 
 impl VideoCodec {
@@ -364,11 +423,11 @@ mod tests {
         assert_eq!(audio_copy_problem("aac", ContainerFormat::Mp4, None), None);
         assert_eq!(
             audio_copy_problem("opus", ContainerFormat::Avi, None).as_deref(),
-            Some("OPUS audio can't be copied into AVI files. Choose Convert in Settings \u{2192} Audio, or save as MP4 or MKV.")
+            Some("OPUS audio can't be copied into AVI files. Choose Convert in Output \u{2192} Audio, or save as MP4 or MKV.")
         );
         assert_eq!(
             audio_copy_problem("wmav2", ContainerFormat::Mkv, None).as_deref(),
-            Some("WMAV2 audio can't be copied into MKV files. Choose Convert in Settings \u{2192} Audio.")
+            Some("WMAV2 audio can't be copied into MKV files. Choose Convert in Output \u{2192} Audio.")
         );
     }
 
@@ -378,11 +437,11 @@ mod tests {
     fn copy_problems_name_only_containers_the_video_codec_is_offered_in() {
         assert_eq!(
             audio_copy_problem("pcm_u8", ContainerFormat::Mp4, Some(VideoCodec::Av1)).as_deref(),
-            Some("PCM_U8 audio can't be copied into MP4 files. Choose Convert in Settings \u{2192} Audio, or save as MKV.")
+            Some("PCM_U8 audio can't be copied into MP4 files. Choose Convert in Output \u{2192} Audio, or save as MKV.")
         );
         assert_eq!(
             audio_copy_problem("opus", ContainerFormat::Avi, Some(VideoCodec::V210)).as_deref(),
-            Some("OPUS audio can't be copied into AVI files. Choose Convert in Settings \u{2192} Audio, or save as MKV.")
+            Some("OPUS audio can't be copied into AVI files. Choose Convert in Output \u{2192} Audio, or save as MKV.")
         );
         // Every codec, copy codec and container: a container the message
         // names is one the video codec is offered in.

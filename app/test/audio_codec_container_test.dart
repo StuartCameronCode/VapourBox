@@ -43,7 +43,7 @@ void main() {
           reason: label);
 
       final convert = EncodingSettings(
-          audioMode: AudioMode.convert, audioCodec: codec, container: container);
+          audioMode: AudioMode.convert, audioCodec: codec, audioCodecAuto: false, container: container);
       expect(convert.audioContainerProblem, row['message'], reason: label);
       for (final mode in [AudioMode.passthrough, AudioMode.none]) {
         expect(convert.copyWith(audioMode: mode).audioContainerProblem, isNull,
@@ -85,7 +85,7 @@ void main() {
     test('the codec list holds only what the container can hold', () {
       for (final container in ContainerFormat.values) {
         final s = EncodingSettings(
-            audioMode: AudioMode.convert,
+            audioMode: AudioMode.convert, audioCodecAuto: false,
             audioCodec: AudioCodec.aac,
             container: container);
         expect(audioCodecChoices(s), container.supportedAudioCodecs);
@@ -99,6 +99,7 @@ void main() {
       const s = EncodingSettings(
           audioMode: AudioMode.convert,
           audioCodec: AudioCodec.opus,
+          audioCodecAuto: false,
           container: ContainerFormat.mov);
       expect(audioCodecChoices(s), contains(AudioCodec.opus));
       expect(s.audioContainerProblem, contains("Opus audio can't be stored in MOV"));
@@ -109,6 +110,7 @@ void main() {
           codec: VideoCodec.ffv1,
           container: ContainerFormat.mkv,
           audioMode: AudioMode.convert,
+          audioCodecAuto: false,
           audioCodec: AudioCodec.flac);
       final mov = flac.withContainer(ContainerFormat.mov);
       expect(mov.audioCodec, AudioCodec.pcm);

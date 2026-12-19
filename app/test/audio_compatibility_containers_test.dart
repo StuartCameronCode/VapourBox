@@ -95,24 +95,24 @@ void main() {
         AudioCompatibilityService.copyProblem('pcm_u8', ContainerFormat.mp4,
             videoCodec: VideoCodec.av1),
         'PCM_U8 audio can\'t be copied into MP4 files. Choose Convert in '
-        'Settings → Audio, or save as MKV.');
+        'Output → Audio, or save as MKV.');
     expect(
         AudioCompatibilityService.copyProblem('opus', ContainerFormat.avi,
             videoCodec: VideoCodec.v210),
         'OPUS audio can\'t be copied into AVI files. Choose Convert in '
-        'Settings → Audio, or save as MKV.');
+        'Output → Audio, or save as MKV.');
     // Nowhere to go: the "save as" clause is dropped, as for a codec no
     // container copies.
     expect(
         AudioCompatibilityService.copyProblem('wavpack', ContainerFormat.mov,
             videoCodec: VideoCodec.prores422),
         'WAVPACK audio can\'t be copied into MOV files. Choose Convert in '
-        'Settings → Audio.');
+        'Output → Audio.');
     // Without a video codec the words are unchanged (the worker's `None`).
     expect(
         AudioCompatibilityService.copyProblem('pcm_u8', ContainerFormat.mp4),
         'PCM_U8 audio can\'t be copied into MP4 files. Choose Convert in '
-        'Settings → Audio, or save as MOV, MKV or AVI.');
+        'Output → Audio, or save as MOV, MKV or AVI.');
   });
 
   testWidgets('the dialog offers AV1 only MKV for PCM_U8 sound',

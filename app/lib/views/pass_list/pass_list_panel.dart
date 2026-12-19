@@ -5,12 +5,18 @@ import '../../models/colorize_parameters.dart';
 import '../../models/face_restore_parameters.dart';
 import '../../models/filter_registry.dart';
 import '../../models/gpu_plugin_status.dart';
+import '../../models/output_part.dart';
+import '../../models/panel_row.dart';
 import '../../models/pass_relevance.dart';
 import '../../models/processing_pipeline.dart';
+import '../../services/advanced_mode_service.dart';
 import '../../services/whats_new_service.dart';
 import '../../services/whisper_addon_manager.dart';
 import '../../viewmodels/main_viewmodel.dart';
 import '../pass_settings/pass_settings_inline.dart';
+import '../output_settings/output_settings_panel.dart';
+import '../pass_settings/track_selection_panel.dart';
+import '../../widgets/new_badge.dart';
 import '../addon_dialogs.dart';
 import 'pass_list_item.dart';
 
@@ -30,65 +36,101 @@ import 'pass_list_item.dart';
 class PassListPanel extends StatelessWidget {
   const PassListPanel({super.key});
 
-  /// The stage labels and the passes under each, in pipeline order.
+  /// The stage labels and the rows under each, in pipeline order: a pass
+  /// ([PassRow]) or a section that is not a pass ([SectionRow], task #185).
   ///
   /// Public so `pass_list_stages_test.dart` can assert it covers every
   /// [PassType] exactly once — a pass missing from here silently disappears
   /// from the UI rather than failing.
-  static const List<({String title, List<PassType> passes})> stages = [
+  static const List<({String title, List<PanelRow> rows})> stages = [
     (
       title: 'Deinterlace & Film Damage',
-      passes: [
-        PassType.deinterlace,
-        PassType.unblend,
-        PassType.edgeRepair,
-        PassType.ghostRemoval,
-        PassType.deflicker,
-        PassType.descratch,
-        PassType.spotless,
+      rows: [
+        PassRow(PassType.deinterlace),
+        PassRow(PassType.unblend),
+        PassRow(PassType.edgeRepair),
+        PassRow(PassType.ghostRemoval),
+        PassRow(PassType.deflicker),
+        PassRow(PassType.descratch),
+        PassRow(PassType.spotless),
       ],
     ),
     (
       title: 'Noise & Artifacts',
-      passes: [
-        PassType.descale,
-        PassType.noiseReduction,
-        PassType.chromaDenoise,
-        PassType.dehalo,
-        PassType.deblock,
-        PassType.deband,
+      rows: [
+        PassRow(PassType.descale),
+        PassRow(PassType.noiseReduction),
+        PassRow(PassType.chromaDenoise),
+        PassRow(PassType.dehalo),
+        PassRow(PassType.deblock),
+        PassRow(PassType.deband),
       ],
     ),
     (
       title: 'Detail & Color',
-      passes: [
-        PassType.antiAlias,
-        PassType.chromaFixes,
-        PassType.colorize,
-        PassType.colorCorrection,
+      rows: [
+        PassRow(PassType.antiAlias),
+        PassRow(PassType.chromaFixes),
+        PassRow(PassType.colorize),
+        PassRow(PassType.colorCorrection),
       ],
     ),
     (
       title: 'Framing',
-      passes: [PassType.stabilize, PassType.geometry, PassType.cropResize],
+      rows: [
+        PassRow(PassType.stabilize),
+        PassRow(PassType.geometry),
+        PassRow(PassType.cropResize),
+      ],
     ),
     (
       title: 'Finishing',
-      passes: [
-        PassType.faceRestore,
-        PassType.sharpen,
-        PassType.grain,
-        PassType.frameRate,
+      rows: [
+        PassRow(PassType.faceRestore),
+        PassRow(PassType.sharpen),
+        PassRow(PassType.grain),
+        PassRow(PassType.frameRate),
       ],
     ),
-    // Neither is a picture pass: the soundtrack is rendered, then (when
-    // subtitles are on) transcribed, both before the encode. Restoration
-    // comes first because the transcript is of the restored sound.
+    // None of these is a picture pass: the soundtrack is rendered, then
+    // (when subtitles are on) transcribed, both before the encode.
+    // Restoration comes first because the transcript is of the restored
+    // sound.
     (
       title: 'Audio & Subtitles',
-      passes: [PassType.audioRestoration, PassType.subtitles],
+      rows: [
+        // Which of the source's tracks the output keeps (task #185): first,
+        // since it decides what the passes below hear.
+        SectionRow(PanelSection.trackSelection),
+        PassRow(PassType.audioRestoration),
+        PassRow(PassType.subtitles),
+      ],
+    ),
+    // What the encode writes (was Settings → Output): no switches. What a
+    // preset saves is in the pass list; what belongs to the computer is in
+    // Settings. Advanced shows in advanced mode only.
+    (
+      title: 'Output',
+      rows: [
+        SectionRow(PanelSection.outputFile),
+        SectionRow(PanelSection.outputVideoCodec),
+        SectionRow(PanelSection.outputColourFormat),
+        SectionRow(PanelSection.outputAudio),
+        SectionRow(PanelSection.outputSubtitles),
+        SectionRow(PanelSection.outputAdvanced),
+      ],
     ),
   ];
+
+  /// The icon of an Output row.
+  static IconData outputIcon(OutputPart part) => switch (part) {
+        OutputPart.file => Icons.save_outlined,
+        OutputPart.videoCodec => Icons.movie_outlined,
+        OutputPart.audio => Icons.volume_up_outlined,
+        OutputPart.subtitles => Icons.subtitles_outlined,
+        OutputPart.colourFormat => Icons.palette_outlined,
+        OutputPart.advanced => Icons.terminal,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -222,13 +264,48 @@ class PassListPanel extends StatelessWidget {
             case PassType.subtitles:
               return item(
                 passType,
-                'Subtitles',
+                'Subtitle generation',
                 pipeline.subtitles.summary,
                 pipeline.subtitles.enabled,
                 onToggle: (enabled) =>
                     _handleSubtitlesToggle(context, viewModel, enabled),
               );
           }
+        }
+
+        final advanced = context.watch<AdvancedModeService>().enabled;
+
+        /// A section's row: no switch, its own settings.
+        Widget sectionRow(PanelSection section) {
+          final expanded = viewModel.expandedRow == SectionRow(section);
+          final part = section.outputPart;
+          if (part != null) {
+            if (part == OutputPart.advanced && !advanced) return const SizedBox.shrink();
+            return PassListItem(
+              key: ValueKey('output-row-${part.name}'),
+              icon: outputIcon(part),
+              title: section.title,
+              subtitle: part.summary(viewModel.encodingSettings),
+              isEnabled: true,
+              isExpanded: expanded,
+              isNew: part == OutputPart.videoCodec && OutputPart.isCodecNew,
+              onTap: () => viewModel.toggleRow(SectionRow(section)),
+              expandedChild: expanded ? OutputSettingsPanel(part: part) : null,
+            );
+          }
+          return switch (section) {
+            PanelSection.trackSelection => PassListItem(
+                icon: Icons.playlist_add_check,
+                title: section.title,
+                subtitle: viewModel.trackSelectionSummary,
+                isEnabled: true,
+                isExpanded: expanded,
+                isNew: WhatsNewService.instance.isNew(TrackSelectionPanel.sinceAppVersion),
+                onTap: () => viewModel.toggleRow(SectionRow(section)),
+                expandedChild: expanded ? const TrackSelectionPanel() : null,
+              ),
+            _ => const SizedBox.shrink(),
+          };
         }
 
         return Column(
@@ -246,12 +323,18 @@ class PassListPanel extends StatelessWidget {
               _buildStageHeader(
                 context,
                 stage.title,
-                enabledCount: stage.passes
-                    .where((p) => pipeline.isPassEnabled(p))
+                enabledCount: stage.rows
+                    .whereType<PassRow>()
+                    .where((r) => pipeline.isPassEnabled(r.pass))
                     .length,
                 isFirst: stage == stages.first,
+                isNew: stage.title == 'Output' && OutputPart.isStageNew,
               ),
-              for (final passType in stage.passes) row(passType),
+              for (final r in stage.rows)
+                switch (r) {
+                  PassRow(:final pass) => row(pass),
+                  SectionRow(:final section) => sectionRow(section),
+                },
             ],
 
             const SizedBox(height: 16),
@@ -277,6 +360,7 @@ class PassListPanel extends StatelessWidget {
     String title, {
     required int enabledCount,
     required bool isFirst,
+    bool isNew = false,
   }) {
     final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5);
     return Column(
@@ -294,6 +378,10 @@ class PassListPanel extends StatelessWidget {
                     .labelSmall
                     ?.copyWith(color: muted),
               ),
+              if (isNew) ...[
+                const SizedBox(width: 6),
+                const NewBadge(),
+              ],
               if (enabledCount > 0) ...[
                 const SizedBox(width: 6),
                 Text(

@@ -116,7 +116,7 @@ extension PassTypeExtension on PassType {
       case PassType.audioRestoration:
         return 'Audio Restoration';
       case PassType.subtitles:
-        return 'Subtitles';
+        return 'Subtitle generation';
     }
   }
 
@@ -173,7 +173,7 @@ extension PassTypeExtension on PassType {
       case PassType.audioRestoration:
         return 'Repair, clean and re-sync the soundtrack';
       case PassType.subtitles:
-        return 'Generate subtitles using Whisper AI';
+        return 'Generate subtitles from speech';
     }
   }
 }
