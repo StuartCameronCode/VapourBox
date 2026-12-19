@@ -272,6 +272,35 @@ class _RowAction extends StatelessWidget {
       );
 }
 
+/// A subtitle row's burn-in switch: a button at the row's end, so it can't
+/// be read as the row's result. Off: "Burn in"; on: "Burning in", which
+/// stops it.
+class _BurnButton extends StatelessWidget {
+  const _BurnButton({super.key, required this.burnt, required this.onPressed});
+
+  final bool burnt;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = ButtonStyle(
+      visualDensity: VisualDensity.compact,
+      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
+      minimumSize: const WidgetStatePropertyAll(Size(0, 28)),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+    const icon = Icon(Icons.local_fire_department_outlined, size: 16);
+    return Tooltip(
+      message: burnt
+          ? 'Burnt into this video\u2019s picture. Click to stop burning it in.'
+          : 'Burn this track into this video\u2019s picture (it can\u2019t then be switched off).',
+      child: burnt
+          ? FilledButton.tonalIcon(onPressed: onPressed, style: style, icon: icon, label: const Text('Burning in'))
+          : OutlinedButton.icon(onPressed: onPressed, style: style, icon: icon, label: const Text('Burn in')),
+    );
+  }
+}
+
 class _SubtitleSection extends StatelessWidget {
   const _SubtitleSection({required this.model, required this.selection, required this.settings});
 
@@ -328,6 +357,7 @@ class _SubtitleSection extends StatelessWidget {
               burnt: burnt == 's:$k',
               canBurn: isTextSubtitle(subs[k].codec),
               onBurn: (on) => vm.setBurnInTrack(on ? 's:$k' : 'none'),
+              burnKey: ValueKey('subtitle-burn-$k'),
             ),
           if (generating)
             _SubtitleRow(
@@ -342,6 +372,7 @@ class _SubtitleSection extends StatelessWidget {
               burnt: burnt == 'generated',
               canBurn: true,
               onBurn: (on) => vm.setBurnInTrack(on ? 'generated' : 'none'),
+              burnKey: const ValueKey('subtitle-burn-generated'),
             ),
           if (burnt == 'file')
             Text('A subtitle file is burnt in (Output \u2192 Subtitles).', style: muted),
@@ -370,8 +401,10 @@ class _SubtitleRow extends StatelessWidget {
     required this.burnt,
     required this.canBurn,
     required this.onBurn,
+    this.burnKey,
   });
 
+  final Key? burnKey;
   final String title;
   final String? subtitle;
   final String detail;
@@ -408,7 +441,6 @@ class _SubtitleRow extends StatelessWidget {
                     Text(title, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500, color: dim)),
                     if (subtitle != null) Text(subtitle!, style: small?.copyWith(color: dim)),
                     ...chips,
-                    if (burnt) const _Chip('Burnt in', icon: Icons.local_fire_department_outlined, tooltip: _burntHint),
                   ],
                 ),
                 Text(detail, style: small?.copyWith(color: dim ?? scheme.onSurfaceVariant)),
@@ -416,14 +448,20 @@ class _SubtitleRow extends StatelessWidget {
                   spacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    Icon(Icons.arrow_forward, size: 12, color: kept ? scheme.primary : scheme.onSurfaceVariant),
                     Text(fate, style: small?.copyWith(color: kept ? scheme.primary : scheme.onSurfaceVariant)),
-                    if (canBurn)
-                      _RowAction(burnt ? 'Don\u2019t burn in' : 'Burn in', onPressed: () => onBurn(!burnt)),
+                    if (burnt)
+                      Text('\u00b7 burnt into the picture',
+                          style: small?.copyWith(color: scheme.primary, fontWeight: FontWeight.w600)),
                   ],
                 ),
               ],
             ),
           ),
+          if (canBurn) ...[
+            const SizedBox(width: 4),
+            _BurnButton(key: burnKey, burnt: burnt, onPressed: () => onBurn(!burnt)),
+          ],
         ],
       ),
     );
@@ -449,9 +487,6 @@ const _sdhHint =
 const _generatedHint =
     'Made by Subtitle generation from the speech. Leave it out here to only '
     'burn it in.';
-const _burntHint =
-    'Drawn into the picture: it can\u2019t be switched off. The track is still '
-    'written as Output \u2192 Subtitles says unless it is left out.';
 const _restoredHint =
     'Audio Restoration renders this track, so it is always kept: the restored '
     'sound replaces it in the output, encoded with Output \u2192 Audio\u2019s '

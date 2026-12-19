@@ -3720,8 +3720,8 @@ Rules, from docs/reports/2026-11-audio-restoration:
 **What a preset saves is in the pass list; what belongs to the computer is
 in Settings.** Everything `EncodingSettings` holds is the pass list's last
 stage, **Output** (six `SectionRow`s, `PanelSection.output*`, each with an
-`OutputPart`): File & container, Video codec, Audio, Subtitles (task #185),
-Colour format and
+`OutputPart`): File & container, Video codec, Colour format (beside the
+codec, which it goes with), Audio, Subtitles (task #185) and
 Advanced (custom FFmpeg arguments, custom VapourSynth, the VapourSynth
 cache; advanced mode only). No row has a switch. Each shows
 `OutputPart.summary` and expands in place to `OutputSettingsPanel(part:)`
@@ -3792,7 +3792,10 @@ tracks** (task #185's second design, `.agentbob` artefact
   `SEEKED_SUBTITLE_BSF`, `-t`). Burning a source track extracts it to a
   scratch .srt and burns that. The burn language takes a forced text track
   first, matching B and T spellings (`same_language`); per video,
-  `VideoJob.burnInTrack` (`generated`, `s:N`, `none`) wins.
+  `VideoJob.burnInTrack` (`generated`, `s:N`, `none`) wins. **Anything
+  burnt in needs the picture encoded**: a job is subtitle-only only when
+  that video burns nothing (`MainViewModel._subtitleOnlyFor`), and the
+  worker runs the whole job when a subtitle-only job's plan burns.
 - **Subtitle generation only makes a track**: method, model, language. Its
   `output` and `burnInPath` are hidden and kept only for old presets; the
   generated track is a Track selection row (it can be left out: still burnt

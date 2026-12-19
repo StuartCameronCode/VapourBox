@@ -114,9 +114,9 @@ class PassListPanel extends StatelessWidget {
       rows: [
         SectionRow(PanelSection.outputFile),
         SectionRow(PanelSection.outputVideoCodec),
+        SectionRow(PanelSection.outputColourFormat),
         SectionRow(PanelSection.outputAudio),
         SectionRow(PanelSection.outputSubtitles),
-        SectionRow(PanelSection.outputColourFormat),
         SectionRow(PanelSection.outputAdvanced),
       ],
     ),

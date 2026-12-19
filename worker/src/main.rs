@@ -1327,10 +1327,20 @@ fn run_worker(
 
     // Subtitle-only mode: skip video processing, generate subtitles from input
     if job.subtitle_only {
-        for note in job.apply_subtitle_delivery() {
-            reporter.send_log(models::LogLevel::Info, &note);
+        let notes = job.apply_subtitle_delivery();
+        if job.subtitle_plan.burn.is_none() {
+            for note in notes {
+                reporter.send_log(models::LogLevel::Info, &note);
+            }
+            return run_subtitle_only(&job, reporter, cancelled);
         }
-        return run_subtitle_only(&job, reporter, cancelled);
+        // Something is burnt into the picture (task #185), so the picture
+        // must be encoded: run the whole job.
+        reporter.send_log(
+            models::LogLevel::Info,
+            "Subtitles are burnt into the picture, so the video is encoded.",
+        );
+        job.subtitle_only = false;
     }
 
     // Likewise a video codec FFmpeg can't write to the container (task #49);

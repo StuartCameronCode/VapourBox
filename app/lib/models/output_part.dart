@@ -18,15 +18,15 @@ enum OutputPart {
   /// Codec, encoder speed, quality, ProRes options.
   videoCodec('Video codec'),
 
+  /// Chroma subsampling and its warnings.
+  colourFormat('Colour format'),
+
   /// How audio tracks are written: copied when possible, all converted,
   /// or none; the codec for converted tracks.
   audio('Audio'),
 
   /// Where subtitle tracks go, and what is burnt in (task #185).
   subtitles('Subtitles'),
-
-  /// Chroma subsampling and its warnings.
-  colourFormat('Colour format'),
 
   /// Custom FFmpeg arguments, custom VapourSynth, the VapourSynth cache.
   /// Shown in advanced mode only.

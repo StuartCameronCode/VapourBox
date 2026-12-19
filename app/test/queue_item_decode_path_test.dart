@@ -19,7 +19,7 @@ const _userFileReads = <String, Map<String, String>>{
     'item.inputPath,': 'the source _prepareContinuity scans and copies',
     'final model = await _probeSource(item, item.inputPath, deferScan: true);':
         'the user\'s file is probed for its reset scan; the decoded file is probed again if it differs',
-    'item.outputPath = _generateOutputPath(item.inputPath);': 'output naming',
+    'item.outputPath = _generateOutputPath(item.inputPath, item: item);': 'output naming',
     'inputPath: item.inputPath,': 'the failure log goes beside the user\'s file',
   },
   'lib/views/queue_panel.dart': {

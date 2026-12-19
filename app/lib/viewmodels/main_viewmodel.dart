@@ -2744,11 +2744,11 @@ class MainViewModel extends ChangeNotifier {
     // Subtitle-only mode: no video processing passes enabled, only subtitles
     // Audio restoration needs the full job (it renders the output's
     // soundtrack), so it rules out subtitle-only mode.
-    final isSubtitleOnly = _subtitleOnly;
+    final isSubtitleOnly = _subtitleOnlyFor(item);
     _lastJobSubtitleOnly = isSubtitleOnly && !_encodingSettings.subtitleDelivery.putsInVideo;
 
     // Ensure output path matches current settings (guards against stale extensions)
-    item.outputPath = _generateOutputPath(item.inputPath);
+    item.outputPath = _generateOutputPath(item.inputPath, item: item);
 
     // Build job configuration
     final job = encodeJobFor(
@@ -3157,10 +3157,18 @@ class MainViewModel extends ChangeNotifier {
   /// Generates the output path based on encoding settings and input path.
   /// Whether a job only transcribes and writes no picture: only Subtitle
   /// generation on, and nothing burnt in (task #185).
-  bool get _subtitleOnly =>
-      _processingPipeline.isSubtitleOnly && _encodingSettings.burnIn == BurnInChoice.off;
+  /// Per video: this one's own burn-in choice (Track selection) counts too.
+  bool _subtitleOnlyFor(QueueItem? item) {
+    if (!_processingPipeline.isSubtitleOnly) return false;
+    if (item == null) return _encodingSettings.burnIn == BurnInChoice.off;
+    return burntInTrack(item.sourceModel, item.trackSelection, _encodingSettings, generating: true) == null;
+  }
 
-  String _generateOutputPath(String inputPath) {
+  /// Whether the selected video's job would be subtitle-only (tests).
+  @visibleForTesting
+  bool get debugSelectedJobSubtitleOnly => _subtitleOnlyFor(selectedItem);
+
+  String _generateOutputPath(String inputPath, {QueueItem? item}) {
     final inputFile = File(inputPath);
     final inputBaseName = path.basenameWithoutExtension(inputPath);
 
@@ -3171,7 +3179,7 @@ class MainViewModel extends ChangeNotifier {
     final outputFilename = _encodingSettings.generateOutputFilename(inputBaseName);
 
     // Subtitle-only with SRT output: use .srt extension
-    if (_subtitleOnly && !_encodingSettings.subtitleDelivery.putsInVideo) {
+    if (_subtitleOnlyFor(item) && !_encodingSettings.subtitleDelivery.putsInVideo) {
       return path.join(outputDir, '$outputFilename.srt');
     }
 
@@ -3186,7 +3194,7 @@ class MainViewModel extends ChangeNotifier {
   /// Regenerates the output paths for all queue items when settings change.
   void _regenerateOutputPath() {
     for (final item in _queue) {
-      item.outputPath = _generateOutputPath(item.inputPath);
+      item.outputPath = _generateOutputPath(item.inputPath, item: item);
     }
   }
 

@@ -134,14 +134,31 @@ void main() {
   testWidgets('burning in a track for this video', (tester) async {
     add('/e1.mkv');
     await pump(tester);
-    expect(find.text('Burnt in'), findsNothing);
-    await tester.tap(find.text('Burn in').first);
+    expect(find.text('\u00b7 burnt into the picture'), findsNothing);
+    expect(find.text('Burning in'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('subtitle-burn-0')));
     await tester.pump();
     expect(vm.trackSelection.burnInTrack, 's:0');
-    expect(find.text('Burnt in'), findsOneWidget);
+    expect(find.text('\u00b7 burnt into the picture'), findsOneWidget);
+    expect(find.text('Burning in'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('burn-in-reset')));
     await tester.pump();
     expect(vm.trackSelection.burnInTrack, isNull);
+  });
+
+  test('a track burnt in for one video makes a subtitle-only job encode', () {
+    add('/e1.mkv');
+    final p = vm.processingPipeline;
+    vm.updateProcessingPipeline(p.copyWith(
+      deinterlace: p.deinterlace.copyWith(enabled: false),
+      subtitles: p.subtitles.copyWith(enabled: true),
+    ));
+    expect(vm.processingPipeline.isSubtitleOnly, isTrue);
+    expect(vm.debugSelectedJobSubtitleOnly, isTrue);
+    vm.setBurnInTrack('s:0');
+    expect(vm.debugSelectedJobSubtitleOnly, isFalse);
+    vm.setBurnInTrack('none');
+    expect(vm.debugSelectedJobSubtitleOnly, isTrue);
   });
 
   testWidgets('the restored track is locked', (tester) async {

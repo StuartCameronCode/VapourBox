@@ -16,9 +16,9 @@ enum PanelSection {
   /// The Output stage (what Settings → Output held), one row per part.
   outputFile('File & container', OutputPart.file),
   outputVideoCodec('Video codec', OutputPart.videoCodec),
+  outputColourFormat('Colour format', OutputPart.colourFormat),
   outputAudio('Audio', OutputPart.audio),
   outputSubtitles('Subtitles', OutputPart.subtitles),
-  outputColourFormat('Colour format', OutputPart.colourFormat),
   outputAdvanced('Advanced', OutputPart.advanced);
 
   const PanelSection(this.title, [this.outputPart]);
