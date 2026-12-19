@@ -11245,6 +11245,23 @@ fn test_279_vertical_passes_run_per_field_when_still_interlaced() {
         assert!(script.contains("clip = _pf.per_field(clip, _per_field_noise_reduction, tff=True,"));
     }
 
+    // Stabilize's pitch correction (before Rotate / Flip, after the other
+    // seven) clears _FieldBased: Sharpen takes whole frames, the rest don't.
+    // Weave alone leaves the picture interlaced.
+    for (pitch, sharpen_per_field) in [(PitchMode::Auto, false), (PitchMode::Off, true)] {
+        let mut stab = job_for(false, Some(FieldOrder::TopFieldFirst), GeometryParameters::default());
+        stab.processing_pipeline.as_mut().unwrap().stabilize =
+            StabilizeParameters { enabled: true, pitch_mode: pitch, ..Default::default() };
+        let (encode, preview) = generate_both_scripts(&stab);
+        for script in [&encode, &preview] {
+            assert_eq!(script.contains("_per_field_sharpen"), sharpen_per_field, "pitch {pitch:?}");
+            for before in ["spotless", "noise_reduction", "deblock", "anti_alias"] {
+                assert!(script.contains(&format!("clip = _pf.per_field(clip, _per_field_{before}, tff=True,")),
+                        "pitch {pitch:?}: {before} not per field");
+            }
+        }
+    }
+
     // mpeg2stinx makes the picture progressive: Deblock itself and the passes
     // after it (Deband, Anti-aliasing) take whole frames; those before don't.
     let mut stinx = job_for(false, Some(FieldOrder::TopFieldFirst), GeometryParameters::default());

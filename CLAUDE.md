@@ -4302,7 +4302,7 @@ derivation both the encode and preview paths must use.
   (leak 0.50, per field 0.00), and Deblock's DCTFilter scored 1.5–3.7 dB
   below no filtering (docs/reports/issue-330-per-field-passes,
   docs/reports/2026-11-deblock-order). `test_279`, `test_183`;
-  `integration_per_field_test.dart` (heavy).
+  `per_field_helper_test.dart` (push gate: the helper on real frames, both orders, 2 mod 4, depth change); `integration_per_field_test.dart` (heavy).
 - **After Rotate / Flip, the field order is `ScriptGenerator::field_order_at_framing`**
   (task #56 F3): a quarter turn makes the picture progressive (its "fields"
   would be columns) and a vertical flip or half turn swaps TFF and BFF; the
