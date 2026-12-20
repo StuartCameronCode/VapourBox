@@ -36,7 +36,6 @@ import 'package:vapourbox/models/processing_pipeline.dart';
 import 'package:vapourbox/models/qtgmc_parameters.dart';
 import 'package:vapourbox/models/source_model.dart';
 import 'package:vapourbox/models/video_job.dart';
-import 'package:vapourbox/services/audio_compatibility_service.dart';
 import 'package:vapourbox/services/field_order_detector.dart';
 import 'package:vapourbox/services/timestamp_continuity_service.dart';
 import 'package:vapourbox/services/tool_locator.dart';
@@ -230,7 +229,11 @@ VideoJob _job(MatrixCase c, _Source s) {
               ? 'ultrafast'
               : 'medium',
       audioMode: c.audioMode,
-      audioCodecAuto: false, audioCodec: c.convertCodec,
+      // Copy when possible keeps Automatic, so a restored track is the
+      // per-container codec the oracle expects; Convert names its codec,
+      // which a restored track takes too (task #185).
+      audioCodecAuto: c.audioMode == AudioMode.passthrough,
+      audioCodec: c.convertCodec,
       audioQuality: AudioQuality.high,
     ),
     inputWidth: s.info.width,
@@ -611,7 +614,7 @@ void main() {
     }
   });
 
-  test('a copy the container cannot hold is refused before any work (task #49)', () async {
+  test('a copy the container cannot hold is converted, never refused (task #185)', () async {
     final opus = p.join(_outDir, 'opus_source.mkv');
     final made = await runBounded(
       WorkerHarness.ffmpegPath,
@@ -635,10 +638,13 @@ void main() {
       inputFrameRate: 25,
       totalFrames: 25,
     );
+    // Task #49 refused this job before any work; Copy when possible
+    // converts the track the container can't hold, with Automatic's codec
+    // (16-bit PCM in AVI), and says so in the log.
     final r = await WorkerHarness.runJob(job.toJson(), label: 'opus copy');
-    expect(r.success, isFalse);
-    expect(r.error, AudioCompatibilityService.copyProblem('opus', ContainerFormat.avi,
-        videoCodec: VideoCodec.ffv1));
-    expect(r.logs.any((l) => l.contains('Generating VapourSynth script')), isFalse);
+    expect(r.success, isTrue, reason: r.error);
+    expect(r.logs.any((l) => l.contains("can't be copied into AVI")), isTrue, reason: 'the conversion is logged');
+    final audio = await WorkerHarness.firstStream(job.outputPath, selector: 'a:0', entries: ['codec_name']);
+    expect(audio?['codec_name'], 'pcm_s16le');
   });
 }
