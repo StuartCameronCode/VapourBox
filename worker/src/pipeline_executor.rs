@@ -646,6 +646,29 @@ pub fn uses_faststart(codec: VideoCodec) -> bool {
 }
 
 /// Executes the ffmpeg (decode) | vspipe | ffmpeg (encode) pipeline.
+
+/// A file path as the `filename` of ffmpeg's `subtitles` filter inside one
+/// `-vf` chain. On Windows backslashes become `/` (ffmpeg takes either there;
+/// elsewhere a backslash is part of the name), then
+/// the path is escaped for the filter-option level (`\\ : ' =`) and that
+/// result for the filtergraph level (`\\ ' [ ] , ;`), so any path reaches
+/// libass unchanged: a drive colon, a quote, a comma.
+pub fn subtitles_filename_arg(path: &str) -> String {
+    fn escape(s: &str, special: &str) -> String {
+        let mut out = String::with_capacity(s.len() * 2);
+        for c in s.chars() {
+            if special.contains(c) {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out
+    }
+    let path = if cfg!(windows) { path.replace('\\', "/") } else { path.to_string() };
+    let option = escape(&path, "\\:'=");
+    format!("filename={}", escape(&option, "\\'[],;"))
+}
+
 pub struct PipelineExecutor {
     reporter: ProgressReporter,
     deps: DependencyLocator,
@@ -1783,14 +1806,12 @@ impl PipelineExecutor {
         // rather than merely tolerable — they are the last thing applied.
         if let Some(path) = job.burn_in_subtitle_path.as_deref() {
             if !path.trim().is_empty() {
-                // Escape for ffmpeg's filter-argument parser: backslash, colon
-                // and single quote all terminate or alter the argument, and a
-                // Windows path contains the first two by construction.
-                let escaped = path
-                    .replace('\\', "/")
-                    .replace('\'', "\\\\'")
-                    .replace(':', "\\\\:");
-                vf.push(format!("subtitles='{}'", escaped));
+                // Escaped for both of ffmpeg's parsing levels (filter option,
+                // then filtergraph): a Windows path's drive colon must reach
+                // the option parser as `\:`, never `\\:`, which ended the
+                // file name at the drive letter and failed every burn-in on
+                // Windows (task #191).
+                vf.push(format!("subtitles={}", subtitles_filename_arg(path)));
             }
         }
 
@@ -4571,7 +4592,7 @@ mod tests {
         assert!(seek < input, "the sound's seek is an input option of the source");
         let delay = body.find("vf.extend(video_delay_filters(job));").expect("delay filters");
         let aspect = body.find("pipeline.output_aspect(input_sar)").unwrap();
-        let burn = body.find("subtitles='{}'").unwrap();
+        let burn = body.find("subtitles={}").unwrap();
         assert!(delay < aspect && delay < burn, "the delay comes first in the chain");
         assert!(body.contains("args.extend(video_delay_encoder_args(job));"));
         assert!(!body.contains("start as f64 / fps"), "no second derivation of the sound's start");
@@ -5045,7 +5066,7 @@ mod tests {
         let body = &src[start..];
         let body = &body[..body.find("\n    }\n").expect("end of builder")];
         let bridge = body.find("encoder_matrix_bridge()").expect("the bridge");
-        let subtitles = body.find("subtitles='{}'").expect("burn-in");
+        let subtitles = body.find("subtitles={}").expect("burn-in");
         let joined = body.find(r#"args.extend(["-vf".to_string(), vf.join(",")]);"#).expect("the -vf");
         assert!(subtitles < bridge && bridge < joined, "the bridge must be the chain's last filter");
     }

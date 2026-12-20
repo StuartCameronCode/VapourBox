@@ -4352,6 +4352,10 @@ cd worker && cargo test --test subtitle_integration_test -- --ignored --nocaptur
   gate leaves it out (task #84).
 - `encoder_size_step_test.rs` — `VideoCodec::size_step` against the bundled
   FFmpeg's software encoders (task #97); push gate.
+- `subtitle_burn_path_test.rs` — the burn-in filter's file name
+  (`subtitles_filename_arg`) through the bundled FFmpeg, with a drive colon,
+  quotes, commas and brackets in it (task #191: a Windows path's colon was
+  escaped twice, so every burn-in failed there); push gate.
 - `zimg_colorspace_test.rs` — runs every colour space
   `ColorMetadata::zimg_colorspace` can name through the bundled
   VapourSynth (task #88), like `vspipe_environment_test.rs`; push gate.
