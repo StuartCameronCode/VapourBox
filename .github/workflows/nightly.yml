@@ -411,8 +411,9 @@ jobs:
           VAPOURBOX_ADDON_MIRROR: ${{ github.workspace }}/.addon-mirror
         # Not @Tags(['gpu']): the hosted runners have no GPU (dart_test.yaml).
         # `sweep` tests are also `heavy`; each leg takes its own.
+        # default-error-mode.py: or a crashed vspipe may leave no dump (task #192).
         run: >-
-          cd app && flutter test
+          cd app && python ../.github/scripts/default-error-mode.py flutter test
           ${{ matrix.suite == 'sweep' && '--tags sweep --exclude-tags gpu' || '--tags heavy --exclude-tags gpu,sweep' }}
 
       - name: Whisper subtitle test (Rust)

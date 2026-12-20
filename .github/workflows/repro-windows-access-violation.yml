@@ -1,0 +1,134 @@
+name: Reproduce the Windows access violations
+
+# Task #192: the 2026-12-19 nightly lost two Windows vspipes to 0xC0000005,
+# "Combined - All Filters Active" (akarin's compiled code losing its execute
+# permission) and the format sweep's FFT3DFilter row at 96x64 4:2:0 interlaced
+# (a border mirror reading before its buffer). This captures each job's vspipe
+# run once, then replays it many times under a debugger that prints every
+# thread's stack at a crash (docs/reports/task-192-windows-access-violations,
+# scripts/vspipe-replay). The job fails when any replay does.
+#
+# `baseline_ref`: take the VapourSynth templates from that commit instead
+# (ed3b9a89 is the last before the fix), to count the crashes without it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      fft3d_runs:
+        description: 'Replays of the FFT3DFilter row (about 25 a second)'
+        default: '1500'
+      combined_runs:
+        description: 'Replays of the Combined job (2-5 s each)'
+        default: '300'
+      baseline_ref:
+        description: 'Optional commit to take worker/templates from'
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  repro:
+    strategy:
+      fail-fast: false
+      matrix:
+        asset: [windows-x64, windows-x64-v2]
+    name: repro (${{ matrix.asset }})
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      VAPOURBOX_DEPS_DIR: ${{ github.workspace }}/deps/windows-x64
+      VAPOURBOX_WORKER: ${{ github.workspace }}\worker\target\debug\vapourbox-worker.exe
+      VSREPLAY_REAL: ${{ github.workspace }}\deps\windows-x64\vapoursynth\Lib\site-packages\vapoursynth\vspipe.exe
+      REPLAY_DIR: docs/reports/task-192-windows-access-violations/scripts/vspipe-replay
+      FFT3D_RUNS: ${{ inputs.fft3d_runs }}
+      COMBINED_RUNS: ${{ inputs.combined_runs }}
+      BASELINE: ${{ inputs.baseline_ref }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Baseline templates
+        if: ${{ env.BASELINE != '' }}
+        shell: bash
+        run: |
+          git rm -rq --cached worker/templates
+          rm -rf worker/templates
+          git checkout "$BASELINE" -- worker/templates
+
+      - name: Resolve deps tag
+        id: deps
+        shell: bash
+        run: |
+          TAG=$(python -c "import json;print(json.load(open('app/assets/deps-version.json'))['releaseTag'])")
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "ver=${TAG#deps-v}" >> "$GITHUB_OUTPUT"
+
+      - name: Put an unzip on PATH (Windows)
+        # Runner image 20261207 dropped unzip, which flutter-action's
+        # setup.sh needs for the SDK zip (task #172).
+        if: runner.os == 'Windows'
+        shell: bash
+        run: bash .github/scripts/provide-unzip.sh
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: false
+          pub-cache-path: ${{ runner.temp }}/pub-cache
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Download dependencies (${{ matrix.asset }})
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash .github/scripts/install-deps-bundle.sh "${{ matrix.asset }}" \
+            "${{ steps.deps.outputs.tag }}" "${{ steps.deps.outputs.ver }}" deps/windows-x64
+
+      - name: Build worker, replay tool and Dart serialization
+        shell: bash
+        run: |
+          (cd worker && cargo build)
+          (cd "$REPLAY_DIR" && cargo build --release)
+          cd app
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
+
+      - name: Capture both vspipe runs
+        # The capture itself can crash; what it saved is still replayed.
+        shell: bash
+        run: |
+          export VAPOURBOX_VSPIPE="$GITHUB_WORKSPACE\\${REPLAY_DIR//\//\\}\\target\\release\\vspipe-replay.exe"
+          cd app
+          VSREPLAY_CAPTURE="$GITHUB_WORKSPACE\\cap\\fft3d" VAPOURBOX_REPRO_AV=1 \
+            flutter test test/repro_windows_access_violation_test.dart || true
+          VSREPLAY_CAPTURE="$GITHUB_WORKSPACE\\cap\\combined" \
+            flutter test --tags heavy --plain-name 'Combined - All Filters Active' \
+            test/integration_filter_pipeline_test.dart || true
+          ls -l ../cap/*
+
+      - name: Replay them under the debugger
+        shell: bash
+        run: |
+          RP="$REPLAY_DIR/target/release/vspipe-replay.exe"
+          rc=0
+          echo "== FFT3DFilter 96x64"
+          "$RP" replay cap/fft3d "$FFT3D_RUNS" 8 out/fft3d | tee out-fft3d.txt
+          [ "${PIPESTATUS[0]}" = 0 ] || rc=1
+          echo "== Combined"
+          "$RP" replay cap/combined "$COMBINED_RUNS" 2 out/combined | tee out-combined.txt
+          [ "${PIPESTATUS[0]}" = 0 ] || rc=1
+          for f in $(ls out/*/*.crash.txt 2>/dev/null | head -5); do echo "== $f"; head -40 "$f"; done
+          exit $rc
+
+      - uses: actions/upload-artifact@v6
+        if: ${{ always() }}
+        with:
+          name: repro-access-violation-${{ matrix.asset }}
+          path: |
+            out
+            out-*.txt

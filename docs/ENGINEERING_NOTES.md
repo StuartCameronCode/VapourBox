@@ -7999,3 +7999,27 @@ time ran on the woven frame, whose fields are 1/50 s apart.
   passes. One synthetic clip, Apple M1, 8-bit.
 
 Report: [docs/reports/issue-330-per-field-passes](reports/issue-330-per-field-passes/index.html).
+
+### Two Windows vspipe access violations (task #192, 2026-12-21)
+
+The 2026-12-19 nightly lost two Windows vspipes to 0xC0000005. Both were
+reproduced on a Windows PC with a capture-and-replay tool that runs vspipe
+under a debugger; they are separate bugs.
+
+- **akarin 1.5.0 compiles into process heap pages on Windows** and marks them
+  executable; the heap can set a page back to read/write, and the next call
+  dies (upstream issue 74, open). Crashed 1 in 150 and 1 in 600 runs of the
+  Combined job. Windows now uses `std.Expr` everywhere, havsfunc included
+  (`templates/expr_backend.py`): pages made executable 19 -> 0, the Combined
+  job 7% slower (34.1 -> 31.7 fps), fade fix about 7% slower, deflicker no
+  slower, auto white balance alone 7,566 -> 2,589 fps at 1080p.
+- **FFT3DFilter's border mirror reads before its buffer on a plane of 16 rows
+  or fewer** and reads unwritten rows up to 38 (32/10 blocks). Issue #330's
+  per-field filtering took a 96x64 picture's chroma there: 35 crashes in
+  1,500 runs, 0 after `plugin_formats.fft3d_blocks()` pads it. No ordinary
+  video is that small.
+- **No dump had been written** though LocalDumps was on. The cause is not
+  known; the jobs now start the tests with the default error mode and crash a
+  process on purpose first, warning when it leaves no dump.
+
+Report: [docs/reports/task-192-windows-access-violations](reports/task-192-windows-access-violations/index.html).

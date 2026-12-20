@@ -72,7 +72,9 @@ def weave(clip, dxmax=4, dymax=4, mirror=0):
     and a 16-bit clip gets exactly havsfunc's ``Stab``. The averages are
     built the same way as ``Stab`` builds them, at each depth.
     """
+    import expr_backend
     import havsfunc as haf
+    expr_backend.route_havsfunc(haf)
 
     def _interleaved(c):
         temp = haf.AverageFrames(c, weights=[1] * 15, scenechange=25 / 255)

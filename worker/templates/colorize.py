@@ -46,6 +46,7 @@ shapes from one exported file.
 import numpy as np
 
 import ai_runtime
+import expr_backend
 import plugin_formats
 
 MODELS = ("ddcolor", "deoldify")
@@ -135,13 +136,13 @@ def prepare(model, model_path, render_size):
 
 # See the identical helper in the two .vpy templates: VapourSynth's std.Expr
 # JIT is x86-only, so on ARM every expression is walked once per pixel. akarin
-# has a real LLVM JIT that works on aarch64 (and is in every bundle but macOS
-# x64). The fallback names core.std.Expr explicitly -- calling _expr() would
+# has a real LLVM JIT that works on aarch64 (Windows and macOS x64 use
+# std.Expr: expr_backend.py). The fallback names core.std.Expr explicitly -- calling _expr() would
 # recurse forever. The expressions here use only the subset both share.
 def _expr(clips, expr, **kwargs):
     import vapoursynth as vs
     core = vs.core
-    _akarin_expr = getattr(getattr(core, "akarin", None), "Expr", None)
+    _akarin_expr = getattr(expr_backend.akarin(core), "Expr", None)
     if _akarin_expr is not None:
         return _akarin_expr(clips, expr, **kwargs)
     return core.std.Expr(clips, expr, **kwargs)

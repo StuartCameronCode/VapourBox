@@ -1,0 +1,11 @@
+0xc0000005 EXCEPTION 0xc0000005 at 0x17cf15a6690 (no module) exec 0x17cf15a6690
+EXCEPTION 0xc0000005 at 0x17cf15a6690 (no module) exec 0x17cf15a6690
+  code[rip-8..]: 0f 1f 84 00 00 00 00 00 41 57 41 56 41 54 56 57 55 53 8b 44 24 60 85 c0
+   0x17cf15a6690 (no module)
+   libakarin.dll+0xf73498 VapourSynthPluginInit2+0x72a8
+   libvapoursynth.dll+0x4f7b0 getVapourSynthAPI+0x2a1b0
+   libvapoursynth.dll+0x54fc0 getVapourSynthAPI+0x2f9c0
+   ucrtbase.dll+0x2cd30 wcsrchr+0x150
+   KERNEL32.DLL+0x2dda7 BaseThreadInitThunk+0x17
+   ntdll.dll+0xc9c6c RtlUserThreadStart+0x2c
+ thread 7052

@@ -26,6 +26,8 @@ from collections import namedtuple
 
 import vapoursynth as vs
 
+import expr_backend
+
 core = vs.core
 
 # A frame-size step meaning "that axis of the chroma plane even": 2 <<
@@ -199,7 +201,7 @@ MVTOOLS_MASK_STRIDE_STEP = 32
 
 _SS = {'420': (1, 1), '422': (1, 0), '444': (0, 0)}
 
-_akarin_expr = getattr(getattr(core, 'akarin', None), 'Expr', None)
+_akarin_expr = getattr(expr_backend.akarin(core), 'Expr', None)
 
 
 def _expr(clips, expr, **kwargs):
@@ -636,6 +638,54 @@ def mvtools_blocks(clip, fn, *, min_cols=0, label=None):
     (mvtools_mask_cols() for QTGMC's internal Mask, task #79)."""
     return pad_around(clip, fn, min_rows=MVTOOLS_MIN_ROWS, min_cols=max(MVTOOLS_MIN_COLS, min_cols),
                       label=label or 'mvtools_blocks')
+
+
+def _fft3d_min_plane(block, overlap):
+    """(columns, rows): the smallest plane FFT3DFilter mirrors correctly with
+    [block] / [overlap], every larger one included.
+
+    FramePlaneToCoverbuf puts the plane in a cover buffer of whole blocks, one
+    step (block - overlap) in from the top left, and mirrors it outwards. The
+    far mirror runs to the end of the last block, so on a short plane it
+    reaches back past the plane's first sample, then before the buffer itself.
+    Rows are mirrored bottom first, so a bottom mirror that reaches the top
+    margin copies rows nothing has written yet; columns are mirrored left
+    first, so the right mirror may read the left margin, but the left one needs
+    step + 1 columns of picture. 32/10: (23, 39)."""
+    step = block - overlap
+    cols = rows = 1
+    for n in range(1, 4 * block + 1):
+        blocks = int((n - overlap + step - 1) / step) + 2  # C's truncation
+        mirrored = blocks * step + overlap - n - step
+        last = n + step - 2 - (mirrored - 1)  # where the far mirror ends
+        if last < 0 or n < step + 1:
+            cols = n + 1
+        if last < step:
+            rows = n + 1
+    return cols, rows
+
+
+def fft3d_blocks(clip, fn, *, block=32, overlap=10, label=None):
+    """fn(clip), where fn runs FFT3DFilter with [block] / [overlap] (its
+    defaults are 32 and 32 // 3), on a copy padded right and bottom until every
+    plane is large enough for the plugin's border mirror, cropped back after.
+
+    On a plane of 16 rows or fewer (32/10) FFT3DFilter copies from before its
+    buffer: an access violation now and then, garbage otherwise; on some
+    heights up to 38 it copies rows nothing has written, so the bottom edge
+    differs from run to run (task #192,
+    docs/reports/task-192-windows-access-violations). per_field() halves the
+    height, so a 96x64 4:2:0 source reached it with 48x16 chroma. No real
+    source is that small: a picture big enough gets no node. Every FFT3DFilter
+    call in the templates goes through here (test_280); havsfunc's own run on
+    mvtools_blocks()' 96 rows, which is enough for theirs."""
+    fmt = clip.format
+    chroma = fmt.color_family == vs.YUV
+    cols, rows = _fft3d_min_plane(block, overlap)
+    return pad_around(clip, fn,
+                      min_cols=cols << (fmt.subsampling_w if chroma else 0),
+                      min_rows=rows << (fmt.subsampling_h if chroma else 0),
+                      label=label or 'fft3d_blocks')
 
 
 def per_field(clip, fn, *, tff, label=None):

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task #192: two Windows vspipe access violations</title>
+<style>
+:root { --bg:#fff; --fg:#1d1d1f; --muted:#6e6e73; --line:#d2d2d7; --code:#f5f5f7; --bad:#b3261e; --good:#1b7f3b; }
+@media (prefers-color-scheme: dark) { :root { --bg:#161618; --fg:#ececf0; --muted:#a1a1a6; --line:#3a3a3e; --code:#232326; --bad:#ff8a80; --good:#7ee2a0; } }
+body { background:var(--bg); color:var(--fg); font:15px/1.55 -apple-system, "Segoe UI", sans-serif; max-width:960px; margin:0 auto; padding:24px 16px 64px; }
+h1 { font-size:26px; margin-bottom:4px; } h2 { margin-top:36px; border-bottom:1px solid var(--line); padding-bottom:4px; }
+.sub { color:var(--muted); margin-top:0; }
+code, pre { background:var(--code); border-radius:4px; font:13px/1.45 ui-monospace, Menlo, monospace; }
+code { padding:1px 4px; } pre { padding:10px 12px; overflow-x:auto; }
+table { border-collapse:collapse; width:100%; margin:12px 0; font-size:14px; display:block; overflow-x:auto; }
+th, td { border:1px solid var(--line); padding:5px 8px; text-align:left; vertical-align:top; }
+th { background:var(--code); }
+.bad { color:var(--bad); font-weight:600; } .good { color:var(--good); font-weight:600; }
+.note { border-left:3px solid var(--line); padding:2px 12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<h1>Task #192: two Windows vspipe access violations</h1>
+<p class="sub">The 2026-12-19 nightly lost two Windows vspipes to 0xC0000005 with no Python error: "Combined - All Filters Active" and the format sweep's <code>noise_reduction/fft3dfilter 96x64/yuvj420p/tff</code>. Measured 2026-12-20 and 12-21 on one Windows 11 PC (AMD Family 25 Model 116, Zen 4), deps 1.18.0 (v3).</p>
+
+<h2>Summary</h2>
+<ul>
+<li><strong>Two separate bugs</strong>, both reproduced locally under a debugger.</li>
+<li><strong>akarin 1.5.0 (Combined).</strong> On Windows it takes the memory for its compiled code from the process heap and marks the page executable. The heap still owns the page and can set it back to read/write; the next call into the code is an access violation. Any Windows job with an expression could hit it, every QTGMC job included. <strong>Fix:</strong> Windows uses VapourSynth's own <code>std.Expr</code>, as Intel Macs do (<code>worker/templates/expr_backend.py</code>, havsfunc included).</li>
+<li><strong>FFT3DFilter R2 (the sweep row).</strong> Its border mirror reads before its buffer on a plane of 16 rows or fewer, and reads rows nothing has written on some heights up to 38. Filtering each field on its own (issue #330) halved a 96x64 picture's chroma to 16 rows. <strong>Fix:</strong> <code>plugin_formats.fft3d_blocks()</code> pads such a picture and crops it back. No ordinary video is small enough to be padded.</li>
+<li><strong>After the fix:</strong> akarin makes no page executable in the Combined job (19 before), and 1,500 replays of the FFT3DFilter row had no crash (35 before).</li>
+</ul>
+
+<h2>akarin: compiled code on a heap page</h2>
+<p>The crash, once in 150 debugged runs of the Combined job: a call from akarin into an address in no module.</p>
+<pre>0xc0000005 EXCEPTION 0xc0000005 at 0x17cf15a6690 (no module) exec 0x17cf15a6690
+EXCEPTION 0xc0000005 at 0x17cf15a6690 (no module) exec 0x17cf15a6690
+  code[rip-8..]: 0f 1f 84 00 00 00 00 00 41 57 41 56 41 54 56 57 55 53 8b 44 24 60 85 c0
+   0x17cf15a6690 (no module)
+   libakarin.dll+0xf73498 VapourSynthPluginInit2+0x72a8
+   libvapoursynth.dll+0x4f7b0 getVapourSynthAPI+0x2a1b0
+   libvapoursynth.dll+0x54fc0 getVapourSynthAPI+0x2f9c0
+   ucrtbase.dll+0x2cd30 wcsrchr+0x150
+   KERNEL32.DLL+0x2dda7 BaseThreadInitThunk+0x17
+   ntdll.dll+0xc9c6c RtlUserThreadStart+0x2c
+ thread 7052</pre>
+<p>A second crash, in 600 runs with every module's <code>VirtualProtect</code> logged (<code>scripts/page-trace</code>). akarin set the page to execute/read (<code>arg=0x20</code>). At the crash it was read/write (<code>prot=0x4</code>) private memory, and no logged call had changed it:</p>
+<pre>HOOK AV kind=8 addr=0x1d56f31e690 at 0x1d56f31e690 seq=159 page: base=0x1d56f31e000 size=0x2000 alloc=0x1d56f000000 state=0x1000 prot=0x4 type=0x20000
+HOOK P seq=37 tid=20292 0x1d56f31e000+0x1000 arg=0x4 old/prot=0x4 st=0x0
+HOOK     libakarin.dll+0xfa83d5 &lt; libakarin.dll+0xfaae29 &lt; libakarin.dll+0x1152849 &lt; libakarin.dll+0x1257f1d &lt; libakarin.dll+0x1257023 &lt; libakarin.dll+0x12563d4 &lt; libakarin.dll+0x1b8a56b &lt; libakarin.dll+0x1259a0d &lt; libakarin.dll+0
+HOOK P seq=39 tid=20292 0x1d56f31e000+0x1000 arg=0x20 old/prot=0x4 st=0x0
+HOOK     libakarin.dll+0xfaaea0 &lt; libakarin.dll+0x1152c25 &lt; libakarin.dll+0x1152b3a &lt; libakarin.dll+0x125967d &lt; libakarin.dll+0x1258f57 &lt; libakarin.dll+0x125aa10 &lt; libakarin.dll+0x1091dd4 &lt; libakarin.dll+0x1061129 &lt; libakarin.dll+</pre>
+<p class="note">The trace sees calls made through import tables, so ntdll's own change to its heap page is inferred, not seen. Upstream has the same report with the same cause: Jaded-Encoding-Thaumaturgy/akarin-vapoursynth-plugin issue 74 (opened 2026-11-05, open when this was written; 1.5.0 is the latest release). Linux had the same class of fault, fixed in 1.5.0. The nightly's crashes left no dump, so that they are this fault rests on the same job and the same error.</p>
+
+<h3>What std.Expr costs on Windows</h3>
+<table>
+<tr><th>Case</th><th>akarin</th><th>std.Expr</th></tr>
+<tr><td>Combined job (720x576, all filters)</td><td>34.1 fps</td><td>31.7 fps (7% slower)</td></tr>
+<tr><td>Its script evaluation</td><td>2.3 s</td><td>1.9 s</td></tr>
+<tr><td>Auto white balance alone, 1920x1080 8-bit</td><td>7,566 fps</td><td>2,589 fps</td></tr>
+<tr><td>Auto white balance alone, 720x576 8-bit</td><td>9,173 fps</td><td>2,825 fps</td></tr>
+<tr><td>Global deflicker alone, 720x576, 79 frames, 3 runs</td><td>383-394 fps</td><td>374-396 fps</td></tr>
+<tr><td>IVTC with the fade fix, 720x576, 64 frames out, 3 runs</td><td>261-268 fps</td><td>244-247 fps</td></tr>
+</table>
+<p>Those last three read a value per frame, so without akarin they build one <code>std.Expr</code> a frame. Output: the fade fix is identical; deflicker differs by 1 level in 1,314 bytes of the 79 frames.</p>
+
+<h2>FFT3DFilter: the border mirror</h2>
+<pre>0xc0000005 EXCEPTION 0xc0000005 at fft3dfilter.dll+0x51d2f VapourSynthPluginInit2+0x2cdff read 0x244bec70fd8
+EXCEPTION 0xc0000005 at fft3dfilter.dll+0x51d2f VapourSynthPluginInit2+0x2cdff read 0x244bec70fd8
+  code[rip-8..]: 42 89 4c 00 fc 5e 5d c3 0f 10 02 0f 11 00 41 89 d1 41 83 e1 0f 4f 8d 14
+   fft3dfilter.dll+0x51d2f VapourSynthPluginInit2+0x2cdff
+   fft3dfilter.dll+0x65fd
+   fft3dfilter.dll+0x13a73
+   libvapoursynth.dll+0x4f7b0 getVapourSynthAPI+0x2a1b0
+   libvapoursynth.dll+0x54fc0 getVapourSynthAPI+0x2f9c0
+   ucrtbase.dll+0x2cd30 wcsrchr+0x150
+   KERNEL32.DLL+0x2dda7 BaseThreadInitThunk+0x17
+   ntdll.dll+0xc9c6c RtlUserThreadStart+0x2c</pre>
+<p><code>FramePlaneToCoverbuf</code> puts the plane in a buffer of whole blocks and mirrors it outwards, bottom first. With the Noise Reduction call's 32x32 blocks and overlap 10 (<code>scripts/fft3d_min_plane.py</code>):</p>
+<table>
+<tr><th>Plane height</th><th>What happens</th></tr>
+<tr><td>1-5, 11-16</td><td class="bad">Reads before the buffer; may crash</td></tr>
+<tr><td>6-10, 17-27, 33-38</td><td class="bad">Copies rows not written yet; the bottom edge can differ between runs</td></tr>
+<tr><td>39 or more</td><td class="good">Correct</td></tr>
+</table>
+<p>TemporalDegrain2's 48-pixel post pass needs 57 rows a plane. In 4:2:0 the Noise Reduction method pads an interlaced source under 156 lines or a progressive one under 78.</p>
+<table>
+<tr><th>Replays of the row</th><th>Runs</th><th>Crashes</th></tr>
+<tr><td>Before, under the debugger</td><td>1,500</td><td class="bad">70, all at the same instruction</td></tr>
+<tr><td>Before, without it</td><td>1,500</td><td class="bad">35</td></tr>
+<tr><td>Before, progressive row</td><td>1,500</td><td class="good">0</td></tr>
+<tr><td>After, without the debugger</td><td>1,500</td><td class="good">0</td></tr>
+<tr><td>After, under the debugger</td><td>400</td><td class="good">0</td></tr>
+</table>
+<p class="note">The rate is not stable: a later 600 debugged replays of the old script crashed 5 times. A rate of 0 is evidence, the size rule is the proof.</p>
+
+<h2>Why there was no crash dump</h2>
+<p>Not known. A process inherits its parent's error mode, and bit 0x2 in it turns Windows Error Reporting off; <code>flutter test</code>, vspipe and the plugins do not set it. The Windows jobs now start the tests with the default mode, and the setup step crashes a process on purpose and warns when that leaves no dump. Only a CI run can show whether that was the cause.</p>
+
+<h2>Decisions</h2>
+<ul>
+<li><strong>std.Expr on Windows, not a patched akarin.</strong> It is templates only, so it also protects users already on deps 1.18.0, and x86 has VapourSynth's own compiler. akarin stays in the bundle.</li>
+<li><strong>Pad in the template, not a plugin patch.</strong> Nothing we ship reaches the fault once the calls are padded; a patch would need a deps release.</li>
+<li><strong>The akarin parity test is skipped on Windows</strong>: it calls akarin directly and could crash there.</li>
+</ul>
+
+<h2>Not tested</h2>
+<ul>
+<li>The v2 (older CPU) bundle, and CI's runners: <code>.github/workflows/repro-windows-access-violation.yml</code> runs both cases there.</li>
+<li>A long crash loop of the fixed Combined job: 60 debugged replays had no crash, which proves little at 1 in several hundred. No executable page is the evidence.</li>
+<li>Speed on other CPUs.</li>
+</ul>
+
+<h2>Scripts</h2>
+<ul>
+<li><code>scripts/vspipe-replay</code>: captures one vspipe run of the worker and replays it, under a debugger or not. It saves only the variables vspipe needs, never the whole environment. Cleaned up from the tool that made the counts above.</li>
+<li><code>scripts/page-trace</code>: the page protection log.</li>
+<li><code>scripts/fft3d_min_plane.py</code>: the size table. <code>scripts/awb_speed.py</code>: auto white balance alone.</li>
+</ul>
+</body>
+</html>

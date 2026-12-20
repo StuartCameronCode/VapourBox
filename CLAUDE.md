@@ -178,6 +178,7 @@ VapourBox/
 | `Tests/TestResources/output_capabilities.json` | What each container holds and how it times it: video codec verdicts, Convert and copied audio codecs, the container traits; compiled into the worker (`worker/src/models/output_capabilities.rs`) and generated into the app (`app/lib/models/output_capabilities_table.dart`) (see "Output capabilities: one table") |
 | `worker/src/avi_header.rs` | An AVI output's AAC block size raised to its largest packet after the encode (task #41; see "Source Frame Size") |
 | `worker/templates/pipeline_template.vpy` | The one VapourSynth script template, for the encode and the preview (see "One script template") |
+| `worker/templates/expr_backend.py` | Whether akarin or `std.Expr` runs the expressions (never akarin on Windows, task #192); `route_havsfunc` (see "One script template") |
 | `worker/templates/gauss_blur.py` | TCanny's Gaussian blur (`mode=-1`) on `std.Convolution`; never call `tcanny.TCanny` from a template (see "One script template") |
 | `worker/tests/filter_integration_test.rs` | Filter integration tests |
 
@@ -2072,7 +2073,7 @@ that havsfunc's QTGMC takes none of them (setting one failed every encode).
   checks it.
 - **Never build an akarin expression per frame** (issue #253). A FrameEval
   that returns a new `_expr(...)` compiles it with LLVM on every frame
-  wherever akarin is installed (every bundle but macOS x64): ~20 ms each,
+  wherever akarin is used (not Windows or macOS x64): ~20 ms each,
   serialised under the GIL. Automatic white balance did this and ran at ~60
   fps on its own at 706x480 (~8,000 fps now; identical at 8-12 bits, about 2
   chroma planes in 1,000 one step apart at 16, as akarin reads a property as
@@ -2087,6 +2088,18 @@ that havsfunc's QTGMC takes none of them (setting one failed every encode).
   automatic levels stays a per-frame std.Levels, which is cheap (a lookup
   table, ~5,000 fps at 706x480). `test_271` guards both
   (docs/reports/issue-253-auto-colour-per-frame-expr).
+
+- **akarin is not used on Windows, and `templates/expr_backend.py` is the one
+  decision** (task #192). akarin 1.5.0 puts its compiled code on process heap
+  pages there, which can lose their execute permission: 0xC0000005, in any
+  job with an expression. Every `_akarin_expr` comes from
+  `expr_backend.akarin(core)`, and every `import havsfunc as haf` is followed
+  by `route_havsfunc(haf)`, which undoes patch 7's proxy on Windows. Never
+  read `core.akarin` elsewhere (`test_280`; `windows_crash_guards_test.dart`,
+  push gate). So the no-akarin fallbacks run for every Windows user: keep
+  them working. Return Windows to akarin only once upstream's issue 74 is
+  fixed in the bundled version and the report's replay is clean
+  (docs/reports/task-192-windows-access-violations).
 
 ### VapourSynth Frame Cache (issue #107)
 
@@ -4670,7 +4683,9 @@ silently does nothing — behavioural tests matter more than usual here (see
    scans the two `.vpy` templates — extend it before vendoring any `.py` module
    that calls `Expr`, e.g. TemporalDegrain2 or mClean). Not applied on macOS
    x64: the only akarin wheel would raise that arch's Intel-compatibility floor
-   to macOS 14, and x64 already has VapourSynth's own JIT. Not bit-identical to
+   to macOS 14, and x64 already has VapourSynth's own JIT. Undone at run time
+   on Windows, where akarin can crash (`expr_backend.route_havsfunc`, task
+   #192). Not bit-identical to
    `std.Expr` in every case (one known 1-level difference in a dehalo mask, see
    docs/ENGINEERING_NOTES.md) — `akarin_expr_parity_test.dart` (heavy) bounds it.
 8. **Mask AND as Expr** (task #82, deps 1.18.0-rc3) — LUTDeCrawl's and
@@ -4934,6 +4949,13 @@ Rules:
   (upstream says it is "broken due to non-linear access"), so it can never
   preview what it encodes. `NoiseReductionParameters::fft3d_effective_bt` clamps to
   1..5 and no other call site passes 0; keep it that way.
+- **Every template call goes through `_pf.fft3d_blocks(clip, fn, block=,
+  overlap=)`** (`test_280`, task #192), with the block size and overlap the
+  call uses. The plugin's border mirror reads before its buffer on a plane of
+  16 rows or fewer at 32/10 (0xC0000005, about 1 run in 40) and copies
+  unwritten rows on some heights up to 38; the helper pads until every plane
+  is big enough (39 rows; 57 at 48/16) and adds no node to a real video.
+  havsfunc's calls are covered by `mvtools_blocks`' 96 rows.
 - **Never `measure=1` (task #80).** FFTW_MEASURE times FFTW's candidate
   plans once per process, and plans round differently, so a preview and its
   encode (two processes) could filter differently: the Windows push gate's
@@ -5240,7 +5262,14 @@ sigma slider moved the picture a seventh as far. macOS/Linux built
     LocalDumps for vspipe, the worker and python), and the failure step runs
     cdb over the minidumps (`!analyze -v`, `.ecxr; kb`, `~*kb`, `lm`) and
     classifies the image; the dumps are uploaded as `crash-dumps-*`
-    (`workflow_windows_crash_dumps_test.dart`). The harness banner prints the CPU model
+    (`workflow_windows_crash_dumps_test.dart`). **The setup proves itself
+    (task #192)**: it crashes a python.exe on purpose and warns if no dump
+    appears, and every Windows `flutter test` step starts through
+    `.github/scripts/default-error-mode.py`, since an inherited
+    `SEM_NOGPFAULTERRORBOX` turns dumps off for everything below it. With no
+    dump, `docs/reports/task-192-windows-access-violations/scripts/vspipe-replay`
+    captures one vspipe run and replays it under a debugger
+    (`repro-windows-access-violation.yml` does so on CI). The harness banner prints the CPU model
     (`cpuModel=`). **An intermittent one is reproduced with
     `.github/workflows/repro-native-crash.yml`** (Linux x64; dispatch, or
     push a change to it on a branch): it runs one test with a capturing
