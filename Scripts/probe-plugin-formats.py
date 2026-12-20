@@ -96,6 +96,9 @@ def _calls():
     core = vs.core
     sys.path.insert(0, TEMPLATES)
     import havsfunc as haf
+    # As the template: on Windows akarin can crash vspipe, or this probe (task #192).
+    import expr_backend
+    expr_backend.route_havsfunc(haf)
 
     def nnedi3_plugin(c, **kw):
         # The plugin _nnedi3() picks: nnedi3 on ARM where it is bundled.

@@ -11353,6 +11353,13 @@ fn test_280_windows_crash_guards_cover_every_call() {
             }
         }
     }
+    // The probe runs havsfunc on CI's Windows bundle, outside the templates.
+    let probe = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../Scripts/probe-plugin-formats.py");
+    assert!(
+        std::fs::read_to_string(probe).unwrap().contains("expr_backend.route_havsfunc(haf)"),
+        "probe-plugin-formats.py runs havsfunc through akarin on Windows"
+    );
     // The template and its six modules, deflicker twice (Expr and PropExpr).
     assert_eq!(akarin_users, 8);
     assert_eq!(havsfunc_imports, 2);

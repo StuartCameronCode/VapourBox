@@ -10,7 +10,9 @@ its compiled code from the process heap there and marks the pages executable;
 the heap still owns them and can set them back to read/write, and the next call
 into the routine is an access violation (0xC0000005, no Python error). One
 Combined job in a few hundred died that way, and any job with an expression can:
-havsfunc's own go through akarin too. std.Expr cannot hit it. Upstream:
+havsfunc's own go through akarin too. std.Expr cannot hit it. (mvsfunc calls
+akarin directly in PlaneStatistics and PlaneCompare; nothing we run calls
+either.) Upstream:
 Jaded-Encoding-Thaumaturgy/akarin-vapoursynth-plugin issue 74 (Linux had the
 same fault, their issue 38, fixed in 1.5.0). Remove the Windows case only once
 the bundle's akarin allocates its code with VirtualAlloc there, checked with

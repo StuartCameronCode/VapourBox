@@ -2093,8 +2093,9 @@ that havsfunc's QTGMC takes none of them (setting one failed every encode).
   decision** (task #192). akarin 1.5.0 puts its compiled code on process heap
   pages there, which can lose their execute permission: 0xC0000005, in any
   job with an expression. Every `_akarin_expr` comes from
-  `expr_backend.akarin(core)`, and every `import havsfunc as haf` is followed
-  by `route_havsfunc(haf)`, which undoes patch 7's proxy on Windows. Never
+  `expr_backend.akarin(core)`, and every `import havsfunc as haf` (the format
+  probe's too) is followed by `route_havsfunc(haf)`, which undoes patch 7's
+  proxy on Windows. Never
   read `core.akarin` elsewhere (`test_280`; `windows_crash_guards_test.dart`,
   push gate). So the no-akarin fallbacks run for every Windows user: keep
   them working. Return Windows to akarin only once upstream's issue 74 is

@@ -42,9 +42,9 @@ core = vs.core
 # ARM every expression is walked once per pixel by a scalar interpreter --
 # measured ~48x slower than the JIT on this module's expressions. akarin has a
 # real LLVM JIT that works on aarch64. Falls back to std.Expr wherever akarin is
-# not used (expr_backend.py: macos-x64 and Windows). Mirrors the `_expr()` helper in the two .vpy templates -- the
-# fallback names core.std.Expr explicitly, because calling _expr() here would
-# recurse forever.
+# not used (expr_backend.py: macos-x64 and Windows). Mirrors the `_expr()`
+# helper in the template -- the fallback names core.std.Expr explicitly,
+# because calling _expr() here would recurse forever.
 _akarin_expr = getattr(expr_backend.akarin(core), 'Expr', None)
 _akarin_propexpr = getattr(expr_backend.akarin(core), 'PropExpr', None)
 

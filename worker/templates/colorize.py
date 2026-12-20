@@ -137,8 +137,9 @@ def prepare(model, model_path, render_size):
 # See the identical helper in the two .vpy templates: VapourSynth's std.Expr
 # JIT is x86-only, so on ARM every expression is walked once per pixel. akarin
 # has a real LLVM JIT that works on aarch64 (Windows and macOS x64 use
-# std.Expr: expr_backend.py). The fallback names core.std.Expr explicitly -- calling _expr() would
-# recurse forever. The expressions here use only the subset both share.
+# std.Expr: expr_backend.py). The fallback names core.std.Expr explicitly --
+# calling _expr() would recurse forever. The expressions here use only the
+# subset both share.
 def _expr(clips, expr, **kwargs):
     import vapoursynth as vs
     core = vs.core
