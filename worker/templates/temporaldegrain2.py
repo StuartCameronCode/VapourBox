@@ -89,6 +89,8 @@ from typing import Optional
 
 import vapoursynth as vs
 
+import plugin_formats
+
 from gauss_blur import gaussian_blur
 from hybrid_mv import (
     MV,
@@ -356,9 +358,10 @@ def TemporalDegrain2(
         ovNum = [4, 4, 4, 3, 2, 2][grainLevel]
         ov = 2 * round(limitBlksz / ovNum * 0.5)
 
-        spat = core.fft3dfilter.FFT3DFilter(
-            clip, planes=fPlane, sigma=s1, sigma2=s2, sigma3=s3, sigma4=s4, bt=3,
-            bw=limitBlksz, bh=limitBlksz, ow=ov, oh=ov, ncpu=fftThreads, measure=0)
+        spat = plugin_formats.fft3d_blocks(clip, lambda c: core.fft3dfilter.FFT3DFilter(
+            c, planes=fPlane, sigma=s1, sigma2=s2, sigma3=s3, sigma4=s4, bt=3,
+            bw=limitBlksz, bh=limitBlksz, ow=ov, oh=ov, ncpu=fftThreads, measure=0),
+            block=limitBlksz, overlap=ov, label='TemporalDegrain2')
         spatD = core.std.MakeDiff(clip, spat)
 
     # Every other Super only needs the finest level.
@@ -410,9 +413,10 @@ def TemporalDegrain2(
         dnWindow = DFTTest(noiseWindow, sigma=postSigma * 4, tbsize=postTD, planes=fPlane,
                            sbsize=postBlkSize, sosize=int(postBlkSize * 9 / 12))
     elif postFFT > 0:
-        dnWindow = core.fft3dfilter.FFT3DFilter(
-            noiseWindow, sigma=postSigma * sigmaScale, planes=fPlane, bt=postTD,
-            ncpu=fftThreads, bw=postBlkSize, bh=postBlkSize, measure=0)
+        dnWindow = plugin_formats.fft3d_blocks(noiseWindow, lambda c: core.fft3dfilter.FFT3DFilter(
+            c, sigma=postSigma * sigmaScale, planes=fPlane, bt=postTD,
+            ncpu=fftThreads, bw=postBlkSize, bh=postBlkSize, measure=0),
+            block=postBlkSize, overlap=postBlkSize // 3, label='TemporalDegrain2')
     else:
         dnWindow = RG(noiseWindow, mode=1)
 

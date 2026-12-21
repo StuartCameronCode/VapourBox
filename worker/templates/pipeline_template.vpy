@@ -33,6 +33,8 @@ from pipe_source import create_pipe_clip
 # Each plugin's format limits, measured against the bundle, and run_within(),
 # the one way a pass runs a plugin outside them (task #48).
 import plugin_formats as _pf
+# akarin or std.Expr for every expression, the one decision (task #192).
+import expr_backend as _eb
 
 {{#AI_RUNTIME}}
 # ONNX Runtime from the ai-runtime add-on (Settings -> Add-ons), for passes
@@ -204,6 +206,7 @@ print(f"INPUT_INFO:frames={total_frames},fps_num={input_fps_num},fps_den={input_
 
 # Import havsfunc for various filters (QTGMC, SMDegrain, chroma fixes)
 import havsfunc as haf
+_eb.route_havsfunc(haf)
 
 # znedi3 carries x86-only SIMD, so on ARM it is built with X86=0 and runs fully
 # scalar — measured 6.3x slower than the bundled nnedi3, which ships real NEON
@@ -238,10 +241,11 @@ def _nnedi3(clip, **kwargs):
 # dominant cost in an arm64 filter graph. akarin has a real LLVM JIT that works
 # on aarch64 and is bit-identical to std.Expr for every expression used here.
 # Falls back to std.Expr wherever akarin is absent (notably macos-x64, whose
-# only wheel would raise the Intel floor to macOS 14). havsfunc's own 116 call
+# only wheel would raise the Intel floor to macOS 14) and on Windows, where
+# akarin can crash (expr_backend.py, task #192). havsfunc's own 116 call
 # sites get the same treatment via its patch 7. Route every expression through
 # this helper rather than calling core.std.Expr directly.
-_akarin_expr = getattr(getattr(core, 'akarin', None), 'Expr', None)
+_akarin_expr = getattr(_eb.akarin(core), 'Expr', None)
 
 
 def _expr(clips, expr, **kwargs):
@@ -627,7 +631,7 @@ clip = core.vivtc.VFM(_ivtc_metrics, order={{IVTC_ORDER}},
 # create an akarin node per frame inside a FrameEval here: with two such
 # FrameEvals running concurrently under vspipe, the job aborted (SIGABRT) or
 # spun one core indefinitely (a 97-minute hang on 30 frames, 2026-11-08), and
-# ran fine single-threaded. macOS x64 has no akarin (so no frame-property
+# ran fine single-threaded. macOS x64 and Windows use no akarin (so no frame-property
 # Expr); there std.Expr nodes are made per frame instead, which does not hang.
 # The fix splits a field-flagged clip into fields, which a 4:2:0 frame whose
 # height is 2 mod 4 (720x486) refuses, so it runs on a frame padded to whole
@@ -1105,16 +1109,17 @@ clip = core.dfttest.DFTTest(
 # FFT3DFilter — the classic 3D FFT spatio-temporal denoiser. Fast and
 # aggressive; the traditional first stop for VHS luma noise. measure=0
 # (FFTW_ESTIMATE): a timed plan can differ from process to process, so the
-# preview would not show what the encode writes (task #80).
-clip = core.fft3dfilter.FFT3DFilter(
-    clip,
+# preview would not show what the encode writes (task #80). fft3d_blocks()
+# pads a picture too small for its border mirror (task #192).
+clip = _pf.fft3d_blocks(clip, lambda c: core.fft3dfilter.FFT3DFilter(
+    c,
     sigma={{NR_FFT3D_SIGMA}},
     bt={{NR_FFT3D_BT}},
     measure=0,
 {{#NR_FFT3D_SHARPEN}}
     sharpen={{NR_FFT3D_SHARPEN}},
 {{/NR_FFT3D_SHARPEN}}
-)
+), label='Noise Reduction')
 {{/NR_FFT3D}}
 
 {{#NR_TTEMPSMOOTH}}
@@ -2228,7 +2233,7 @@ clip = _auto_levels(clip, {{CC_AUTO_LEVELS_BLACK}}, {{CC_AUTO_LEVELS_WHITE}}, {{
 # at 706x480, ~8,000 now. The output is identical at 8-12 bits; at 16 bits
 # akarin reads the mean as a 32-bit float, and about 2 chroma planes in 1,000
 # come out one 16-bit step apart from the old per-frame literal. The fallback
-# below is for macOS x64, which has no akarin; there each frame's std.Expr is
+# below is for Windows and macOS x64 (expr_backend.py); there each frame's std.Expr is
 # cheap (docs/reports/issue-253-auto-colour-per-frame-expr).
 def _auto_white(c, strength):
     if c.format.num_planes < 3:

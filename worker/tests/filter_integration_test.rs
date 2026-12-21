@@ -11282,3 +11282,86 @@ fn test_279_vertical_passes_run_per_field_when_still_interlaced() {
         progressive.processing_pipeline.as_ref().unwrap().total_radius(),
     );
 }
+
+/// Every template file (the .vpy and its .py modules), LF, by name.
+fn template_sources() -> Vec<(String, String)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let mut files: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .expect("read templates dir")
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "py" || x == "vpy"))
+        .map(|p| {
+            let body = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
+            (p.file_name().unwrap().to_string_lossy().into_owned(), body)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Task #192: two native crashes in vspipe on Windows, each kept out by one
+/// helper that every call must go through.
+///
+/// akarin's compiled code can lose its execute permission on Windows, so
+/// `expr_backend` alone decides whether akarin is used, and gives havsfunc the
+/// real core back after each import of it. FFT3DFilter reads before its buffer
+/// on a tiny plane, so every call goes through `fft3d_blocks()`.
+#[test]
+fn test_280_windows_crash_guards_cover_every_call() {
+    let files = template_sources();
+    let is_code = |l: &&str| !l.trim_start().starts_with('#');
+
+    let (mut akarin_users, mut havsfunc_imports, mut fft3d_calls) = (0, 0, 0);
+    for (name, body) in &files {
+        if name != "expr_backend.py" {
+            for line in body.lines().filter(is_code) {
+                assert!(
+                    !line.contains("core.akarin")
+                        && !line.contains("core, 'akarin'")
+                        && !line.contains("core, \"akarin\""),
+                    "{name} reaches akarin without expr_backend: {line}"
+                );
+                if line.contains("_akarin_expr = ") || line.contains("_akarin_propexpr = ") {
+                    assert!(
+                        line.contains("expr_backend.akarin(core)") || line.contains("_eb.akarin(core)"),
+                        "{name}: {line}"
+                    );
+                    akarin_users += 1;
+                }
+            }
+        }
+
+        let lines: Vec<&str> = body.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if line.trim() == "import havsfunc as haf" {
+                assert!(
+                    lines[i + 1].contains("route_havsfunc(haf)"),
+                    "{name} imports havsfunc without expr_backend.route_havsfunc(haf) right after"
+                );
+                havsfunc_imports += 1;
+            }
+            assert!(
+                !line.trim_start().starts_with("from havsfunc import"),
+                "{name}: import havsfunc as haf, then route_havsfunc(haf): {line}"
+            );
+            if line.contains("core.fft3dfilter.FFT3DFilter(") && is_code(&line) {
+                assert!(
+                    line.contains("fft3d_blocks("),
+                    "{name}: an FFT3DFilter call outside fft3d_blocks(): {line}"
+                );
+                fft3d_calls += 1;
+            }
+        }
+    }
+    // The probe runs havsfunc on CI's Windows bundle, outside the templates.
+    let probe = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../Scripts/probe-plugin-formats.py");
+    assert!(
+        std::fs::read_to_string(probe).unwrap().contains("expr_backend.route_havsfunc(haf)"),
+        "probe-plugin-formats.py runs havsfunc through akarin on Windows"
+    );
+    // The template and its six modules, deflicker twice (Expr and PropExpr).
+    assert_eq!(akarin_users, 8);
+    assert_eq!(havsfunc_imports, 2);
+    assert_eq!(fft3d_calls, 3);
+}

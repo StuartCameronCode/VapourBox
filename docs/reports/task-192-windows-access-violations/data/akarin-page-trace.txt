@@ -1,0 +1,5 @@
+HOOK AV kind=8 addr=0x1d56f31e690 at 0x1d56f31e690 seq=159 page: base=0x1d56f31e000 size=0x2000 alloc=0x1d56f000000 state=0x1000 prot=0x4 type=0x20000
+HOOK P seq=37 tid=20292 0x1d56f31e000+0x1000 arg=0x4 old/prot=0x4 st=0x0
+HOOK     libakarin.dll+0xfa83d5 < libakarin.dll+0xfaae29 < libakarin.dll+0x1152849 < libakarin.dll+0x1257f1d < libakarin.dll+0x1257023 < libakarin.dll+0x12563d4 < libakarin.dll+0x1b8a56b < libakarin.dll+0x1259a0d < libakarin.dll+0
+HOOK P seq=39 tid=20292 0x1d56f31e000+0x1000 arg=0x20 old/prot=0x4 st=0x0
+HOOK     libakarin.dll+0xfaaea0 < libakarin.dll+0x1152c25 < libakarin.dll+0x1152b3a < libakarin.dll+0x125967d < libakarin.dll+0x1258f57 < libakarin.dll+0x125aa10 < libakarin.dll+0x1091dd4 < libakarin.dll+0x1061129 < libakarin.dll+

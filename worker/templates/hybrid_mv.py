@@ -51,6 +51,8 @@ from typing import List, Optional, Sequence, Union
 
 import vapoursynth as vs
 
+import expr_backend
+
 core = vs.core
 
 
@@ -62,7 +64,7 @@ core = vs.core
 # a real LLVM JIT that works on aarch64. Route every expression through this
 # helper rather than calling core.std.Expr directly; the fallback below must
 # name core.std.Expr explicitly (calling _expr again would recurse forever).
-_akarin_expr = getattr(getattr(core, 'akarin', None), 'Expr', None)
+_akarin_expr = getattr(expr_backend.akarin(core), 'Expr', None)
 
 
 def _expr(clips, expr, **kwargs):

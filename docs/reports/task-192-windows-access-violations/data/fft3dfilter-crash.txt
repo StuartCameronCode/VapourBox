@@ -1,0 +1,11 @@
+0xc0000005 EXCEPTION 0xc0000005 at fft3dfilter.dll+0x51d2f VapourSynthPluginInit2+0x2cdff read 0x244bec70fd8
+EXCEPTION 0xc0000005 at fft3dfilter.dll+0x51d2f VapourSynthPluginInit2+0x2cdff read 0x244bec70fd8
+  code[rip-8..]: 42 89 4c 00 fc 5e 5d c3 0f 10 02 0f 11 00 41 89 d1 41 83 e1 0f 4f 8d 14
+   fft3dfilter.dll+0x51d2f VapourSynthPluginInit2+0x2cdff
+   fft3dfilter.dll+0x65fd
+   fft3dfilter.dll+0x13a73
+   libvapoursynth.dll+0x4f7b0 getVapourSynthAPI+0x2a1b0
+   libvapoursynth.dll+0x54fc0 getVapourSynthAPI+0x2f9c0
+   ucrtbase.dll+0x2cd30 wcsrchr+0x150
+   KERNEL32.DLL+0x2dda7 BaseThreadInitThunk+0x17
+   ntdll.dll+0xc9c6c RtlUserThreadStart+0x2c

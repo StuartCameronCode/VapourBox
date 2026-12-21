@@ -40,13 +40,15 @@ import math
 
 import vapoursynth as vs
 
+import expr_backend
+
 core = vs.core
 
 # Expressions go through akarin's JIT where it exists (ARM), as everywhere in
 # the templates. The detector thresholds its measurements, so this was checked:
 # akarin and VapourSynth's own Expr give bit-identical measurements on both of
 # the report's fixtures (docs/reports/2026-11-srestore, depth_speed.py).
-_akarin_expr = getattr(getattr(core, 'akarin', None), 'Expr', None)
+_akarin_expr = getattr(expr_backend.akarin(core), 'Expr', None)
 
 
 def _expr(clips, expr, **kwargs):

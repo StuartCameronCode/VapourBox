@@ -27,6 +27,7 @@ import math
 
 import vapoursynth as vs
 
+import expr_backend
 import plugin_formats
 
 core = vs.core
@@ -36,7 +37,7 @@ core = vs.core
 # JIT is x86-only, so on ARM every expression is walked once per pixel. akarin
 # has a real LLVM JIT that works on aarch64. The fallback names core.std.Expr
 # explicitly -- calling _expr() would recurse forever.
-_akarin_expr = getattr(getattr(core, 'akarin', None), 'Expr', None)
+_akarin_expr = getattr(expr_backend.akarin(core), 'Expr', None)
 
 
 def _expr(clips, expr, **kwargs):

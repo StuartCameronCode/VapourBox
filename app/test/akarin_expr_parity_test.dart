@@ -18,6 +18,9 @@
 //
 // Skipped on macos-x64, which deliberately ships no akarin (its only wheel is
 // macosx_14_0 and that bundle targets 12.0, issue #39).
+// Skipped on Windows too: VapourBox does not run akarin's expressions there,
+// because its compiled code can lose its execute permission and crash vspipe
+// (task #192, worker/templates/expr_backend.py).
 @Tags(['heavy'])
 library;
 
@@ -180,6 +183,10 @@ void main() {
     });
 
     test('matches over every expression havsfunc generates', () async {
+      if (Platform.isWindows) {
+        markTestSkipped('akarin is not used on Windows, where it can crash (task #192)');
+        return;
+      }
       final scriptFile = File(
         path.join(Directory.systemTemp.path, 'akarin_parity.vpy'),
       );

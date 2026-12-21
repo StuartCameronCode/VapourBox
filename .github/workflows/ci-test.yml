@@ -249,7 +249,9 @@ jobs:
       - name: Flutter tests
         # Excludes @Tags(['heavy']) (nightly.yml) and @Tags(['gpu']) (no
         # Vulkan device on these runners; dart_test.yaml).
-        run: cd app && flutter test --concurrency=${{ matrix.jobs }} --exclude-tags heavy,gpu
+        # Windows: through default-error-mode.py, or a crashed vspipe may
+        # leave no dump (task #192).
+        run: cd app && ${{ runner.os == 'Windows' && 'python ../.github/scripts/default-error-mode.py ' || '' }}flutter test --concurrency=${{ matrix.jobs }} --exclude-tags heavy,gpu
 
       - name: Does this run touch the deps bundle or the probe table?
         id: sensitive
@@ -263,7 +265,7 @@ jobs:
         # Tests/TestResources/plugin_format_table.json, which a pull request
         # only changes by changing one of them.
         if: success() && steps.sensitive.outputs.run == 'true'
-        run: cd app && flutter test --tags heavy test/plugin_format_contracts_test.dart
+        run: cd app && ${{ runner.os == 'Windows' && 'python ../.github/scripts/default-error-mode.py ' || '' }}flutter test --tags heavy test/plugin_format_contracts_test.dart
 
       - name: Save pub cache
         if: always() && env.SAVE_CACHES == 'true' && steps.pub-cache.outputs.cache-hit != 'true'

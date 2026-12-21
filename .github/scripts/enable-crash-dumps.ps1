@@ -33,6 +33,11 @@ try {
     New-ItemProperty -Path $wer -Name DontShowUI -PropertyType DWord -Value 1 -Force | Out-Null
     if ($env:GITHUB_ENV) { "VAPOURBOX_DUMP_DIR=$DumpDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
     Write-Host "LocalDumps on for vspipe.exe, vapourbox-worker.exe, python.exe -> $DumpDir"
+    # Setting the keys proves nothing (task #192): say what could still stop a
+    # dump, then crash a process on purpose and look for its dump.
+    Get-ItemProperty $wer | Select-Object Disabled, DontShowUI, ForceQueue, DefaultConsent | Format-List | Out-String | Write-Host
+    Get-Service WerSvc -ErrorAction SilentlyContinue | Select-Object Status, StartType | Format-List | Out-String | Write-Host
+    python (Join-Path $PSScriptRoot 'check-crash-dumps.py') $DumpDir
 } catch {
     Write-Host "::warning::could not turn on crash dumps: $_"
 }
