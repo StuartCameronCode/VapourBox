@@ -12,3 +12,16 @@
 # (the 6.2 ABI), so 1.10.0's AppImage did not start there (issue #329).
 # The two coexist: their symbols are versioned (LIBJPEG_8.0 / LIBJPEG_6.2).
 libjpeg.so.8
+
+# libbsd and its libmd. Ubuntu's libXdmcp links libbsd, so it is in
+# Flutter's closure there; Fedora's and Arch's do not, and a GTK-only
+# install of either has neither, yet libmpv and FFmpeg's libraries need it
+# (1.11.0's first build, task #191).
+libbsd.so.0
+libmd.so.0
+
+# libgcrypt and libgpg-error. Ubuntu 22.04's libsystemd links libgcrypt;
+# Debian 13's no longer does, so a GTK-only Debian has neither, and
+# libmpv, FFmpeg's libraries and libssh-gcrypt need it (task #191).
+libgcrypt.so.20
+libgpg-error.so.0

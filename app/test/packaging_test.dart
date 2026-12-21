@@ -357,10 +357,20 @@ print(json.dumps({"wanted": sorted(wanted), "unresolved": unresolved}))
     bool matchesAny(List<String> patterns, String soname) => patterns.any((pat) =>
         RegExp('^${RegExp.escape(pat).replaceAll(r'\*', '.*')}\$').hasMatch(soname));
 
-    test('the always list names libjpeg.so.8 and nothing the exclude list keeps out', () {
+    test('the always list names what other distributions lack, and nothing excluded', () {
       final always = patternsOf('bundle-libs-always.txt');
       final exclude = patternsOf('bundle-libs-exclude.txt');
-      expect(matchesAny(always, 'libjpeg.so.8'), isTrue);
+      // libjpeg.so.8: issue #329. libbsd/libmd (Fedora, Arch) and
+      // libgcrypt/libgpg-error (Debian 13): 1.11.0's first build, task #191.
+      for (final name in [
+        'libjpeg.so.8',
+        'libbsd.so.0',
+        'libmd.so.0',
+        'libgcrypt.so.20',
+        'libgpg-error.so.0',
+      ]) {
+        expect(matchesAny(always, name), isTrue, reason: name);
+      }
       for (final name in always) {
         expect(matchesAny(exclude, name), isFalse, reason: name);
       }
@@ -398,6 +408,10 @@ out = "\n".join([
   "\tlibgtk-3.so.0 => /lib64/libgtk-3.so.0 (0x7f00)",
   "\tlibjpeg.so.8 => not found",
   "\tlibva.so.2 => not found",
+  "\tlibflutter_linux_gtk.so => /pkg/lib/libflutter_linux_gtk.so (0x7f01)",
+  "== /pkg/lib/liburl_launcher_linux_plugin.so",
+  "\tlibflutter_linux_gtk.so => not found",
+  "\tlibbsd.so.0 => not found",
   "== /pkg/lib/libmpv.so.1",
   "/pkg/lib/libmpv.so.1: /lib64/libjpeg.so.8: version `LIBJPEG_8.0' not found"
   " (required by /pkg/lib/libmpv.so.1)",
@@ -409,7 +423,10 @@ print(json.dumps(c.problems(out, ["libva*.so.*"])))
       final r = await Process.run(python, ['-I', '-c', probe, script]);
       expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
       expect(r.stdout.toString().trim(),
-          '["libmpv.so.1: version LIBJPEG_8.0 not found", "vapourbox: libjpeg.so.8 not found"]');
+          '["libmpv.so.1: version LIBJPEG_8.0 not found", '
+          '"liburl_launcher_linux_plugin.so: libbsd.so.0 not found", '
+          '"vapourbox: libjpeg.so.8 not found"]',
+          reason: 'a soname the executable finds in lib/ is loaded before a plugin needs it');
     });
 
     test('the exclude list keeps glibc, the GPU, ALSA and the JDK out, and not libmpv', () {
