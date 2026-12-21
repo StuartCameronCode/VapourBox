@@ -37,18 +37,18 @@
     <ul>
       <li>Converts DV, AVCHD, MPEG-2, MXF and ordinary MP4, MKV, AVI and MOV files, DVD folders and discs</li>
       <li>Deinterlaces with QTGMC and reverses telecine, after detecting how the source is stored</li>
-      <li>Optional cleanup filters for tape noise, colour bleed, film dust and scratches, ghosting and more</li>
+      <li>Optional cleanup filters for tape noise, colour bleed, film dust and scratches, ghosting, camera shake and more</li>
       <li>Optional AI models, each a separate download: upscaling, frame interpolation, face restoration and colourisation</li>
-      <li>Restores the sound: hum, clicks, hiss, a dead channel, speech, and sound out of sync or drifting</li>
+      <li>Restores the sound: hum, clicks, hiss and background noise, a dead channel, speech, and sound out of sync or drifting</li>
       <li>Presets named after the source: VHS, DV camcorder tape, DVD and broadcast, anime, 8mm and Super 8 film</li>
-      <li>A side-by-side preview of the source and the processed result, and a queue for batches</li>
+      <li>A side-by-side preview of the source and the processed result, a timed preview that plays the result with sound, and a queue for batches</li>
       <li>Encodes to H.264, HEVC, AV1, ProRes, uncompressed 10-bit (v210) and lossless formats, with hardware encoders where available</li>
-      <li>Transcribes speech to subtitles</li>
+      <li>Keeps or leaves out each audio and subtitle track, and transcribes speech to subtitles</li>
     </ul>
     <p>
       The AppImage includes the processing components, so it works without a
-      network connection. It needs glibc 2.39 or newer (Ubuntu 24.04,
-      Debian 13).
+      network connection. It needs glibc 2.39 or newer, as on
+      Ubuntu 24.04, Debian 13, Fedora 44 and Arch Linux (x64).
     </p>
   </description>
 
@@ -72,7 +72,7 @@
   <screenshots>
     <screenshot type="default">
       <caption>An interlaced capture with the original and the deinterlaced result side by side</caption>
-      <image type="source" width="2396" height="1764">https://raw.githubusercontent.com/StuartCameronCode/VapourBox/v@VERSION@/docs/images/screenshot.png</image>
+      <image type="source" width="2584" height="1842">https://raw.githubusercontent.com/StuartCameronCode/VapourBox/v@VERSION@/docs/images/screenshot.png</image>
     </screenshot>
   </screenshots>
 
