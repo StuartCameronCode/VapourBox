@@ -14,6 +14,11 @@ It fails on
     may lack them, a desktop has them);
   * a symbol version that is not found (a library of the right name but the
     wrong ABI).
+A soname a library in lib/ does not find is not a problem when the
+executable itself finds it in lib/: the executable loads it first, from its
+own RUNPATH, and the loader then matches the later request by soname.
+Flutter's plugins keep the build tree's RUNPATH, so their own ldd finds no
+libflutter_linux_gtk.so, which the app loads before them (task #191).
 A failure is fixed by adding the soname to bundle-libs-always.txt.
 
 Usage: check-linux-portability.py PACKAGE_DIR EXCLUDE_FILE IMAGE...
@@ -41,6 +46,7 @@ LDD_ALL = ('for f in /pkg/vapourbox /pkg/lib/*; do echo "== $f"; '
            'env -u LD_LIBRARY_PATH ldd "$f" 2>&1; done')
 
 NOT_FOUND = re.compile(r"^\s*(\S+)\s+=>\s+not found")
+IN_PACKAGE = re.compile(r"^\s*(\S+)\s+=>\s+/pkg/lib/")
 VERSION = re.compile(r"version `([^']+)' not found \(required by ([^)]+)\)")
 
 
@@ -52,15 +58,28 @@ def read_patterns(path):
 
 def problems(ldd_output, patterns):
     """[problem] in the output of LDD_ALL, given the exclude patterns."""
+    lines = ldd_output.replace("\r\n", "\n").split("\n")
+    # What the executable finds in lib/: loaded before any library needs it.
+    loaded = set()
+    current = "?"
+    for line in lines:
+        if line.startswith("== "):
+            current = line[3:].strip()
+            continue
+        m = IN_PACKAGE.match(line)
+        if m and current == "/pkg/vapourbox":
+            loaded.add(m.group(1))
     found = []
     current = "?"
-    for line in ldd_output.replace("\r\n", "\n").split("\n"):
+    for line in lines:
         if line.startswith("== "):
             current = os.path.basename(line[3:].strip())
             continue
         m = NOT_FOUND.match(line)
         if m:
             name = m.group(1)
+            if name in loaded:
+                continue
             if not any(fnmatch.fnmatch(name, pat) for pat in patterns):
                 found.append(f"{current}: {name} not found")
             continue

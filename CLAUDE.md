@@ -2673,15 +2673,23 @@ sound, in a second window while it is written. Rules:
   **What `libflutter_linux_gtk.so` needs is Ubuntu's closure, not every
   distribution's** (issue #329): Ubuntu's gdk-pixbuf links `libjpeg.so.8`,
   so it was left out, and mpv needs it directly; Fedora and Debian ship only
-  `libjpeg.so.62`, and the 1.10.0 AppImage did not start there. A soname
-  that differs between distributions goes in
+  `libjpeg.so.62`, and the 1.10.0 AppImage did not start there. The same
+  holds for `libbsd.so.0` / `libmd.so.0` (Ubuntu's libXdmcp links them;
+  Fedora's and Arch's do not) and `libgcrypt.so.20` / `libgpg-error.so.0`
+  (Ubuntu 22.04's libsystemd links them; Debian 13's does not): 1.11.0's
+  first release build failed the check below on them (task #191). A soname
+  that differs between distributions, or that a GTK-only install of one
+  lacks, goes in
   `packaging/linux/bundle-libs-always.txt`, copied even when Flutter's
   closure has it (never one the exclude list matches). `build-linux.yml`
   then runs `Scripts/check-linux-portability.py` on the tarball: `ldd` of
   the executable and `lib/` in Fedora 44, Debian 13 and (x64) Arch
   containers with only GTK 3, failing on a missing soname the exclude list
-  doesn't cover or a missing symbol version. Only `build-linux.yml` can run
-  either. macOS and Windows take media-kit's prebuilt
+  doesn't cover or a missing symbol version. A soname a plugin's own `ldd`
+  misses is not counted when the executable finds it in `lib/` (it is
+  loaded first): the plugins keep the build tree's RUNPATH, so they never
+  find `libflutter_linux_gtk.so` themselves. Only `build-linux.yml` can run
+  either; dispatch it on a branch to test a change to them. macOS and Windows take media-kit's prebuilt
   LGPL libmpv from the pub packages (MD5-checked download on Windows).
 - `tool/timed_preview_check.dart` (`flutter run -d <desktop> -t …`) runs the
   real two-window path and logs both windows' state, the way to check a
