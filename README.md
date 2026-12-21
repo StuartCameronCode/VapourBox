@@ -10,7 +10,7 @@ A desktop app for archiving, converting and restoring video — tape captures, c
 
 VapourBox runs [VapourSynth](https://www.vapoursynth.com/), QTGMC and FFmpeg for you: no scripts to write, no plugins to install, no terminal. Everything it needs is downloaded on first launch. It's free, open source, runs on macOS, Windows and Linux, and all processing stays on your machine.
 
-![VapourBox converting an interlaced capture: the preview split between the original and the deinterlaced result, with the output format, video pipeline and processing queue alongside](docs/images/screenshot.png)
+![VapourBox deinterlacing an interlaced capture: the preview split between the original and the deinterlaced result, with the processing queue and the filter pipeline alongside](docs/images/screenshot.png)
 
 ## What it does
 
@@ -23,12 +23,12 @@ VapourBox runs [VapourSynth](https://www.vapoursynth.com/), QTGMC and FFmpeg for
 - **Upscales live action** with AI models trained on real-world footage, each an optional download: Real-ESRGAN General (fast, with a noise-removing variant), Live Action SPAN (repairs compression, blur and halos on DVD and broadcast sources while keeping colour), or Real-ESRGAN x4plus (most detailed, slow). An **AI Strength** control blends any AI upscale back towards a plain one.
 - **Converts frame rates** — the broadcast standards or any rate you type in (24 → 48 or 60, say) — with motion interpolation or the **RIFE** AI interpolator (an optional download).
 - **Restores the sound too.** Replaces a dead channel, lines up the two channels of a mono tape that are slightly out of step, removes hum (with fixed notches, or by tracking every harmonic as tape speed wanders), rumble, clicks, clipping and hiss, takes steady noise out from under speech and music with the **UVR-DeNoise-Lite** AI model, cleans up speech with the **DeepFilterNet** AI model, puts sound that is out of step or drifting back in sync, and evens out loudness.
-- **Writes subtitles** from speech with Whisper AI, as an `.srt` file, an embedded track, or burnt into the picture.
+- **Handles subtitles and tracks.** Keeps or leaves out each audio and subtitle track, writes the source's text subtitles as `.srt` files or burns one into the picture, and writes new subtitles from speech with Whisper AI.
 
 ## How it works
 
 1. **Add a source.** Drop in a file, a folder, or a `VIDEO_TS` folder, or open a DVD. VapourBox reports what it found (interlaced, telecined or progressive), so you don't have to guess.
-2. **Choose the output and any processing.** Pick a format, then start from a preset named after your source (VHS Cleanup, DV Camcorder Tape, Anime DVD, …) or switch filters on yourself. Filters that suit the source are marked **Suggested** — Noise Reduction and Dehalo too, when a quick measurement of the picture (run in the background as the video loads) finds it clearly noisy or ringing around its edges. For a noisy source the Noise Reduction panel also says which Strength suits the noise it measured.
+2. **Choose the output and any processing.** Pick the output format in the **Output** stage at the end of the filter list, then start from a preset named after your source (VHS Cleanup, DV Camcorder Tape, Anime DVD, …) or switch filters on yourself. Filters that suit the source are marked **Suggested** — Noise Reduction and Dehalo too, when a quick measurement of the picture (run in the background as the video loads) finds it clearly noisy or ringing around its edges. For a noisy source the Noise Reduction panel also says which Strength suits the noise it measured.
 3. **Check the preview, then run.** A before/after preview updates as you change settings, and **Preview** plays a few seconds of the result with sound. Queue as many files as you like and leave them to run.
 
 ## Download
@@ -40,8 +40,8 @@ VapourBox runs [VapourSynth](https://www.vapoursynth.com/), QTGMC and FFmpeg for
 | macOS (Apple Silicon) | macOS 15 Sequoia | `VapourBox-x.x.x-macos-arm64.dmg` |
 | macOS (Intel) | macOS 12 Monterey | `VapourBox-x.x.x-macos-x64.dmg` |
 | Windows (x64) | Windows 10/11 | `VapourBox-x.x.x-windows-x64-setup.exe` |
-| Linux (x64) | glibc 2.39 (Ubuntu 24.04, Debian 13) | `VapourBox-x.x.x-x86_64.AppImage` |
-| Linux (arm64) | glibc 2.39 (Ubuntu 24.04, Debian 13) | `VapourBox-x.x.x-aarch64.AppImage` |
+| Linux (x64) | glibc 2.39 (Ubuntu 24.04, Debian 13, Fedora 44, Arch) | `VapourBox-x.x.x-x86_64.AppImage` |
+| Linux (arm64) | glibc 2.39 (Ubuntu 24.04, Debian 13, Fedora 44) | `VapourBox-x.x.x-aarch64.AppImage` |
 
 There is no account, no telemetry, and nothing is uploaded.
 
@@ -61,7 +61,7 @@ VapourBox is signed with an Apple Developer ID and notarized, so it opens withou
 
 1. Download the `-setup.exe` installer and run it.
 2. The installer isn't code-signed, so SmartScreen may say it "protected your PC". Choose **More info → Run anyway**.
-3. Launch VapourBox from the Start menu. The first launch downloads its processing components (~215 MB).
+3. Launch VapourBox from the Start menu. The first launch downloads its processing components (~210 MB).
 
 It installs for your user only (`%LOCALAPPDATA%\Programs\VapourBox`), so it never asks for administrator rights. A newer installer upgrades in place; uninstalling from **Settings → Apps** also removes the downloaded components, and leaves your presets alone.
 
