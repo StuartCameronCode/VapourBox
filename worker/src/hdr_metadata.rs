@@ -113,8 +113,9 @@ impl ContentLight {
 }
 
 /// Encoder options that state HDR10 metadata of the user's own, in x265's
-/// spelling and SVT-AV1's.
-const CUSTOM_HDR_OPTIONS: [&str; 4] = ["master-display", "max-cll", "mastering-display", "content-light"];
+/// spelling, x264's (`mastering-display`, `cll`) and SVT-AV1's.
+const CUSTOM_HDR_OPTIONS: [&str; 5] =
+    ["master-display", "max-cll", "mastering-display", "cll=", "content-light"];
 
 /// Whether the Custom FFmpeg Arguments state the metadata themselves. The
 /// source's is then left out altogether: the encoder would write the user's
@@ -471,6 +472,7 @@ mod tests {
         for custom in [
             "-x265-params max-cll=600,120",
             "-x265-params aq-mode=3:master-display=G(1,1)B(1,1)R(1,1)WP(1,1)L(2,1)",
+            "-x264-params cll=600,120",
             "-svtav1-params content-light=600,120",
             "-svtav1-params mastering-display=G(0.2,0.6)",
         ] {

@@ -1314,8 +1314,8 @@ tone-mapped.
   beside it. **VideoToolbox writes no SEI**: its files have the container's
   copy only, and no TV was tested. ffmpeg fails the whole encode on a value
   out of range, so one is dropped with a warning, never clamped. Custom
-  FFmpeg Arguments that state their own (`max-cll`, `master-display`, SVT's
-  spellings) leave the source's out, or stream and container would disagree.
+  FFmpeg Arguments that state their own (`max-cll`, `master-display`, x264's
+  and SVT's spellings) leave the source's out, or stream and container would disagree.
   `hdr_metadata_ffmpeg_test.rs` (push gate) runs it through each platform's
   ffmpeg (docs/reports/task-198-hdr10-static-metadata).
 - **A source stored off its chroma grid** (63x33 4:2:0) can't reach zscale
