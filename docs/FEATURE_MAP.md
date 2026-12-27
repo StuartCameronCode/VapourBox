@@ -139,7 +139,7 @@ converter with some AI features.
 | ProRes / FFV1 | ✅ Proxy–4444 XQ / ✅; also uncompressed v210 | ✅ / ✅ | ❌ / ❌ | ❓ / ❓ | ✅ / ✅ | ✅ / ✅ |
 | Hardware encoders | NVENC, QSV, AMF, VideoToolbox | NVENC, QSV, AMF, VideoToolbox, MF, VAAPI | NVENC, QSV, AMF, VideoToolbox, VAAPI | NVENC, QSV, AMF | NVENC, QSV, AMF, VideoToolbox (ProRes) | NVENC, QSV, AMF, VideoToolbox, MF, VAAPI |
 | 10-bit | ✅ | ✅ | ✅ | ✅ | ❓ | ❓ |
-| HDR10 static metadata kept | ✅ (x265, SVT-AV1) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| HDR10 static metadata kept | ✅ MP4, MOV, MKV (VideoToolbox: in the container only) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Dolby Vision RPU / HDR10+ kept | ❌ / ❌ | ✅ / ✅ | 🟡 rigaya encoders / ✅ | ✅ / ✅ | ❓ / ✅ | ❓ / ❓ |
 | Chapters kept | ❓ not handled explicitly | ✅ | ✅ | ✅ | ✅ | ❓ |
 | Containers | MKV, MP4, MOV, AVI | MP4, MKV, WebM, MOV | MKV, MP4 (+ GIF/WebP/AVIF) | MKV, MP4, others via FFmpeg | MOV, MP4, MKV, M2TS, WebM, AVI, Blu-ray | many, incl. MXF |
@@ -410,7 +410,7 @@ GitHub API.
     `VideoCodec::field_order_signal`)
   - `worker/src/pipeline_executor.rs` (stream mapping)
   - `worker/src/source_decode.rs` (the video's start offset)
-  - `worker/src/hdr_metadata.rs` (HDR10 metadata for x265 and SVT-AV1)
+  - `worker/src/hdr_metadata.rs` (HDR10 metadata, every codec)
   - `worker/src/pixel_format.rs` (4:4:0 and odd-size sources)
 - **HandBrake:**
   - [filters](https://handbrake.fr/docs/en/latest/technical/filters-summary.html)

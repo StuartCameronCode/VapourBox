@@ -15,6 +15,7 @@ const outputContainerTraits = <String, Map<String, Object>>{
     "subtitles": "movText",
     "isoMedia": true,
     "languageTags": "iso639",
+    "hdrStaticMetadata": true,
   },
   "mov": {
     "storesStreamStart": true,
@@ -25,6 +26,7 @@ const outputContainerTraits = <String, Map<String, Object>>{
     "subtitles": "movText",
     "isoMedia": true,
     "languageTags": "quicktime",
+    "hdrStaticMetadata": true,
   },
   "mkv": {
     "storesStreamStart": true,
@@ -35,6 +37,7 @@ const outputContainerTraits = <String, Map<String, Object>>{
     "subtitles": "copy",
     "isoMedia": false,
     "languageTags": "iso639",
+    "hdrStaticMetadata": true,
   },
   "avi": {
     "storesStreamStart": false,
@@ -45,6 +48,7 @@ const outputContainerTraits = <String, Map<String, Object>>{
     "subtitles": "none",
     "isoMedia": false,
     "languageTags": "iso639",
+    "hdrStaticMetadata": false,
   },
 };
 

@@ -2177,6 +2177,39 @@ impl VideoCodec {
         }
     }
 
+    /// Whether the encoder writes HDR10's mastering display and content light
+    /// level into the video stream itself (SEI messages, AV1 metadata OBUs)
+    /// when its input carries them, so they survive outside the container's
+    /// own copy. Read by the job log only: every codec's input is given them
+    /// (`HdrMetadata::input_args`). x264, x265, SVT-AV1 and VideoToolbox are
+    /// measured; NVENC, QSV and AMF are read from FFmpeg 9.0's source
+    /// (docs/reports/task-198-hdr10-static-metadata).
+    pub fn writes_hdr_metadata_in_stream(&self) -> bool {
+        match self {
+            VideoCodec::H264
+            | VideoCodec::H265
+            | VideoCodec::Av1
+            | VideoCodec::H265Nvenc
+            | VideoCodec::H265Qsv
+            | VideoCodec::H264Amf
+            | VideoCodec::H265Amf => true,
+            VideoCodec::H264Nvenc
+            | VideoCodec::H264Qsv
+            | VideoCodec::H264Videotoolbox
+            | VideoCodec::H265Videotoolbox
+            | VideoCodec::FFV1
+            | VideoCodec::Huffyuv
+            | VideoCodec::Ffvhuff
+            | VideoCodec::V210
+            | VideoCodec::ProResProxy
+            | VideoCodec::ProResLT
+            | VideoCodec::ProRes422
+            | VideoCodec::ProResHQ
+            | VideoCodec::ProRes4444
+            | VideoCodec::ProRes4444Xq => false,
+        }
+    }
+
     /// Whether the output is flagged with the picture's field order when it is
     /// still interlaced. See [`Self::field_order_signal`].
     pub fn flags_field_order(&self) -> bool {

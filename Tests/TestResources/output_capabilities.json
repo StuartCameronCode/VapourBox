@@ -9,6 +9,7 @@
     "subtitles": "'copy': SRT muxed as is; 'movText': converted to mov_text; 'none': the container takes no subtitle stream",
     "isoMedia": "an ISO base media file (MP4/MOV): -movflags +faststart and the hvc1 tag apply",
     "languageTags": "how a stream's language is stored: 'iso639': the ISO 639-2 code as given; 'quicktime': MOV's Macintosh language codes, which FFmpeg names in its own spelling (fra, ger, sve) and drops any other, so a tag is respelled for it (task #185)",
+    "hdrStaticMetadata": "the container stores HDR10's mastering display and MaxCLL/MaxFALL (MP4/MOV mdcv and clli boxes, Matroska's colour elements); in AVI they survive only if the encoder writes them in the video stream (task #198)",
     "verdict": "'offered': the app offers it; 'notOffered': FFmpeg writes it but the app keeps it off (the worker runs it with a warning: a hand-written job, or a test that needs it, e.g. HuffYUV's MOV fiel atom); 'refused': the worker refuses it with the row's message, because FFmpeg cannot write it or (ffmpegWrites: true) writes a file few players read. muxEncoder: the encoder the mux check uses in place of one a CI runner lacks (same codec id)"
   },
   "containers": [
@@ -21,7 +22,8 @@
       "restoredPassthrough": "aac",
       "subtitles": "movText",
       "isoMedia": true,
-      "languageTags": "iso639"
+      "languageTags": "iso639",
+      "hdrStaticMetadata": true
     },
     {
       "container": "mov",
@@ -32,7 +34,8 @@
       "restoredPassthrough": "aac",
       "subtitles": "movText",
       "isoMedia": true,
-      "languageTags": "quicktime"
+      "languageTags": "quicktime",
+      "hdrStaticMetadata": true
     },
     {
       "container": "mkv",
@@ -43,7 +46,8 @@
       "restoredPassthrough": "flac",
       "subtitles": "copy",
       "isoMedia": false,
-      "languageTags": "iso639"
+      "languageTags": "iso639",
+      "hdrStaticMetadata": true
     },
     {
       "container": "avi",
@@ -54,7 +58,8 @@
       "restoredPassthrough": "pcm_s24le",
       "subtitles": "none",
       "isoMedia": false,
-      "languageTags": "iso639"
+      "languageTags": "iso639",
+      "hdrStaticMetadata": false
     }
   ],
   "video": [

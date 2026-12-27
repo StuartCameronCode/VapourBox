@@ -5,12 +5,13 @@
 //! BT.2020, and they already reach the output. An HDR10 file also states the
 //! mastering display's primaries and luminance and the content's light levels
 //! (MaxCLL/MaxFALL), which a TV uses to tone-map it. Those travel as side data,
-//! not tags: the Y4M pipe drops them along with everything else, and ffmpeg has
-//! no command-line flag to attach them to frames. libx265 and SVT-AV1 are the
-//! encoders we offer that take them as options, so the worker reads them from
-//! the source and hands them over in `-x265-params` / `-svtav1-params`. Any
-//! other encoder writes the tags only, which is still a valid HDR file, just
-//! without the hints.
+//! not tags: the Y4M pipe drops them along with everything else. The worker
+//! reads them from the source and declares them on the encoder's piped input
+//! with ffmpeg's own `-mastering_display` / `-content_light` (task #198).
+//! ffmpeg then writes them to the container (MP4/MOV `mdcv` and `clli`,
+//! Matroska's colour elements) and hands them to the encoder on every frame,
+//! which x264, x265 and SVT-AV1 write into the video stream too. VideoToolbox
+//! does not: its files carry the container's copy only.
 //!
 //! Dolby Vision is read for one decision only. Its dynamic metadata (the RPU)
 //! is not carried: every filter changes the picture it describes, and
@@ -29,14 +30,14 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::models::{LogLevel, VideoCodec};
+use crate::models::{ContainerFormat, LogLevel, VideoCodec};
 
 /// Packets ffprobe may read looking for the first frame's side data. One is
 /// not enough: a decoder with reorder delay emits nothing for the first few.
 const PROBE_PACKETS: &str = "%+#8";
 
 /// Mastering display colour volume (SMPTE ST 2086), stored in the units
-/// x265's `master-display` takes: chromaticities in 0.00002, luminance in
+/// ffmpeg's `-mastering_display` takes: chromaticities in 0.00002, luminance in
 /// 0.0001 cd/m².
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MasteringDisplay {
@@ -82,6 +83,47 @@ impl DolbyVision {
     }
 }
 
+/// The largest value ffmpeg's options take for a chromaticity or a light
+/// level, and for a luminance. Past either, ffmpeg refuses to start.
+const MAX_U16: u32 = u16::MAX as u32;
+const MAX_LUMINANCE: u32 = i32::MAX as u32;
+
+impl MasteringDisplay {
+    /// ffmpeg's `-mastering_display` value, or `None` for one it would refuse.
+    fn ffmpeg_value(&self) -> Option<String> {
+        let Self { red: r, green: g, blue: b, white_point: w, max_luminance: max, min_luminance: min } = *self;
+        let fits = [r, g, b, w].iter().all(|(x, y)| *x <= MAX_U16 && *y <= MAX_U16)
+            && max <= MAX_LUMINANCE
+            && min < max;
+        fits.then(|| {
+            format!(
+                "G({},{})B({},{})R({},{})WP({},{})L({max},{min})",
+                g.0, g.1, b.0, b.1, r.0, r.1, w.0, w.1
+            )
+        })
+    }
+}
+
+impl ContentLight {
+    /// ffmpeg's `-content_light` value, or `None` for one it would refuse.
+    fn ffmpeg_value(&self) -> Option<String> {
+        (self.max_cll <= MAX_U16 && self.max_fall <= MAX_U16)
+            .then(|| format!("{},{}", self.max_cll, self.max_fall))
+    }
+}
+
+/// Encoder options that state HDR10 metadata of the user's own, in x265's
+/// spelling, x264's (`mastering-display`, `cll`) and SVT-AV1's.
+const CUSTOM_HDR_OPTIONS: [&str; 5] =
+    ["master-display", "max-cll", "mastering-display", "cll=", "content-light"];
+
+/// Whether the Custom FFmpeg Arguments state the metadata themselves. The
+/// source's is then left out altogether: the encoder would write the user's
+/// values in the stream and the container would keep the source's.
+fn custom_args_set_hdr(custom_args: &str) -> bool {
+    CUSTOM_HDR_OPTIONS.iter().any(|o| custom_args.contains(o))
+}
+
 /// Everything the worker reads about a source's HDR beyond its colour tags.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HdrMetadata {
@@ -114,8 +156,8 @@ fn parse_mastering(entry: &serde_json::Value) -> Option<MasteringDisplay> {
     let luminance = |key: &str| -> Option<u32> {
         Some((rational(entry.get(key)?)? * 10_000.0).round() as u32)
     };
-    // x265 wants the whole string or nothing: a file that declares only the
-    // luminance (or only the primaries) gets no mastering SEI rather than
+    // ffmpeg wants the whole string or nothing: a file that declares only the
+    // luminance (or only the primaries) gets no mastering display rather than
     // invented values for the rest.
     let md = MasteringDisplay {
         red: (chroma("red_x")?, chroma("red_y")?),
@@ -214,74 +256,35 @@ impl HdrMetadata {
             .unwrap_or_default()
     }
 
-    /// x265's spelling of the static metadata, or `None` when there is none.
-    pub fn x265_params(&self) -> Option<String> {
-        let mut params = Vec::new();
-        if let Some(md) = self.mastering_display {
-            params.push(format!(
-                "master-display=G({},{})B({},{})R({},{})WP({},{})L({},{})",
-                md.green.0, md.green.1,
-                md.blue.0, md.blue.1,
-                md.red.0, md.red.1,
-                md.white_point.0, md.white_point.1,
-                md.max_luminance, md.min_luminance,
-            ));
-        }
-        if let Some(cl) = self.content_light {
-            params.push(format!("max-cll={},{}", cl.max_cll, cl.max_fall));
-        }
-        (!params.is_empty()).then(|| params.join(":"))
-    }
-
-    /// SVT-AV1's spelling of the static metadata (`-svtav1-params`), or `None`
-    /// when there is none. SVT takes chromaticities and luminance as decimals
-    /// (task #40, docs/reports/task-40-av1-svtav1), where this struct holds
-    /// x265's integer units: chromaticity in 0.00002, luminance in 0.0001 cd/m².
-    pub fn svtav1_params(&self) -> Option<String> {
-        let xy = |v: u32| trim_decimal(format!("{:.5}", v as f64 / 50_000.0));
-        let lum = |v: u32| trim_decimal(format!("{:.4}", v as f64 / 10_000.0));
-        let mut params = Vec::new();
-        if let Some(md) = self.mastering_display {
-            params.push(format!(
-                "mastering-display=G({},{})B({},{})R({},{})WP({},{})L({},{})",
-                xy(md.green.0), xy(md.green.1),
-                xy(md.blue.0), xy(md.blue.1),
-                xy(md.red.0), xy(md.red.1),
-                xy(md.white_point.0), xy(md.white_point.1),
-                lum(md.max_luminance), lum(md.min_luminance),
-            ));
-        }
-        if let Some(cl) = self.content_light {
-            params.push(format!("content-light={},{}", cl.max_cll, cl.max_fall));
-        }
-        (!params.is_empty()).then(|| params.join(":"))
-    }
-
-    /// Encoder options that carry the static metadata, for `codec`. Only
-    /// libx265 (`-x265-params`) and SVT-AV1 (`-svtav1-params`) take them on
-    /// the command line; every other encoder gets
-    /// nothing (and `log_lines` says so). Nothing either for a source whose
-    /// tags aren't PQ/HLG: mastering SEI on an SDR file is a wrong statement.
-    pub fn encoder_args(&self, codec: VideoCodec, hdr_transfer: bool) -> Vec<String> {
-        if !hdr_transfer {
+    /// ffmpeg input options that declare the static metadata on the piped
+    /// picture, whatever the codec: they go before the pipe's `-i`. Nothing
+    /// for a source whose tags aren't PQ/HLG (mastering metadata on an SDR
+    /// file is a wrong statement), for a value ffmpeg would refuse (it fails
+    /// the whole encode; `log_lines` says so), or when the Custom FFmpeg
+    /// Arguments state their own.
+    pub fn input_args(&self, hdr_transfer: bool, custom_args: &str) -> Vec<String> {
+        if !hdr_transfer || custom_args_set_hdr(custom_args) {
             return Vec::new();
         }
-        match codec {
-            VideoCodec::H265 => self
-                .x265_params()
-                .map(|p| vec!["-x265-params".to_string(), p])
-                .unwrap_or_default(),
-            VideoCodec::Av1 => self
-                .svtav1_params()
-                .map(|p| vec!["-svtav1-params".to_string(), p])
-                .unwrap_or_default(),
-            _ => Vec::new(),
+        let mut args = Vec::new();
+        if let Some(v) = self.mastering_display.and_then(|md| md.ffmpeg_value()) {
+            args.extend(["-mastering_display".to_string(), v]);
         }
+        if let Some(v) = self.content_light.and_then(|cl| cl.ffmpeg_value()) {
+            args.extend(["-content_light".to_string(), v]);
+        }
+        args
     }
 
     /// What the job log should say about this source's HDR, one line each.
     /// `hdr_transfer` is whether the colour tags are PQ or HLG.
-    pub fn log_lines(&self, codec: VideoCodec, hdr_transfer: bool) -> Vec<(LogLevel, String)> {
+    pub fn log_lines(
+        &self,
+        codec: VideoCodec,
+        container: ContainerFormat,
+        hdr_transfer: bool,
+        custom_args: &str,
+    ) -> Vec<(LogLevel, String)> {
         let mut lines = Vec::new();
         if let Some(dv) = self.dolby_vision {
             if dv.base_layer_is_undecodable() {
@@ -299,30 +302,41 @@ impl HdrMetadata {
                 )));
             }
         }
-        if hdr_transfer && self.x265_params().is_some() {
-            if matches!(codec, VideoCodec::H265 | VideoCodec::Av1) {
-                lines.push((
-                    LogLevel::Info,
-                    "HDR10 mastering display / light level metadata carried to the output.".to_string(),
-                ));
-            } else {
-                lines.push((LogLevel::Info, format!(
-                    "HDR10 mastering display / light level metadata is only written by \
-                     H.265 (x265) and AV1 (SVT-AV1); {} keeps the HDR colour tags without it.",
-                    codec.ffmpeg_codec()
-                )));
-            }
+        if !hdr_transfer || (self.mastering_display.is_none() && self.content_light.is_none()) {
+            return lines;
         }
+        if custom_args_set_hdr(custom_args) {
+            lines.push((
+                LogLevel::Info,
+                "The Custom FFmpeg Arguments set their own HDR10 metadata, so the source's is not carried over."
+                    .to_string(),
+            ));
+            return lines;
+        }
+        if let Some(md) = self.mastering_display.filter(|md| md.ffmpeg_value().is_none()) {
+            lines.push((LogLevel::Warning, format!(
+                "The source's mastering display metadata is out of range and is left out: {md:?}"
+            )));
+        }
+        if let Some(cl) = self.content_light.filter(|cl| cl.ffmpeg_value().is_none()) {
+            lines.push((LogLevel::Warning, format!(
+                "The source's MaxCLL / MaxFALL are out of range and are left out: {cl:?}"
+            )));
+        }
+        if self.input_args(hdr_transfer, custom_args).is_empty() {
+            return lines;
+        }
+        let line = if container.traits().hdr_static_metadata || codec.writes_hdr_metadata_in_stream() {
+            "HDR10 mastering display / light level metadata carried to the output.".to_string()
+        } else {
+            format!(
+                "HDR10 mastering display / light level metadata is left out: {} cannot store it. \
+                 MP4, MOV and MKV can. The HDR colour tags are not affected.",
+                container.extension().to_uppercase()
+            )
+        };
+        lines.push((LogLevel::Info, line));
         lines
-    }
-}
-
-/// `0.26500` -> `0.265`, `1000.0000` -> `1000`.
-fn trim_decimal(s: String) -> String {
-    if s.contains('.') {
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
-    } else {
-        s
     }
 }
 
@@ -369,13 +383,17 @@ mod tests {
         assert_eq!(dv.profile, Some(8));
         assert_eq!(dv.label(), "Dolby Vision Profile 8.1");
         assert!(!dv.base_layer_is_undecodable());
-        assert_eq!(
-            hdr.x265_params().as_deref(),
-            Some("master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400")
-        );
+        assert_eq!(hdr.input_args(true, ""), P81_ARGS);
     }
 
-    /// x265 reads the string back exactly: the values must round-trip from the
+    const P81_ARGS: [&str; 4] = [
+        "-mastering_display",
+        "G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)",
+        "-content_light",
+        "1000,400",
+    ];
+
+    /// ffmpeg reads the string back exactly: the values must round-trip from the
     /// rationals ffprobe prints, not drift by a unit through float arithmetic.
     #[test]
     fn mastering_values_round_trip_exactly() {
@@ -396,7 +414,7 @@ mod tests {
         assert!(dv.base_layer_is_undecodable());
         assert_eq!(dv.label(), "Dolby Vision Profile 5");
         let lines = HdrMetadata { dolby_vision: Some(dv), ..Default::default() }
-            .log_lines(VideoCodec::H265, true);
+            .log_lines(VideoCodec::H265, ContainerFormat::Mkv, true, "");
         assert_eq!(lines[0].0, LogLevel::Warning);
         assert!(lines[0].1.contains("pink and green"), "{lines:?}");
     }
@@ -418,7 +436,7 @@ mod tests {
         let hdr = HdrMetadata::from_ffprobe_json(&json);
         assert_eq!(hdr.content_light, Some(ContentLight { max_cll: 600, max_fall: 120 }));
         assert_eq!(hdr.dolby_vision.unwrap().label(), "Dolby Vision");
-        assert_eq!(hdr.x265_params().as_deref(), Some("max-cll=600,120"));
+        assert_eq!(hdr.input_args(true, ""), ["-content_light", "600,120"]);
     }
 
     /// Half a mastering record must not become an invented whole one.
@@ -430,64 +448,81 @@ mod tests {
         }]}]});
         let hdr = HdrMetadata::from_ffprobe_json(&json);
         assert_eq!(hdr.mastering_display, None);
-        assert_eq!(hdr.x265_params(), None);
+        assert!(hdr.input_args(true, "").is_empty());
     }
 
     #[test]
     fn sdr_source_has_nothing_to_say() {
         let hdr = HdrMetadata::from_ffprobe_json(&json!({"streams": [{}], "frames": [{}]}));
         assert_eq!(hdr, HdrMetadata::default());
+        assert!(hdr.input_args(true, "").is_empty());
         for codec in VideoCodec::ALL {
-            assert!(hdr.encoder_args(*codec, true).is_empty());
-            assert!(hdr.log_lines(*codec, false).is_empty());
-        }
-    }
-
-    /// Only libx265 and SVT-AV1 take the metadata on the command line, each in
-    /// its own option; any other encoder handed either would fail to open.
-    #[test]
-    fn only_x265_and_svtav1_get_the_metadata() {
-        let hdr = HdrMetadata::from_ffprobe_json(&profile_8_1());
-        for codec in VideoCodec::ALL {
-            assert!(hdr.encoder_args(*codec, false).is_empty(), "SDR tags: nothing");
-            let args = hdr.encoder_args(*codec, true);
-            match codec {
-                VideoCodec::H265 => assert_eq!(args[0], "-x265-params"),
-                VideoCodec::Av1 => assert_eq!(args[0], "-svtav1-params"),
-                _ => assert!(args.is_empty(), "{codec:?} must not get encoder options"),
+            for hdr_transfer in [false, true] {
+                assert!(hdr.log_lines(*codec, ContainerFormat::Mkv, hdr_transfer, "").is_empty());
             }
         }
     }
 
-    /// SVT-AV1 takes decimals: x265's 0.00002 chromaticity and 0.0001 cd/m²
-    /// units divided out (checked against ffprobe's read-back in
-    /// docs/reports/task-40-av1-svtav1).
+    /// PQ/HLG only, and never beside values of the user's own.
     #[test]
-    fn svtav1_params_are_decimal() {
+    fn input_args_need_an_hdr_transfer_and_no_custom_values() {
+        let hdr = HdrMetadata::from_ffprobe_json(&profile_8_1());
+        assert!(hdr.input_args(false, "").is_empty(), "SDR tags: nothing");
+        assert_eq!(hdr.input_args(true, "-x265-params aq-mode=3"), P81_ARGS);
+        for custom in [
+            "-x265-params max-cll=600,120",
+            "-x265-params aq-mode=3:master-display=G(1,1)B(1,1)R(1,1)WP(1,1)L(2,1)",
+            "-x264-params cll=600,120",
+            "-svtav1-params content-light=600,120",
+            "-svtav1-params mastering-display=G(0.2,0.6)",
+        ] {
+            assert!(hdr.input_args(true, custom).is_empty(), "{custom}");
+            let lines = hdr.log_lines(VideoCodec::H265, ContainerFormat::Mkv, true, custom);
+            assert!(lines.last().unwrap().1.contains("Custom FFmpeg Arguments"), "{lines:?}");
+        }
+    }
+
+    /// ffmpeg fails the whole encode on a value out of its range, so such a
+    /// value is dropped with a warning, never clamped into an invented one.
+    #[test]
+    fn values_ffmpeg_refuses_are_dropped_with_a_warning() {
+        let good = HdrMetadata { dolby_vision: None, ..HdrMetadata::from_ffprobe_json(&profile_8_1()) };
+        let md = good.mastering_display.unwrap();
+        let bad_displays = [
+            MasteringDisplay { max_luminance: 1, min_luminance: 10_000, ..md },
+            MasteringDisplay { max_luminance: i32::MAX as u32 + 1, ..md },
+            MasteringDisplay { red: (65_536, 16_000), ..md },
+        ];
+        for bad in bad_displays {
+            let hdr = HdrMetadata { mastering_display: Some(bad), ..good.clone() };
+            assert_eq!(hdr.input_args(true, ""), P81_ARGS[2..], "the light levels still go");
+            let lines = hdr.log_lines(VideoCodec::H265, ContainerFormat::Mkv, true, "");
+            assert_eq!(lines[0].0, LogLevel::Warning, "{lines:?}");
+            assert_eq!(lines.len(), 2, "{lines:?}");
+        }
         let hdr = HdrMetadata {
-            mastering_display: Some(MasteringDisplay {
-                red: (34000, 16000),
-                green: (13250, 34500),
-                blue: (7500, 3000),
-                white_point: (15635, 16450),
-                max_luminance: 10_000_000,
-                min_luminance: 1,
-            }),
-            content_light: Some(ContentLight { max_cll: 1000, max_fall: 400 }),
-            dolby_vision: None,
+            mastering_display: None,
+            content_light: Some(ContentLight { max_cll: 65_536, max_fall: 1 }),
+            ..good
         };
-        assert_eq!(
-            hdr.svtav1_params().as_deref(),
-            Some(
-                "mastering-display=G(0.265,0.69)B(0.15,0.06)R(0.68,0.32)WP(0.3127,0.329)\
-                 L(1000,0.0001):content-light=1000,400"
-            )
-        );
-        let only_cll = HdrMetadata {
-            content_light: Some(ContentLight { max_cll: 600, max_fall: 120 }),
-            ..Default::default()
-        };
-        assert_eq!(only_cll.svtav1_params().as_deref(), Some("content-light=600,120"));
-        assert_eq!(HdrMetadata::default().svtav1_params(), None);
+        assert!(hdr.input_args(true, "").is_empty());
+        let lines = hdr.log_lines(VideoCodec::H265, ContainerFormat::Mkv, true, "");
+        assert_eq!((lines.len(), lines[0].0), (1, LogLevel::Warning), "{lines:?}");
+    }
+
+    /// The log says "carried" wherever the container or the stream holds it,
+    /// and names the containers that would where neither does.
+    #[test]
+    fn the_log_says_where_the_metadata_is_lost() {
+        let hdr = HdrMetadata { dolby_vision: None, ..HdrMetadata::from_ffprobe_json(&profile_8_1()) };
+        for codec in VideoCodec::ALL {
+            for container in [ContainerFormat::Mp4, ContainerFormat::Mov, ContainerFormat::Mkv, ContainerFormat::Avi] {
+                let lines = hdr.log_lines(*codec, container, true, "");
+                let kept = container != ContainerFormat::Avi || codec.writes_hdr_metadata_in_stream();
+                assert_eq!(lines.len(), 1);
+                assert_eq!(lines[0].1.contains("carried to the output"), kept, "{codec:?} {container:?}: {lines:?}");
+                assert_eq!(lines[0].1.contains("MP4, MOV and MKV can"), !kept, "{codec:?} {container:?}: {lines:?}");
+            }
+        }
     }
 }

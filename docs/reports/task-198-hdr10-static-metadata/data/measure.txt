@@ -1,0 +1,48 @@
+ffmpeg version 9.0.2
+
+== VideoToolbox HEVC
+vt_without.mkv (hevc): container [none]  frame 0 [none]
+    decoded frames 657e4ddb76f1  packets 86e8b2885dde
+vt_with.mkv (hevc): container [display red 0.68,0.32 L 1000/0.0001; light 1000,400]  frame 0 [display red 0.68,0.32 L 1000/0.0001; light 1000,400]
+    decoded frames 657e4ddb76f1  packets 86e8b2885dde
+vt_without.mp4 (hevc): container [none]  frame 0 [none]
+    decoded frames 657e4ddb76f1  packets ef6d7f66e8a3
+vt_with.mp4 (hevc): container [display red 0.68,0.32 L 1000/0.0001; light 1000,400]  frame 0 [display red 0.68,0.32 L 1000/0.0001; light 1000,400]
+    decoded frames 657e4ddb76f1  packets ef6d7f66e8a3
+vt_without.mov (hevc): container [none]  frame 0 [none]
+    decoded frames 657e4ddb76f1  packets ef6d7f66e8a3
+vt_with.mov (hevc): container [display red 0.68,0.32 L 1000/0.0001; light 1000,400]  frame 0 [display red 0.68,0.32 L 1000/0.0001; light 1000,400]
+    decoded frames 657e4ddb76f1  packets ef6d7f66e8a3
+-- the video stream alone
+vt_with.hevc (hevc): container [none]  frame 0 [none]
+-- AVFoundation
+vt_without.mp4: display none  light none
+vt_with.mp4: display 33c286c41d4c0bb884d03e803d1340420098968000000001  light 03e80190
+vt_without.mov: display none  light none
+vt_with.mov: display 33c286c41d4c0bb884d03e803d1340420098968000000001  light 03e80190
+
+== x265: its own options, against ffmpeg's (a keyframe every 12 frames)
+x265_own.mkv (hevc): container [none]  frame 0 [display red 0.68,0.32 L 1000/0.0001; light 1000,400]
+x265_own.hevc (hevc): container [none]  frame 0 [display red 0.68,0.32 L 1000/0.0001; light 1000,400]
+    stream without SEI f54be052a71a
+    light level SEI, header copy included: 6
+x265_input.mkv (hevc): container [display red 0.68,0.32 L 1000/0.0001; light 1000,400]  frame 0 [display red 0.68,0.32 L 1000/0.0001; light 1000,400]
+x265_input.hevc (hevc): container [none]  frame 0 [display red 0.68,0.32 L 1000/0.0001; light 1000,400]
+    stream without SEI f54be052a71a
+    light level SEI, header copy included: 6
+
+== SVT-AV1: its own options, against ffmpeg's
+av1_own.mkv (av1): container [none]  frame 0 [display red 0.679993,0.320007 L 1000/0.00012207; light 1000,400]
+    stream 1d5dcbfc18b6
+av1_input.mkv (av1): container [display red 0.68,0.32 L 1000/0.0001; light 1000,400]  frame 0 [display red 0.679993,0.320007 L 1000/0.00012207; light 1000,400]
+    stream 1d5dcbfc18b6
+
+== Other encoders, with the options
+x264.mp4 (h264): container [display red 0.68,0.32 L 1000/0.0001; light 1000,400]  frame 0 [display red 0.68,0.32 L 1000/0.0001; light 1000,400]
+prores.mov (prores): container [display red 0.68,0.32 L 1000/0.0001; light 1000,400]  frame 0 [display red 0.68,0.32 L 1000/0.0001; light 1000,400]
+ffv1.mkv (ffv1): container [display red 0.68,0.32 L 1000/0.0001; light 1000,400]  frame 0 [display red 0.68,0.32 L 1000/0.0001; light 1000,400]
+ffv1.avi (ffv1): container [none]  frame 0 [none]
+
+== Values ffmpeg refuses (each would fail the whole encode)
+refused: -mastering_display G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(1,10000)
+refused: -content_light 70000,1

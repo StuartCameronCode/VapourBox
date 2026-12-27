@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HDR10 static metadata in every HDR encode</title>
+<style>
+:root { --fg:#1d1f23; --muted:#5b6170; --bg:#fff; --line:#d9dce3; --ok:#1f7a3a; --no:#b3261e; --code:#f3f4f7; }
+@media (prefers-color-scheme: dark) { :root { --fg:#e6e7ea; --muted:#a2a7b3; --bg:#16181c; --line:#30343c; --ok:#6fd08c; --no:#ff8a80; --code:#22252b; } }
+body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 1.6em; margin-bottom: .2em; } h2 { margin-top: 2em; border-bottom: 1px solid var(--line); padding-bottom: .2em; }
+.meta { color: var(--muted); }
+table { border-collapse: collapse; margin: 1em 0; font-size: .92em; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+th { background: var(--code); }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ok { color: var(--ok); } .no { color: var(--no); }
+code { background: var(--code); padding: 1px 4px; border-radius: 3px; font-size: .92em; }
+pre { background: var(--code); padding: 8px 12px; overflow-x: auto; font-size: .85em; }
+.box { border-left: 3px solid var(--line); padding: .2em 1em; color: var(--muted); }
+</style>
+</head>
+<body>
+<h1>HDR10 mastering display and MaxCLL/MaxFALL in every HDR encode</h1>
+<p class="meta">Task #198, from GitHub issue 339, 2026-12-27. Measured on an Apple Silicon Mac (M1) with the FFmpeg of deps 1.18.0 (9.0.2). Every value below is in <code>data/measure.txt</code>, written by <code>scripts/measure.sh</code>. No screenshots: nothing here is a visual claim.</p>
+
+<h2>Outcome</h2>
+<ul>
+<li><b>The fault:</b> an HDR10 source encoded with H.265 (VideoToolbox) kept its BT.2020 / PQ tags but lost the mastering display and MaxCLL / MaxFALL. Only x265 and SVT-AV1 kept them, each through an option of its own.</li>
+<li><b>The fix:</b> FFmpeg 9.0's <code>ffmpeg</code> program has two <b>input</b> options, <code>-mastering_display</code> and <code>-content_light</code>. The worker now declares the source's values on the piped picture (<code>HdrMetadata::input_args</code>) for every codec. FFmpeg writes them to the container and hands them to the encoder. The x265 and SVT-AV1 options are gone.</li>
+<li><b>No step after the encode:</b> no remux, no NAL insertion, no FFmpeg patch.</li>
+<li><b>The limit:</b> VideoToolbox still writes nothing in the video stream itself. Its files carry the container's copy only (§1). Whether TVs' built-in players read that copy is <b>not tested</b>.</li>
+</ul>
+<p class="box"><b>Correction, left visible:</b> the investigation of issue 339 (task #195) concluded that FFmpeg had no way to pass these values, from a text search of <code>videotoolboxenc.c</code> and the <code>hevc_metadata</code> bitstream filter. The options are in <code>fftools/ffmpeg_opt.c</code>: they belong to the program, not to an encoder.</p>
+
+<h2>1. VideoToolbox HEVC</h2>
+<p>A 60-frame 1280x720 10-bit PQ clip, piped as Y4M as the worker does.</p>
+<table>
+<tr><th>Output</th><th>Without the options</th><th>With them</th><th>Decoded frames, packet times, sizes and flags</th></tr>
+<tr><td>MKV</td><td class="no">none</td><td class="ok">both, values equal</td><td>identical</td></tr>
+<tr><td>MP4</td><td class="no">none</td><td class="ok">both, values equal</td><td>identical</td></tr>
+<tr><td>MOV</td><td class="no">none</td><td class="ok">both, values equal</td><td>identical</td></tr>
+<tr><td>The HEVC stream alone, taken out of the MKV</td><td class="no">none</td><td class="no">none</td><td></td></tr>
+</table>
+<p>AVFoundation, which Apple's own players use, reads both values from the MP4 and the MOV, and neither without the options.</p>
+
+<h2>2. Replacing the encoders' own options</h2>
+<table>
+<tr><th>Encoder</th><th>In the video stream</th><th>In the container (MKV)</th></tr>
+<tr><td>x265</td><td class="ok">same values at every keyframe (5 in the clip, plus the header's copy); the stream, repeated parameter sets included, is identical once SEI units are removed</td><td>was none, now both</td></tr>
+<tr><td>SVT-AV1</td><td class="ok">byte-identical stream</td><td>was none, now both</td></tr>
+</table>
+
+<h2>3. The other encoders</h2>
+<table>
+<tr><th>Encoder</th><th>Result with the options</th></tr>
+<tr><td>x264 (MP4)</td><td class="ok">carried</td></tr>
+<tr><td>ProRes (MOV)</td><td class="ok">carried by the container</td></tr>
+<tr><td>FFV1 (MKV)</td><td class="ok">carried by the container</td></tr>
+<tr><td>FFV1 (AVI)</td><td class="no">lost: AVI has no place for it. The job log says so</td></tr>
+</table>
+<p>NVENC, QSV and AMF were <b>not run</b>: there is no such hardware here or in CI. FFmpeg 9.0's source (<code>nvenc.c</code>, <code>qsvenc_hevc.c</code>, <code>amfenc.c</code>) writes the values in the HEVC stream when the frames carry them, which these options arrange. The container's copy does not depend on the encoder.</p>
+
+<h2>4. Values FFmpeg refuses</h2>
+<p>A minimum luminance above the maximum, or a light level over 65535, stops <code>ffmpeg</code> before it encodes anything. So the worker checks first, and leaves such a value out with a warning in the job log. It never clamps one, which would invent a value.</p>
+
+<h2>Tests</h2>
+<ul>
+<li><code>worker/tests/hdr_metadata_ffmpeg_test.rs</code> (push gate): the worker's own arguments through each platform's bundled FFmpeg, read back from MKV, MP4 and MOV.</li>
+<li><code>app/test/integration_hdr_test.dart</code> (heavy): whole jobs with x265, SVT-AV1, x264 and, where it works, VideoToolbox, including the subtitle mux, which copies the file after the encode.</li>
+</ul>
+<p class="box">Limits: one synthetic clip on one Mac. VideoToolbox's raw bytes differ between two identical runs, so frames are compared decoded. ffprobe shows a container's copy on the first frame too, so only the extracted stream says what the encoder wrote. No television was tested.</p>
+</body>
+</html>
