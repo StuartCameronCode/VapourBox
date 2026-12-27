@@ -2730,6 +2730,9 @@ data first, else the first decoded frame — `%+#8` packets, since `%+#1` can
 yield no frame through reorder delay) and passes them. x265 also turns on
 `repeat-headers` for it. No other offered encoder takes them on the command
 line; those outputs keep the tags only. The Dolby Vision RPU is not carried.
+**Corrected 2026-12-27 (task #198):** ffmpeg does have a CLI for it, two
+input options, now used for every codec. See "HDR10 static metadata in every
+HDR encode" below.
 
 ### A long source comment stopped ffmpeg starting on Windows (issue #138, 2026-11-02)
 
@@ -8023,3 +8026,24 @@ under a debugger; they are separate bugs.
   process on purpose first, warning when it leaves no dump.
 
 Report: [docs/reports/task-192-windows-access-violations](reports/task-192-windows-access-violations/index.html).
+
+### HDR10 static metadata in every HDR encode (issue #339, task #198, 2026-12-27)
+
+VideoToolbox HEVC lost an HDR10 source's mastering display and MaxCLL /
+MaxFALL; only x265 and SVT-AV1 kept them, through their own options.
+
+- **FFmpeg 9.0's program takes both as input options**, `-mastering_display`
+  and `-content_light`, in x265's units. A search of the encoder's source and
+  of the bitstream filters misses them. Declared on the Y4M pipe, they reach
+  the MP4 / MOV / MKV container and every encoder's frames.
+- **They replace the x265 and SVT-AV1 options**: same SEI values and the same
+  stream otherwise (x265), a byte-identical stream (SVT-AV1), and the
+  container now has a copy too.
+- **VideoToolbox: container only.** Frames and packets are identical with and
+  without, and the extracted stream has no SEI. AVFoundation reads the
+  container's copy; no TV was tested. If one needs the SEI, the clean way is
+  an FFmpeg patch that sets VideoToolbox's own properties.
+- ffmpeg refuses to start on an out-of-range value, so the worker drops one
+  with a warning. NVENC, QSV and AMF were read from source, not run.
+
+Report: [docs/reports/task-198-hdr10-static-metadata](reports/task-198-hdr10-static-metadata/index.html).

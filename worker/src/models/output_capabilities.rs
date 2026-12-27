@@ -92,6 +92,9 @@ pub struct ContainerTraits {
     /// An ISO base media file (MP4/MOV): `+faststart` and `hvc1` apply.
     pub iso_media: bool,
     pub language_tags: LanguageTags,
+    /// Whether the container stores HDR10's mastering display and content
+    /// light level (`hdr_metadata`, task #198).
+    pub hdr_static_metadata: bool,
 }
 
 /// One video codec × container row.

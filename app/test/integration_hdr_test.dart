@@ -1,4 +1,5 @@
-/// HDR10 sources (issue #133): the encode keeps the HDR10 static metadata,
+/// HDR10 sources (issue #133): the encode keeps the HDR10 static metadata
+/// whatever the encoder (task #198),
 /// and the preview shows the picture tone-mapped, the same way as the app's
 /// own "before" frame.
 ///
@@ -27,6 +28,7 @@ import 'package:vapourbox/models/source_model.dart';
 import 'package:vapourbox/models/processing_pipeline.dart';
 import 'package:vapourbox/models/qtgmc_parameters.dart';
 import 'package:vapourbox/models/video_job.dart';
+import 'package:vapourbox/services/hardware_encoder_detector.dart';
 import 'package:vapourbox/services/preview_generator.dart';
 
 import 'support/worker_harness.dart';
@@ -85,6 +87,79 @@ Future<List<Map<String, dynamic>>> _sideData(String path) async {
   return all;
 }
 
+double _frac(Object? v) {
+  final parts = '$v'.split('/');
+  return double.parse(parts[0]) / (parts.length > 1 ? double.parse(parts[1]) : 1);
+}
+
+/// Every copy of the metadata in [side] states the fixture's values, and
+/// there is one. Values, not ffprobe's fractions: Matroska stores floats and
+/// SVT-AV1 chromaticities in 1/65536 and luminance in 1/256 and 1/16384.
+void _expectFixtureMetadata(List<Map<String, dynamic>> side, String what) {
+  final displays = side.where((d) => d['side_data_type'] == 'Mastering display metadata');
+  final lights = side.where((d) => d['side_data_type'] == 'Content light level metadata');
+  expect(displays, isNotEmpty, reason: '$what: no mastering display metadata: $side');
+  expect(lights, isNotEmpty, reason: '$what: no content light level: $side');
+  const expected = {
+    'red_x': 0.68, 'red_y': 0.32,
+    'green_x': 0.265, 'green_y': 0.69,
+    'blue_x': 0.15, 'blue_y': 0.06,
+    'white_point_x': 0.3127, 'white_point_y': 0.329,
+    'min_luminance': 0.0001,
+  };
+  for (final d in displays) {
+    expected.forEach((k, v) => expect(_frac(d[k]), closeTo(v, 0.0001), reason: '$what: $k'));
+    expect(_frac(d['max_luminance']), closeTo(1000, 0.01), reason: what);
+  }
+  for (final d in lights) {
+    expect((d['max_content'], d['max_average']), (1000, 400), reason: what);
+  }
+}
+
+/// The container's own copy: side data on the stream, not on a frame.
+Future<List<Map<String, dynamic>>> _containerSideData(String path) async {
+  final json = await WorkerHarness.ffprobeJson(
+      ['-v', 'error', '-select_streams', 'v:0', '-show_streams', '-of', 'json', path]);
+  return [
+    for (final d in ((json['streams'] as List).first as Map)['side_data_list'] as List? ?? const [])
+      Map<String, dynamic>.from(d as Map),
+  ];
+}
+
+bool _isHdr10(Map<String, dynamic> d) =>
+    d['side_data_type'] == 'Mastering display metadata' ||
+    d['side_data_type'] == 'Content light level metadata';
+
+/// A hash per decoded frame, with its timestamp.
+Future<List<String>> _decodedFrames(String path) async {
+  final r = await Process.run(WorkerHarness.ffmpegPath,
+      ['-v', 'error', '-i', path, '-map', '0:v:0', '-f', 'framemd5', '-'],
+      environment: WorkerHarness.ffmpegEnv);
+  expect(r.exitCode, 0, reason: '${r.stderr}');
+  return const LineSplitter()
+      .convert(r.stdout as String)
+      .where((l) => l.isNotEmpty && !l.startsWith('#'))
+      .toList();
+}
+
+Future<List<Object?>> _packets(String path) async {
+  final json = await WorkerHarness.ffprobeJson([
+    '-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'packet=pts,dts,duration,flags', '-of', 'json', path,
+  ]);
+  return json['packets'] as List;
+}
+
+/// Whether VideoToolbox HEVC really encodes here. A CI runner's virtual Mac
+/// can list the encoder and refuse to open it, so this runs the app's probe.
+Future<bool> _videotoolboxWorks() async {
+  if (!Platform.isMacOS) return false;
+  final r = await Process.run(WorkerHarness.ffmpegPath,
+      HardwareEncoderDetector.probeArgs(VideoCodec.h265Videotoolbox.value),
+      environment: WorkerHarness.ffmpegEnv);
+  return r.exitCode == 0;
+}
+
 /// The pixel at (x, y) of an rgb24 buffer.
 List<int> _px(Uint8List rgb, int x, int y) {
   final i = (y * _width + x) * 3;
@@ -101,7 +176,15 @@ void main() {
     await _makeFixture();
   });
 
-  VideoJob job(String name, VideoCodec codec, {bool tagged = true}) => VideoJob(
+  VideoJob job(
+    String name,
+    VideoCodec codec, {
+    bool tagged = true,
+    ContainerFormat container = ContainerFormat.mkv,
+    String customArgs = '',
+    SubtitleSettingsDto? subtitles,
+  }) =>
+      VideoJob(
         id: const Uuid().v4(),
         inputPath: _fixture,
         outputPath: '$_outDir/$name',
@@ -110,9 +193,11 @@ void main() {
         ),
         encodingSettings: EncodingSettings(
           codec: codec,
-          container: ContainerFormat.mkv,
+          container: container,
           audioMode: AudioMode.none,
+          customFfmpegArgs: customArgs,
         ),
+        subtitleSettings: subtitles,
         totalFrames: _frames,
         inputFrameRate: 24,
         inputWidth: _width,
@@ -143,15 +228,8 @@ void main() {
     expect(tags['color_primaries'], 'bt2020');
     expect(tags['pix_fmt'], 'yuv420p10le');
 
-    final side = await _sideData(j.outputPath);
-    final md = side.firstWhere((d) => d['side_data_type'] == 'Mastering display metadata',
-        orElse: () => fail('no mastering display metadata in the output: $side'));
-    expect(md['max_luminance'], '10000000/10000');
-    expect(md['red_x'], '34000/50000');
-    final cll = side.firstWhere((d) => d['side_data_type'] == 'Content light level metadata',
-        orElse: () => fail('no content light level in the output: $side'));
-    expect(cll['max_content'], 1000);
-    expect(cll['max_average'], 400);
+    _expectFixtureMetadata(await _sideData(j.outputPath), 'x265');
+    _expectFixtureMetadata(await _containerSideData(j.outputPath), 'x265 container');
   }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('AV1 (SVT-AV1) keeps the mastering display and light levels', () async {
@@ -171,36 +249,91 @@ void main() {
     expect(tags['color_primaries'], 'bt2020');
     expect(tags['pix_fmt'], 'yuv420p10le');
 
-    // SVT-AV1 stores chromaticities in 1/65536 and luminance in 1/256 and
-    // 1/16384, so compare values, not ffprobe's fractions.
-    double frac(Object? v) {
-      final parts = '$v'.split('/');
-      return double.parse(parts[0]) / double.parse(parts[1]);
-    }
-
-    final side = await _sideData(j.outputPath);
-    final md = side.firstWhere((d) => d['side_data_type'] == 'Mastering display metadata',
-        orElse: () => fail('no mastering display metadata in the output: $side'));
-    expect(frac(md['max_luminance']), closeTo(1000, 0.01));
-    expect(frac(md['min_luminance']), closeTo(0.0001, 0.0001));
-    expect(frac(md['red_x']), closeTo(0.68, 0.0001));
-    expect(frac(md['green_y']), closeTo(0.69, 0.0001));
-    expect(frac(md['white_point_x']), closeTo(0.3127, 0.0001));
-    final cll = side.firstWhere((d) => d['side_data_type'] == 'Content light level metadata',
-        orElse: () => fail('no content light level in the output: $side'));
-    expect(cll['max_content'], 1000);
-    expect(cll['max_average'], 400);
+    _expectFixtureMetadata(await _sideData(j.outputPath), 'av1');
+    _expectFixtureMetadata(await _containerSideData(j.outputPath), 'av1 container');
   }, timeout: const Timeout(Duration(minutes: 5)));
 
-  test('other encoders still encode an HDR source, tags intact', () async {
-    // libx264 must not be handed -x265-params, which would fail the encode.
+  test('H.264 (x264) keeps the tags and the metadata too', () async {
     final j = job('hdr10_x264.mkv', VideoCodec.h264);
     final result = await WorkerHarness.runJob(j.toJson(), label: 'hdr10 x264');
     expect(result.success, isTrue, reason: '${result.error}\n${result.logs.join('\n')}');
     final tags = await WorkerHarness.firstStream(j.outputPath,
         selector: 'v:0', entries: ['color_transfer']);
     expect(tags!['color_transfer'], 'smpte2084');
+    _expectFixtureMetadata(await _sideData(j.outputPath), 'x264');
   }, timeout: const Timeout(Duration(minutes: 5)));
+
+  // VideoToolbox writes nothing in the stream, so the container's copy is all
+  // there is (task #198, docs/reports/task-198-hdr10-static-metadata).
+  group('H.265 (VideoToolbox)', () {
+    late final bool available;
+    setUpAll(() async => available = await _videotoolboxWorks());
+
+    Future<String> encode(VideoJob j, String label, {Map<String, String> env = const {}}) async {
+      final result = await WorkerHarness.runJob(j.toJson(), label: label, extraEnv: env);
+      expect(result.success, isTrue, reason: '${result.error}\n${result.logs.join('\n')}');
+      return j.outputPath;
+    }
+
+    for (final container in [ContainerFormat.mkv, ContainerFormat.mp4, ContainerFormat.mov]) {
+      final ext = container.value;
+      test('$ext: keeps the metadata, and nothing else changes', () async {
+        if (!available) {
+          markTestSkipped('no working hevc_videotoolbox here');
+          return;
+        }
+        final out = await encode(
+            job('hdr10_vt.$ext', VideoCodec.h265Videotoolbox, container: container), 'hdr10 vt $ext');
+        _expectFixtureMetadata(await _containerSideData(out), 'videotoolbox $ext');
+        final tags = await WorkerHarness.firstStream(out,
+            selector: 'v:0', entries: ['pix_fmt', 'color_transfer']);
+        expect((tags!['pix_fmt'], tags['color_transfer']), ('yuv420p10le', 'smpte2084'));
+
+        // The same job without the metadata: naming one of its options in the
+        // custom arguments (here as an inert tag) makes the worker leave the
+        // source's out.
+        final plain = await encode(
+            job('hdr10_vt_plain.$ext', VideoCodec.h265Videotoolbox,
+                container: container, customArgs: '-metadata vbtest=max-cll'),
+            'hdr10 vt plain $ext');
+        expect((await _sideData(plain)).where(_isHdr10), isEmpty, reason: 'the control');
+        expect(await _packets(out), await _packets(plain));
+        final frames = await _decodedFrames(out);
+        expect(frames, hasLength(_frames));
+        expect(frames, await _decodedFrames(plain));
+      }, timeout: const Timeout(Duration(minutes: 5)));
+
+      test('$ext: the metadata survives the subtitle mux', () async {
+        if (!available) {
+          markTestSkipped('no working hevc_videotoolbox here');
+          return;
+        }
+        final srt = File('$_outDir/transcript_$ext.srt')
+          ..writeAsStringSync('1\n00:00:00,100 --> 00:00:00,800\nHello\n');
+        final out = await encode(
+            job('hdr10_vt_subs.$ext', VideoCodec.h265Videotoolbox,
+                container: container,
+                subtitles: const SubtitleSettingsDto(enabled: true, output: 'embed', language: 'en')),
+            'hdr10 vt subs $ext',
+            env: {'VAPOURBOX_TEST_TRANSCRIPT': srt.path});
+        expect(await WorkerHarness.firstStream(out, selector: 's:0', entries: ['codec_name']), isNotNull,
+            reason: 'the mux must have run');
+        _expectFixtureMetadata(await _containerSideData(out), 'after the mux, $ext');
+      }, timeout: const Timeout(Duration(minutes: 5)));
+    }
+
+    test('an SDR job gets none', () async {
+      if (!available) {
+        markTestSkipped('no working hevc_videotoolbox here');
+        return;
+      }
+      // The picture's tags decide, whatever side data the file carries.
+      final sdr = job('sdr_vt.mp4', VideoCodec.h265Videotoolbox, container: ContainerFormat.mp4)
+          .copyWith(inputColorMatrix: 'bt709', inputColorPrimaries: 'bt709', inputColorTransfer: 'bt709');
+      final out = await encode(sdr, 'sdr vt');
+      expect((await _sideData(out)).where(_isHdr10), isEmpty);
+    }, timeout: const Timeout(Duration(minutes: 5)));
+  });
 
   test('the preview is tone-mapped, and matches the app\'s "before" frame',
       () async {

@@ -68,6 +68,7 @@ fn output_capabilities(crate_dir: &std::path::Path) {
             ("subtitles", false),
             ("isoMedia", true),
             ("languageTags", false),
+            ("hdrStaticMetadata", true),
         ] {
             let ok = if is_bool { row[key].is_boolean() } else { row[key].is_string() };
             if !ok {

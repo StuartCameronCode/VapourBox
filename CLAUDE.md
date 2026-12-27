@@ -165,7 +165,7 @@ VapourBox/
 | `worker/templates/colorize.py` | The Colourisation pass: model run at a fixed square size, temporal smoothing, Lab/RGB to chroma, luma kept bit-exact; `colorize_runner` / `COREML_SETTINGS`, DDColor's Core ML cache (see "Colourisation") |
 | `worker/src/models/colorize_parameters.rs` | Colourisation's parameters, its add-on per model, render size and temporal reach |
 | `worker/src/comment_metadata.rs` | The source's comment tag, prefixed with the version and passed to ffmpeg as an FFMETADATA file (issue #138) |
-| `worker/src/hdr_metadata.rs` | HDR10 mastering display / MaxCLL read from the source for x265 and SVT-AV1, and the Dolby Vision profile (see "HDR Sources and Dolby Vision") |
+| `worker/src/hdr_metadata.rs` | HDR10 mastering display / MaxCLL read from the source and declared on the encoder's input (`input_args`), and the Dolby Vision profile (see "HDR Sources and Dolby Vision") |
 | `worker/src/native_res.rs` | `--detect-native`: the resolution and kernel a source was upscaled from, for the Descale pass (see "Descale") |
 | `worker/src/crop_detect.rs` | `--detect-crop`: black borders, blanking, letterbox bars and the head-switching band, for Crop & Resize's Detect (see "Crop Detection"); also the detectors' shared sampling and decode (`decode_samples`) |
 | `worker/src/noise_halo.rs` | `--detect-noise-halo`: a source's noise sigma and halo score, for the pass list's suggestions (see "Noise and Halo Scores") |
@@ -1305,11 +1305,19 @@ tone-mapped.
 - **The preview job carries the source's colour tags** (`PreviewGenerator`
   sends `inputColor*`). Without them the worker can't tell the source is HDR,
   and the SDR matrix fix in `swscale_input_opts` doesn't apply either.
-- **HDR10 static metadata goes to libx265 and SVT-AV1 only**, as
-  `-x265-params` / `-svtav1-params` (`HdrMetadata::encoder_args`), and only
-  when the tags are PQ/HLG. Probed by the executor (stream side data, else
-  the first frame's SEI). Any other encoder keeps the tags only; never hand
-  it another encoder's options.
+- **HDR10 static metadata is declared on the encoder's piped input, for every
+  codec (task #198)**: ffmpeg's `-mastering_display` / `-content_light`
+  before `-i -` (`HdrMetadata::input_args`), only when the tags are PQ/HLG.
+  Probed by the executor (stream side data, else the first frame's SEI).
+  FFmpeg writes it to MP4, MOV and MKV (the table's `hdrStaticMetadata`; AVI
+  can't) and hands it to the encoder, so never add an encoder's own option
+  beside it. **VideoToolbox writes no SEI**: its files have the container's
+  copy only, and no TV was tested. ffmpeg fails the whole encode on a value
+  out of range, so one is dropped with a warning, never clamped. Custom
+  FFmpeg Arguments that state their own (`max-cll`, `master-display`, SVT's
+  spellings) leave the source's out, or stream and container would disagree.
+  `hdr_metadata_ffmpeg_test.rs` (push gate) runs it through each platform's
+  ffmpeg (docs/reports/task-198-hdr10-static-metadata).
 - **A source stored off its chroma grid** (63x33 4:2:0) can't reach zscale
   as it is (zimg 1027): the app's before frame crops to the grid below first
   (task #97); the worker's preview tone-maps the padded frame and crops after.
@@ -3356,7 +3364,8 @@ table. Rules:
   (AVI `blockAlign`: `avi_header::checks_block_align`), `restoredPassthrough`
   (`restored_passthrough_codec`, after the editing intermediates' PCM
   override), `subtitles` (copy / mov_text / none), `isoMedia` (faststart,
-  `hvc1`) and `languageTags` (MOV `quicktime`: `stored_language`, below). **No code outside the table module compares or matches on a
+  `hvc1`), `languageTags` (MOV `quicktime`: `stored_language`, below) and
+  `hdrStaticMetadata` (AVI none: `HdrMetadata::log_lines`). **No code outside the table module compares or matches on a
   container**: `no_container_is_compared_outside_the_table` (Rust) and its
   Dart twin fail on `== ContainerFormat::…` / `case ContainerFormat.…`. A new
   container fact is a new column, not a boolean.
@@ -4256,10 +4265,8 @@ AV1 through SVT-AV1, its own family (`EncoderFamily::SvtAv1`, Dart
   quality when the scale changes (AV1 <-> the 0-51 codecs); use it for any
   codec switch. Rust `available_presets` / `SVT_AV1_DEFAULT_PRESET` and Dart
   `availablePresets` / `defaultPreset` are pinned by `av1_test.dart`.
-- **HDR10 metadata goes in `-svtav1-params`** (`HdrMetadata::svtav1_params`,
-  decimals: chromaticity / 50000, luminance / 10000), only for PQ/HLG tags.
-  It is the only `-svtav1-params` today; a Custom FFmpeg Argument
-  `-svtav1-params` replaces it, as with `-x265-params`.
+- **HDR10 metadata reaches SVT-AV1 on its frames** (`HdrMetadata::input_args`,
+  task #198), not in `-svtav1-params`, which the worker never sets.
 - **No field-order signalling** (`FieldOrderSignal::None`): AV1 has no
   interlaced coding; the job log says so.
 - **`SVT_LOG=2` on the encoder** (`encoder_env`): SVT's ~20-line info banner
@@ -4372,6 +4379,8 @@ cd worker && cargo test --test subtitle_integration_test -- --ignored --nocaptur
   `Tests/TestResources/small_clip.mp4`; needs the whisper add-on + ffmpeg.
   `#[ignore]`d (40–170 s of CPU): nightly runs it with `--ignored`, the push
   gate leaves it out (task #84).
+- `hdr_metadata_ffmpeg_test.rs` — HDR10 static metadata through the bundled
+  FFmpeg into MKV, MP4 and MOV (task #198); push gate.
 - `encoder_size_step_test.rs` — `VideoCodec::size_step` against the bundled
   FFmpeg's software encoders (task #97); push gate.
 - `subtitle_burn_path_test.rs` — the burn-in filter's file name

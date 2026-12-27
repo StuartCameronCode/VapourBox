@@ -1025,7 +1025,12 @@ impl PipelineExecutor {
             Err(_) => HdrMetadata::default(),
         };
         let hdr_transfer = job.color_metadata().is_hdr();
-        for (level, line) in hdr.log_lines(job.encoding_settings.codec, hdr_transfer) {
+        for (level, line) in hdr.log_lines(
+            job.encoding_settings.codec,
+            job.encoding_settings.container,
+            hdr_transfer,
+            &job.encoding_settings.custom_ffmpeg_args,
+        ) {
             self.reporter.send_log(level, &line);
         }
         let ffmpeg_args = self.build_ffmpeg_args(
@@ -1619,6 +1624,10 @@ impl PipelineExecutor {
         // on the input, where a Custom FFmpeg Argument `-vf` cannot drop it.
         let field_order = field_order_args(job);
         args.extend(field_order.input.iter().cloned());
+        // HDR10 mastering display / content light level (issue #133), which
+        // the pipe drops with the rest of the side data. Declared here, ffmpeg
+        // gives them to the container and to every encoder (task #198).
+        args.extend(hdr.input_args(job.color_metadata().is_hdr(), &settings.custom_ffmpeg_args));
         args.extend(["-i".to_string(), "-".to_string()]);
 
         // Input 1: Original file for audio stream
@@ -1725,12 +1734,6 @@ impl PipelineExecutor {
         if let Some(note) = job.grid_note() {
             self.reporter.send_log(LogLevel::Info, &note);
         }
-
-        // HDR10 mastering display / content light level (issue #133). The pipe
-        // drops them with the rest of the side data; x265 is the one encoder
-        // that takes them as options. A Custom FFmpeg Argument `-x265-params`
-        // comes later and replaces these.
-        args.extend(hdr.encoder_args(settings.codec, job.color_metadata().is_hdr()));
 
         // Force a compatible output pixel format for codecs that can't accept the
         // pipeline's native format (e.g. classic HuffYUV requires yuv422p, and
@@ -2086,8 +2089,8 @@ impl PipelineExecutor {
                 EncoderFamily::SvtAv1 => {
                     // SVT-AV1's CRF runs 0-63. A saved preset or imported job
                     // can carry anything, so clamp rather than let the encoder
-                    // refuse to open. No `-svtav1-params` here: the HDR10
-                    // metadata is its only user today (`HdrMetadata::encoder_args`).
+                    // refuse to open. No `-svtav1-params`: HDR10 metadata
+                    // reaches it on the frames (`HdrMetadata::input_args`).
                     let (lo, hi) = settings.codec.crf_range();
                     args.extend(["-crf".to_string(), settings.quality.clamp(lo, hi).to_string()]);
                     args.extend(["-preset".to_string(), preset.clone()]);
@@ -4336,10 +4339,11 @@ mod tests {
         assert!(sound_cut_input_args(&job, None, None).is_empty());
     }
 
-    /// An HDR10 source encoded with x265 keeps its mastering display and light
-    /// levels; the same source to any other encoder, or an SDR one, gets none.
+    /// An HDR10 source's mastering display and light levels are declared on
+    /// the piped input for every codec (task #198), so no encoder is handed
+    /// an option of its own; an SDR source's arguments don't change.
     #[test]
-    fn test_hdr10_metadata_reaches_x265_only() {
+    fn test_hdr10_metadata_is_declared_on_the_input_for_every_codec() {
         use crate::hdr_metadata::{ContentLight, MasteringDisplay};
         let hdr = HdrMetadata {
             mastering_display: Some(MasteringDisplay {
@@ -4353,27 +4357,31 @@ mod tests {
             content_light: Some(ContentLight { max_cll: 1000, max_fall: 400 }),
             dolby_vision: None,
         };
-        let mut job = create_test_job("out.mkv");
-        job.input_color_matrix = Some("bt2020nc".to_string());
-        job.input_color_primaries = Some("bt2020".to_string());
-        job.input_color_transfer = Some("smpte2084".to_string());
-        job.encoding_settings.codec = VideoCodec::H265;
-
-        let args = build_ffmpeg_args_with_hdr(&job, hdr.clone());
-        let i = args.iter().position(|a| a == "-x265-params").expect("-x265-params");
-        assert_eq!(
-            args[i + 1],
-            "master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400"
-        );
-        // Before the output path and any custom arguments, so those still win.
-        assert!(i < args.iter().position(|a| a == "-y").unwrap());
-
-        job.encoding_settings.codec = VideoCodec::H264;
-        assert!(!build_ffmpeg_args_with_hdr(&job, hdr.clone()).iter().any(|a| a == "-x265-params"));
-
-        job.encoding_settings.codec = VideoCodec::H265;
-        job.input_color_transfer = Some("bt709".to_string());
-        assert!(!build_ffmpeg_args_with_hdr(&job, hdr).iter().any(|a| a == "-x265-params"));
+        let expected = [
+            "-mastering_display",
+            "G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)",
+            "-content_light",
+            "1000,400",
+        ];
+        for codec in VideoCodec::ALL {
+            let mut job = create_test_job("out.mkv");
+            job.input_color_matrix = Some("bt2020nc".to_string());
+            job.input_color_primaries = Some("bt2020".to_string());
+            job.encoding_settings.codec = *codec;
+            for transfer in ["smpte2084", "arib-std-b67"] {
+                job.input_color_transfer = Some(transfer.to_string());
+                let args = build_ffmpeg_args_with_hdr(&job, hdr.clone());
+                let pipe = args.windows(2).position(|w| w == ["-i", "-"]).expect("the pipe input");
+                assert_eq!(args[pipe - 4..pipe], expected, "{codec:?}: {args:?}");
+                assert!(!args.iter().any(|a| a == "-x265-params" || a == "-svtav1-params"), "{codec:?}");
+            }
+            job.input_color_transfer = Some("bt709".to_string());
+            assert_eq!(
+                build_ffmpeg_args_with_hdr(&job, hdr.clone()),
+                build_ffmpeg_args_for_test(&job),
+                "{codec:?}: SDR tags"
+            );
+        }
     }
 
     /// Task #40: AV1 gets SVT-AV1's CRF (clamped to 0-63) and a numeric preset,
@@ -4413,40 +4421,6 @@ mod tests {
         // MKV: no MP4 fixups.
         job.encoding_settings.container = ContainerFormat::Mkv;
         assert!(!build_ffmpeg_args_for_test(&job).iter().any(|a| a == "-movflags"));
-    }
-
-    /// An HDR10 source to AV1 carries its metadata in `-svtav1-params`, never
-    /// in x265's option.
-    #[test]
-    fn test_hdr10_metadata_reaches_svtav1() {
-        use crate::hdr_metadata::{ContentLight, MasteringDisplay};
-        let hdr = HdrMetadata {
-            mastering_display: Some(MasteringDisplay {
-                red: (34000, 16000),
-                green: (13250, 34500),
-                blue: (7500, 3000),
-                white_point: (15635, 16450),
-                max_luminance: 10_000_000,
-                min_luminance: 1,
-            }),
-            content_light: Some(ContentLight { max_cll: 1000, max_fall: 400 }),
-            dolby_vision: None,
-        };
-        let mut job = create_test_job("out.mkv");
-        job.input_color_matrix = Some("bt2020nc".to_string());
-        job.input_color_primaries = Some("bt2020".to_string());
-        job.input_color_transfer = Some("smpte2084".to_string());
-        job.encoding_settings.codec = VideoCodec::Av1;
-        job.encoding_settings.container = ContainerFormat::Mkv;
-        let args = build_ffmpeg_args_with_hdr(&job, hdr.clone());
-        let i = args.iter().position(|a| a == "-svtav1-params").expect("-svtav1-params");
-        assert!(args[i + 1].starts_with("mastering-display=G(0.265,0.69)"));
-        assert!(args[i + 1].ends_with(":content-light=1000,400"));
-        assert!(i < args.iter().position(|a| a == "-y").unwrap());
-        assert!(!args.iter().any(|a| a == "-x265-params"));
-
-        job.input_color_transfer = Some("bt709".to_string());
-        assert!(!build_ffmpeg_args_with_hdr(&job, hdr).iter().any(|a| a == "-svtav1-params"));
     }
 
     #[test]
@@ -4507,8 +4481,12 @@ mod tests {
         let body = &src[start..];
         let body = &body[..body.find("\n    }\n").expect("end of builder")];
         assert!(
-            body.contains("hdr.encoder_args(settings.codec, job.color_metadata().is_hdr())"),
-            "build_ffmpeg_args must pass the HDR10 metadata to the encoder"
+            body.contains("hdr.input_args(job.color_metadata().is_hdr(), &settings.custom_ffmpeg_args)"),
+            "build_ffmpeg_args must declare the HDR10 metadata"
+        );
+        assert!(
+            body.find("hdr.input_args(") < body.find("[\"-i\".to_string(), \"-\".to_string()]"),
+            "input options belong before the pipe's -i"
         );
     }
 
@@ -4610,6 +4588,11 @@ mod tests {
         args.extend(job.output_color_metadata().to_ffmpeg_input_args());
         let field_order = field_order_args(job);
         args.extend(field_order.input.iter().cloned());
+        // HDR10 static metadata (mirrors build_ffmpeg_args); the probe needs a
+        // real file, so tests set `TEST_HDR` through `with_hdr` instead.
+        args.extend(TEST_HDR.with(|h| {
+            h.borrow().input_args(job.color_metadata().is_hdr(), &settings.custom_ffmpeg_args)
+        }));
         args.extend(["-i".to_string(), "-".to_string()]);
 
         // Input 1: Original file for audio stream, seeked as build_ffmpeg_args
@@ -4663,12 +4646,6 @@ mod tests {
         // Encoder-family-specific quality and preset args
         PipelineExecutor::build_encoder_quality_args(&mut args, job);
         args.extend(field_order.encoder.iter().cloned());
-
-        // HDR10 static metadata (mirrors build_ffmpeg_args); the probe needs a
-        // real file, so tests set `TEST_HDR` through `with_hdr` instead.
-        args.extend(TEST_HDR.with(|h| {
-            h.borrow().encoder_args(settings.codec, job.color_metadata().is_hdr())
-        }));
 
         // Force a compatible output pixel format (e.g. HuffYUV requires yuv422p,
         // NVENC/QSV cannot encode 4:2:2 on most hardware)
