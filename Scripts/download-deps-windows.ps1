@@ -295,6 +295,9 @@ Write-Host "[3/7] Downloading VapourSynth plugins..." -ForegroundColor Yellow
 
 # Check for 7-Zip
 $7zPath = "C:\Program Files\7-Zip\7z.exe"
+if (!(Test-Path $7zPath)) {
+  $7zPath = $(where.exe 7z) 
+}
 $Has7z = Test-Path $7zPath
 
 $PluginsDir = "$FullTargetDir\vapoursynth\vs-plugins"
